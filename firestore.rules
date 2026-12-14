@@ -1,0 +1,267 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderSn', 'channel', 'store', 'status', 'cancelPending', 'cancelReason',
+          'createdAt', 'updatedAt', 'orderTime', 'shipBy', 'buyerName', 'buyerPhone', 'buyerAddress',
+          'courier', 'paymentMethod', 'isCod', 'shippingMethod', 'pickupSlot', 'pickupAddress',
+          'dropoffNote', 'trackingNumber', 'printed', 'printedAt', 'autoArranged', 'items', 'total'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderSn', 'channel', 'store', 'status', 'cancelPending', 'cancelReason',
+          'createdAt', 'updatedAt', 'orderTime', 'shipBy', 'buyerName', 'buyerPhone', 'buyerAddress',
+          'courier', 'paymentMethod', 'isCod', 'shippingMethod', 'pickupSlot', 'pickupAddress',
+          'dropoffNote', 'trackingNumber', 'printed', 'printedAt', 'autoArranged', 'items', 'total'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.orderSn is string && data.orderSn.size() >= 3 && data.orderSn.size() <= 64 && data.orderSn.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.channel is string && data.channel in ['Shopee', 'TikTok Shop', 'Lazada']
+        && data.store is string && data.store.size() >= 1 && data.store.size() <= 100
+        && data.status is string && data.status in ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'completed', 'voided', 'cancel', 'unpaid']
+        && data.cancelPending is bool
+        && data.cancelReason is string && data.cancelReason.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.orderTime is string && data.orderTime.size() <= 40
+        && data.shipBy is string && data.shipBy.size() <= 40
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
+        && data.buyerPhone is string && data.buyerPhone.size() <= 40
+        && data.buyerAddress is string && data.buyerAddress.size() <= 300
+        && data.courier is string && data.courier.size() >= 1 && data.courier.size() <= 60
+        && data.paymentMethod is string && data.paymentMethod.size() <= 80
+        && data.isCod is bool
+        && data.shippingMethod is string && data.shippingMethod in ['', 'pickup', 'dropoff']
+        && data.pickupSlot is string && data.pickupSlot.size() <= 60
+        && data.pickupAddress is string && data.pickupAddress.size() <= 300
+        && data.dropoffNote is string && data.dropoffNote.size() <= 160
+        && data.trackingNumber is string && data.trackingNumber.size() <= 80
+        && data.printed is bool
+        && data.printedAt is string && data.printedAt.size() <= 40
+        && data.autoArranged is bool
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && data.items[0] is map && data.items[0].sku is string && data.items[0].sku.size() <= 80
+        && data.items[0].qty is int && data.items[0].qty >= 1
+        && data.total is number && data.total >= 0;
+    }
+
+    function isValidAutomationSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'enabled', 'defaultMode', 'targetStatus', 'pickupSlot', 'pickupAddress',
+          'dropoffBranch', 'courierRules', 'shopeeEnv', 'shopeePartnerId', 'shopeeShopId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'enabled', 'defaultMode', 'targetStatus', 'pickupSlot', 'pickupAddress',
+          'dropoffBranch', 'courierRules', 'shopeeEnv', 'shopeePartnerId', 'shopeeShopId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.enabled is bool
+        && data.defaultMode is string && data.defaultMode in ['pickup', 'dropoff', 'rule']
+        && data.targetStatus is string && data.targetStatus in ['in_process', 'to_pickup']
+        && data.pickupSlot is string && data.pickupSlot.size() <= 60
+        && data.pickupAddress is string && data.pickupAddress.size() <= 300
+        && data.dropoffBranch is string && data.dropoffBranch.size() <= 160
+        && data.courierRules is map && data.courierRules.size() <= 12
+        && data.shopeeEnv is string && data.shopeeEnv in ['sandbox', 'production']
+        && data.shopeePartnerId is string && data.shopeePartnerId.size() <= 40
+        && data.shopeeShopId is string && data.shopeeShopId.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutomationLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderSn', 'store', 'courier', 'method', 'trackingNumber', 'targetStatus', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderSn', 'store', 'courier', 'method', 'trackingNumber', 'targetStatus', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.orderSn is string && data.orderSn.size() >= 3 && data.orderSn.size() <= 64 && data.orderSn.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.store is string && data.store.size() >= 1 && data.store.size() <= 100
+        && data.courier is string && data.courier.size() >= 1 && data.courier.size() <= 60
+        && data.method is string && data.method in ['pickup', 'dropoff']
+        && data.trackingNumber is string && data.trackingNumber.size() >= 3 && data.trackingNumber.size() <= 80
+        && data.targetStatus is string && data.targetStatus.size() >= 1 && data.targetStatus.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['ownerId', 'sku', 'name', 'variation', 'price', 'stock', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sku', 'name', 'variation', 'price', 'stock', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 80
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 240
+        && data.variation is string && data.variation.size() <= 100
+        && data.price is number && data.price >= 0
+        && data.stock is int && data.stock >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiChatSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'enabled', 'autoSendMode', 'tone', 'shopPersona',
+          'storeKnowledge', 'handoffKeywords', 'replyDelaySeconds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'enabled', 'autoSendMode', 'tone', 'shopPersona',
+          'storeKnowledge', 'handoffKeywords', 'replyDelaySeconds', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.enabled is bool
+        && data.autoSendMode is string && data.autoSendMode in ['auto_send', 'draft_only']
+        && data.tone is string && data.tone in ['ramah_sopan', 'cepat_ringkas', 'persuasif_promo']
+        && data.shopPersona is string && data.shopPersona.size() >= 1 && data.shopPersona.size() <= 200
+        && data.storeKnowledge is string && data.storeKnowledge.size() <= 2000
+        && data.handoffKeywords is string && data.handoffKeywords.size() <= 300
+        && data.replyDelaySeconds is int && data.replyDelaySeconds >= 0 && data.replyDelaySeconds <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderSn == existing().orderSn
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().status in ['completed', 'voided'])
+        && !(existing().status == 'cancel' && existing().cancelPending == false)
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'shippingMethod', 'pickupSlot', 'pickupAddress',
+            'dropoffNote', 'trackingNumber', 'autoArranged', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'printed', 'printedAt', 'status', 'updatedAt'
+          ])
+          || (
+            existing().status == 'cancel'
+            && existing().cancelPending == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cancelPending', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(orderId) && isOwner(existing().ownerId);
+    }
+
+    match /automationSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAutomationSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAutomationSettings(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'defaultMode', 'targetStatus', 'pickupSlot', 'pickupAddress',
+          'dropoffBranch', 'courierRules', 'shopeeEnv', 'shopeePartnerId', 'shopeeShopId', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /automationLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAutomationLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(logId) && isOwner(existing().ownerId);
+    }
+
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().sku == existing().sku
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'variation', 'price', 'stock', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(productId) && isOwner(existing().ownerId);
+    }
+
+    match /aiChatSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAiChatSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAiChatSettings(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'autoSendMode', 'tone', 'shopPersona',
+          'storeKnowledge', 'handoffKeywords', 'replyDelaySeconds', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

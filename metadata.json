@@ -1,0 +1,8 @@
+{
+  "name": "SellerHub Hello World",
+  "description": "Minimal web server serving the imported SellerHub Hello World repository.",
+  "requestFramePermissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

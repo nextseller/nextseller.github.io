@@ -1,0 +1,23 @@
+name = "sellerhub-shopee-worker"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+SHOPEE_ENV = "sandbox"
+AUTO_ARRANGE_ENABLED = "true"
+DEFAULT_SHIPPING_METHOD = "pickup"
+
+# Refresh Shopee access_token automatically every 3 hours (token expires every 4 hours)
+[triggers]
+crons = ["0 */3 * * *"]
+
+# Optional: Create a free KV namespace in Cloudflare Dashboard or via `npx wrangler kv namespace create SHOPEE_KV`
+# [[kv_namespaces]]
+# binding = "SHOPEE_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Store secrets securely via Wrangler (never commit keys here):
+# npx wrangler secret put SHOPEE_PARTNER_ID
+# npx wrangler secret put SHOPEE_PARTNER_KEY
+# npx wrangler secret put SHOPEE_PUSH_PARTNER_KEY
+# npx wrangler secret put GEMINI_API_KEY

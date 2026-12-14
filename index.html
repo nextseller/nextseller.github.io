@@ -1,0 +1,4086 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SellerHub — Omni-Channel Marketplace Order Management</title>
+  <meta name="description" content="Kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, dan cetak Summary List berdasarkan SKU produk." />
+  <meta property="og:title" content="SellerHub — Omni-Channel Marketplace Order Management" />
+  <meta property="og:description" content="Kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, dan cetak Summary List berdasarkan SKU produk." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-canvas: #F8FAFC;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F1F5F9;
+      --bg-hover: #F8FAFC;
+      --border-hairline: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --accent: #4338CA;
+      --accent-hover: #3730A3;
+      --accent-soft: #EEF2FF;
+      --success: #16A34A;
+      --success-soft: #F0FDF4;
+      --warning: #D97706;
+      --warning-soft: #FFFBEB;
+      --danger: #DC2626;
+      --danger-soft: #FEF2F2;
+      --shopee: #EA580C;
+      --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .font-mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* App Shell */
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Bar Contract: 3 zones */
+    .topbar {
+      height: 58px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 32px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+
+    .brand-mark {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      white-space: nowrap;
+      flex-shrink: 0;
+      text-decoration: none;
+    }
+
+    .topnav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      overflow-x: auto;
+    }
+
+    .topnav-link {
+      background: none;
+      border: none;
+      padding: 16px 2px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      flex-shrink: 0;
+      border-bottom: 2px solid transparent;
+      transition: color 150ms ease, border-color 150ms ease;
+    }
+
+    .topnav-link:hover {
+      color: var(--text-primary);
+    }
+
+    .topnav-link.active {
+      color: var(--accent);
+      font-weight: 600;
+      border-bottom-color: var(--accent);
+    }
+
+    .topbar-cta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .mobile-menu-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 8px 16px;
+      min-height: 36px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+    }
+
+    .btn:active {
+      transform: scale(0.99);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-subtle);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 6px 10px;
+      min-height: 32px;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .btn-danger-outline {
+      background: var(--bg-surface);
+      color: var(--danger);
+      border-color: #FECACA;
+    }
+
+    .btn-danger-outline:hover:not(:disabled) {
+      background: var(--danger-soft);
+    }
+
+    .btn-sm {
+      padding: 6px 12px;
+      min-height: 32px;
+      font-size: 12px;
+    }
+
+    /* Workspace Layout */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: calc(100vh - 58px);
+    }
+
+    /* Sidebar (BigSeller Processing Orders) */
+    .sidebar {
+      width: 256px;
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-hairline);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .sidebar-section-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      padding: 0 10px;
+      margin-bottom: 6px;
+      display: block;
+    }
+
+    .store-select {
+      width: 100%;
+      padding: 8px 10px;
+      min-height: 38px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .accordion-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 14px;
+      font-weight: 700;
+      border-radius: 8px;
+    }
+
+    .accordion-header:hover {
+      background: var(--bg-canvas);
+    }
+
+    .sidebar-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .sidebar-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      min-height: 38px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-weight: 500;
+      text-align: left;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .sidebar-item:hover {
+      background: var(--bg-canvas);
+    }
+
+    .sidebar-item.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .sidebar-count {
+      font-size: 13px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .sidebar-item.active .sidebar-count {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .sidebar-divider {
+      border: none;
+      border-top: 1px dashed var(--border-strong);
+      margin: 8px 10px;
+    }
+
+    .count-red {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .sidebar-account {
+      margin-top: auto;
+      padding: 12px 10px 4px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Main Content */
+    .main-content {
+      flex: 1;
+      min-width: 0;
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+    }
+
+    .page-meta {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Flat 1px Surface Card */
+    .surface-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+    }
+
+    /* Firebase Sync Strip */
+    .sync-strip {
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+    }
+
+    /* Auto-Arrange Control Bar */
+    .auto-bar {
+      padding: 14px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .auto-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .switch-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .switch {
+      position: relative;
+      width: 42px;
+      height: 24px;
+      background: #CBD5E1;
+      border-radius: 999px;
+      border: none;
+      padding: 0;
+      transition: background-color 180ms ease;
+      flex-shrink: 0;
+    }
+
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+    }
+
+    .switch.on {
+      background: var(--success);
+    }
+
+    .switch.on::after {
+      transform: translateX(18px);
+    }
+
+    .segmented-group {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--bg-subtle);
+      border-radius: 8px;
+      gap: 2px;
+    }
+
+    .segmented-btn {
+      padding: 5px 12px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      white-space: nowrap;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .segmented-btn.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    .auto-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Filter & Action Toolbar */
+    .toolbar {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .search-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .input, .select {
+      height: 36px;
+      padding: 0 12px;
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 13px;
+    }
+
+    .search-input {
+      width: 100%;
+      padding-left: 34px;
+    }
+
+    .bulk-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .bulk-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .selected-counter {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-right: 4px;
+    }
+
+    /* High-Density Data Table */
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    table.order-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      min-width: 980px;
+    }
+
+    .order-table th {
+      padding: 11px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--bg-canvas);
+      border-bottom: 1px solid var(--border-hairline);
+      white-space: nowrap;
+    }
+
+    .order-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: top;
+      font-size: 13px;
+    }
+
+    .order-table tbody tr:hover {
+      background: #FAFBFC;
+    }
+
+    .order-table tbody tr.selected-row {
+      background: #F5F7FF;
+    }
+
+    .checkbox-input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .order-id {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .inline-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .item-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .sku-thumb {
+      width: 36px;
+      height: 36px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .item-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      line-height: 1.35;
+      max-width: 290px;
+    }
+
+    .item-sku {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .status-text {
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .status-green { color: var(--success); }
+    .status-amber { color: var(--warning); }
+    .status-red { color: var(--danger); }
+    .status-indigo { color: var(--accent); }
+    .status-muted { color: var(--text-muted); }
+
+    .text-right { text-align: right; }
+
+    /* Empty State */
+    .empty-state {
+      padding: 56px 24px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .empty-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .empty-desc {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      max-width: 440px;
+      margin: 0 0 8px;
+    }
+
+    /* Secondary Views (Auto Rules, Products, Shopee API) */
+    .section-view {
+      flex: 1;
+      max-width: 1220px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .panel-pad {
+      padding: 20px;
+    }
+
+    .panel-title {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .panel-subtitle {
+      margin: 0 0 16px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-full {
+      grid-column: 1 / -1;
+    }
+
+    .field-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .code-box {
+      background: #0F172A;
+      color: #E2E8F0;
+      border-radius: 8px;
+      padding: 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Modals & Drawers */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 80;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 20px 40px rgba(15, 23, 42, 0.16);
+    }
+
+    .modal-card.wide {
+      max-width: 920px;
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .modal-body {
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      background: var(--bg-canvas);
+    }
+
+    .method-cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .method-option {
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 14px;
+      text-align: left;
+      background: var(--bg-surface);
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+
+    .method-option.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .method-option-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+
+    .method-option-desc {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* Toast */
+    .toast-stack {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 380px;
+    }
+
+    .toast {
+      background: #0F172A;
+      color: #FFFFFF;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Print Sheet: Summary List (Matches BigSeller Reference Screenshot) */
+    .summary-sheet {
+      background: #FFFFFF;
+      color: #000000;
+      padding: 24px;
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+    }
+
+    .summary-heading {
+      font-size: 30px;
+      font-weight: 600;
+      margin: 0 0 16px;
+      color: #111827;
+      letter-spacing: -0.02em;
+    }
+
+    .summary-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 24px;
+      font-size: 13.5px;
+      margin-bottom: 10px;
+      color: #111827;
+    }
+
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #1F2937;
+      font-size: 13px;
+    }
+
+    .summary-table th {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid #1F2937;
+      font-weight: 700;
+      background: #FFFFFF;
+      color: #111827;
+    }
+
+    .summary-table th:last-child,
+    .summary-table td:last-child {
+      text-align: center;
+      width: 72px;
+    }
+
+    .summary-table td {
+      padding: 9px 10px;
+      vertical-align: top;
+      color: #111827;
+      line-height: 1.4;
+    }
+
+    .summary-table tbody tr:nth-child(even) {
+      background: #F3F4F6;
+    }
+
+    .qty-plain {
+      font-size: 18px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .qty-circled {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border: 1.75px solid #111827;
+      border-radius: 50%;
+      font-size: 16px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Thermal Shipping Label (100x150mm A6) */
+    .label-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .resi-card {
+      background: #FFFFFF;
+      color: #000000;
+      border: 1.5px solid #0F172A;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+      break-inside: avoid;
+    }
+
+    .resi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1.5px solid #0F172A;
+      padding-bottom: 8px;
+    }
+
+    .resi-brand {
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .resi-courier {
+      font-size: 13px;
+      font-weight: 700;
+      text-align: right;
+    }
+
+    .resi-barcode-box {
+      border-bottom: 1px dashed #64748B;
+      padding-bottom: 8px;
+      text-align: center;
+    }
+
+    .resi-code {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      margin-top: 4px;
+    }
+
+    .resi-parties {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      border-bottom: 1px dashed #64748B;
+      padding-bottom: 8px;
+    }
+
+    .resi-items-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+
+    .resi-items-table th {
+      text-align: left;
+      border-bottom: 1px solid #0F172A;
+      padding: 4px 2px;
+      font-weight: 700;
+    }
+
+    .resi-items-table td {
+      padding: 4px 2px;
+      border-bottom: 1px solid #E2E8F0;
+      vertical-align: top;
+    }
+
+    .resi-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      padding-top: 2px;
+    }
+
+    /* Slide-Over Detail Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.4);
+      display: none;
+      justify-content: flex-end;
+      z-index: 85;
+    }
+
+    .drawer-backdrop.open {
+      display: flex;
+    }
+
+    .drawer-panel {
+      width: 100%;
+      max-width: 500px;
+      background: var(--bg-surface);
+      height: 100%;
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Print Media Rules (Zero window.open needed) */
+    .print-only-root {
+      display: none;
+    }
+
+    @media print {
+      body {
+        background: #FFFFFF !important;
+      }
+      .app-shell,
+      .modal-backdrop,
+      .drawer-backdrop,
+      .toast-stack {
+        display: none !important;
+      }
+      .print-only-root {
+        display: block !important;
+      }
+      .print-only-root .resi-card {
+        page-break-after: always;
+        break-after: page;
+        max-width: 100mm;
+        margin: 0 auto 12mm;
+      }
+      .print-only-root .resi-card:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .summary-sheet {
+        border: none;
+        padding: 0;
+      }
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .topbar {
+        padding: 0 14px;
+        gap: 12px;
+      }
+      .mobile-menu-btn {
+        display: inline-flex;
+      }
+      .sidebar {
+        position: fixed;
+        top: 58px;
+        left: 0;
+        bottom: 0;
+        z-index: 50;
+        transform: translateX(-100%);
+        transition: transform 200ms ease;
+        box-shadow: 4px 0 24px rgba(15, 23, 42, 0.12);
+      }
+      .sidebar.mobile-open {
+        transform: translateX(0);
+      }
+      .grid-2, .form-grid, .label-grid, .method-cards {
+        grid-template-columns: 1fr;
+      }
+      .main-content, .section-view {
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar (Strict 3-Zone Contract) -->
+    <header class="topbar">
+      <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+        <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Buka menu status pesanan">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <a href="#orders" class="brand-mark" id="brandLink">SellerHub</a>
+      </div>
+
+      <nav class="topnav" aria-label="Navigasi utama">
+        <button type="button" class="topnav-link active" data-view="orders">Pesanan</button>
+        <button type="button" class="topnav-link" data-view="automation">Aturan Otomatis</button>
+        <button type="button" class="topnav-link" data-view="products">Produk &amp; SKU</button>
+        <button type="button" class="topnav-link" data-view="ai-chat">AI Chat</button>
+        <button type="button" class="topnav-link" data-view="shopee-api">Integrasi Shopee</button>
+      </nav>
+
+      <div class="topbar-cta">
+        <button type="button" class="btn btn-primary" id="simulateIncomingBtn">+ Simulasi Order Masuk</button>
+      </div>
+    </header>
+
+    <!-- View 1: Orders Workspace (BigSeller Processing Orders) -->
+    <div class="workspace" id="view-orders">
+      <aside class="sidebar" id="ordersSidebar" aria-label="Status pesanan">
+        <div>
+          <label for="storeFilter" class="sidebar-section-label">Toko &amp; Channel</label>
+          <select id="storeFilter" class="store-select">
+            <option value="ALL">Semua Toko (3 Channel)</option>
+            <option value="Shopee · SellerHub Official">Shopee · SellerHub Official</option>
+            <option value="Shopee · Fragrance Lab">Shopee · Fragrance Lab</option>
+            <option value="TikTok Shop · SellerHub">TikTok Shop · SellerHub</option>
+          </select>
+        </div>
+
+        <div>
+          <button type="button" class="accordion-header" id="processingAccordionBtn" aria-expanded="true">
+            <span>Processing Orders</span>
+            <svg id="processingChevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+
+          <nav class="sidebar-nav" id="sidebarStatusList">
+            <!-- Rendered by JS -->
+          </nav>
+        </div>
+
+        <div class="sidebar-account" id="sidebarAccountBox">
+          <span class="sidebar-section-label" style="padding:0;margin-bottom:2px;">Database Firebase</span>
+          <div id="sidebarAuthInfo" style="font-size:12.5px;color:var(--text-secondary);">Menghubungkan...</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="sidebarAuthBtn" style="width:100%;">Masuk dengan Google</button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <!-- Firebase Sync Strip -->
+        <section class="sync-strip" id="firebaseSyncBanner" aria-label="Sinkronisasi Database Firebase">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <strong id="syncTitle" style="font-size:13.5px;color:var(--text-primary);">Database Firebase Firestore siap dihubungkan</strong>
+            <span id="syncSubtitle" style="font-size:13px;color:var(--text-muted);">Masuk dengan Google untuk menyimpan pesanan, pengaturan Drop Off/Pickup, dan riwayat resi ke Firestore secara real-time.</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="seedFirestoreBtn" style="display:none;">Isi 10 Pesanan Contoh</button>
+            <button type="button" class="btn btn-primary btn-sm" id="bannerAuthBtn">Masuk dengan Google</button>
+          </div>
+        </section>
+
+        <div class="page-header">
+          <div>
+            <h1 class="page-title" id="currentTabTitle">New Orders</h1>
+            <div class="page-meta" id="currentTabMeta">
+              <span>Memuat pesanan...</span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="quickPrintSummaryBtn">Cetak Summary List</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="quickPrintResiBtn">Cetak Resi Massal</button>
+          </div>
+        </div>
+
+        <!-- Auto-Arrange Control Bar -->
+        <section class="surface-panel auto-bar" aria-label="Pengaturan atur otomatis pesanan Shopee">
+          <div class="auto-bar-left">
+            <label class="switch-label" for="autoArrangeToggle">
+              <button type="button" role="switch" aria-checked="true" id="autoArrangeToggle" class="switch on"></button>
+              <span>Atur Shopee Otomatis Saat Order Masuk</span>
+            </label>
+
+            <div class="segmented-group" role="group" aria-label="Mode pengiriman otomatis">
+              <button type="button" class="segmented-btn active" data-auto-mode="pickup">Pickup</button>
+              <button type="button" class="segmented-btn" data-auto-mode="dropoff">Drop Off</button>
+              <button type="button" class="segmented-btn" data-auto-mode="rule">Sesuai Aturan Kurir</button>
+            </div>
+          </div>
+
+          <div class="auto-bar-actions">
+            <label class="switch-label" style="font-weight:500;font-size:12.5px;color:var(--text-secondary);" for="autoStreamToggle">
+              <button type="button" role="switch" aria-checked="false" id="autoStreamToggle" class="switch"></button>
+              <span>Simulasi Order Stream (8 dtk)</span>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="autoArrangeAllNewBtn">Proses Semua New Order</button>
+          </div>
+        </section>
+
+        <!-- Order Table Surface -->
+        <section class="surface-panel">
+          <div class="toolbar">
+            <div class="filter-row">
+              <div class="search-wrap">
+                <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="searchInput" class="input search-input" placeholder="Cari No. Pesanan, No. Resi, Nama Pembeli, Produk, atau SKU..." />
+              </div>
+
+              <select id="courierFilter" class="select" aria-label="Filter kurir">
+                <option value="ALL">Semua Kurir</option>
+                <option value="SPX Express">SPX Express</option>
+                <option value="J&T Express">J&amp;T Express</option>
+                <option value="JNE Reguler">JNE Reguler</option>
+                <option value="SiCepat REG">SiCepat REG</option>
+              </select>
+
+              <select id="methodFilter" class="select" aria-label="Filter metode pengiriman">
+                <option value="ALL">Semua Metode</option>
+                <option value="pickup">Pickup</option>
+                <option value="dropoff">Drop Off</option>
+                <option value="unarranged">Belum Diatur</option>
+              </select>
+
+              <select id="printFilter" class="select" aria-label="Filter status cetak">
+                <option value="ALL">Semua Status Cetak</option>
+                <option value="unprinted">Belum Cetak Resi</option>
+                <option value="printed">Sudah Cetak Resi</option>
+              </select>
+            </div>
+
+            <div class="bulk-row">
+              <div class="bulk-left">
+                <span class="selected-counter tabular-nums" id="selectedCounter">0 dipilih</span>
+                <button type="button" class="btn btn-primary btn-sm" id="bulkArrangeBtn" disabled>Atur Pengiriman (Drop Off / Pickup)</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="bulkPrintResiBtn" disabled>Cetak Resi Massal</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="bulkPrintSummaryBtn" disabled>Cetak Summary List SKU</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="bulkAdvanceBtn" style="display:none;"></button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetFiltersBtn">Reset Filter</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="order-table">
+              <thead>
+                <tr>
+                  <th style="width:40px;"><input type="checkbox" id="selectAllCheckbox" class="checkbox-input" aria-label="Pilih semua pesanan di halaman ini" /></th>
+                  <th>No. Pesanan &amp; Channel</th>
+                  <th>Produk &amp; SKU</th>
+                  <th>Pembeli &amp; Tujuan</th>
+                  <th>Kurir &amp; Pengiriman</th>
+                  <th class="text-right">Total</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="ordersTableBody">
+                <!-- Rendered by JS -->
+              </tbody>
+            </table>
+          </div>
+          <div id="ordersEmptyState" class="empty-state" style="display:none;"></div>
+        </section>
+      </main>
+    </div>
+
+    <!-- View 2: Automation Rules -->
+    <section class="section-view" id="view-automation" style="display:none;">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Aturan Otomatis Pengiriman Shopee</h1>
+          <div class="page-meta">
+            <span>Setiap pesanan Shopee berstatus READY_TO_SHIP langsung diatur otomatis tanpa klik manual</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="runAutomationNowBtn">Jalankan Aturan ke New Orders</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="surface-panel panel-pad">
+          <h2 class="panel-title">Preferensi Pickup &amp; Drop Off Default</h2>
+          <p class="panel-subtitle">Menentukan alur pengiriman saat sistem menerima webhook pesanan baru dari Shopee.</p>
+          <div class="form-grid">
+            <div class="field field-full">
+              <label class="field-label" for="ruleAutoEnabled">Status Mesin Otomatis</label>
+              <select id="ruleAutoEnabled" class="select">
+                <option value="true">Aktif — Langsung atur setiap ada pesanan masuk</option>
+                <option value="false">Nonaktif — Simpan di New Orders untuk diatur manual</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ruleDefaultMode">Metode Utama</label>
+              <select id="ruleDefaultMode" class="select">
+                <option value="pickup">Pickup (Kurir jemput ke gudang)</option>
+                <option value="dropoff">Drop Off (Antar ke counter kurir)</option>
+                <option value="rule">Ikuti pemetaan per kurir di sebelah</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ruleTargetStatus">Tujuan Status Setelah Diatur</label>
+              <select id="ruleTargetStatus" class="select">
+                <option value="in_process">In Process Orders (Siap cetak resi &amp; packing)</option>
+                <option value="to_pickup">To Pickup Orders (Langsung siap dijemput/antar)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="rulePickupSlot">Slot Jam Pickup Otomatis</label>
+              <select id="rulePickupSlot" class="select">
+                <option value="13:00 - 17:00 WIB">Siang (13:00 - 17:00 WIB)</option>
+                <option value="09:00 - 12:00 WIB">Pagi (09:00 - 12:00 WIB)</option>
+                <option value="18:00 - 21:00 WIB">Sore / Malam (18:00 - 21:00 WIB)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ruleDropoffBranch">Catatan Cabang Drop Off</label>
+              <input type="text" id="ruleDropoffBranch" class="input" value="Agen SPX / J&amp;T Kebon Jeruk" />
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="rulePickupAddress">Alamat Pickup Gudang Utama</label>
+              <input type="text" id="rulePickupAddress" class="input" value="Jl. Meruya Ilir No. 48, Kembangan, Jakarta Barat 11620 (Gudang SellerHub)" />
+            </div>
+          </div>
+          <div style="margin-top:16px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn-primary" id="saveAutoSettingsBtn">Simpan Pengaturan</button>
+          </div>
+        </div>
+
+        <div class="surface-panel panel-pad">
+          <h2 class="panel-title">Pemetaan Metode Per Kurir</h2>
+          <p class="panel-subtitle">Aktif saat Metode Utama diatur ke "Ikuti pemetaan per kurir".</p>
+          <table class="order-table" style="min-width:0;">
+            <thead>
+              <tr>
+                <th>Jasa Kirim</th>
+                <th>Metode Otomatis</th>
+                <th>Estimasi Format Resi</th>
+              </tr>
+            </thead>
+            <tbody id="courierRulesBody">
+              <!-- Rendered by JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="surface-panel panel-pad">
+        <h2 class="panel-title">Riwayat Eksekusi Auto-Arrange</h2>
+        <p class="panel-subtitle">Log pesanan Shopee yang otomatis diatur ke Drop Off atau Pickup oleh sistem.</p>
+        <div class="table-scroll">
+          <table class="order-table" style="min-width:680px;">
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>No. Pesanan</th>
+                <th>Toko</th>
+                <th>Kurir</th>
+                <th>Metode</th>
+                <th>No. Resi</th>
+                <th>Status Tujuan</th>
+              </tr>
+            </thead>
+            <tbody id="automationLogsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 3: Products & SKU -->
+    <section class="section-view" id="view-products" style="display:none;">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Katalog SKU Produk &amp; Kebutuhan Packing</h1>
+          <div class="page-meta">
+            <span>Rekapitulasi SKU produk dari seluruh pesanan aktif untuk memudahkan persiapan stok dan Summary List</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="printAllActiveSummaryBtn">Cetak Summary List (Siap Kirim)</button>
+      </div>
+
+      <div class="surface-panel">
+        <div class="table-scroll">
+          <table class="order-table" style="min-width:740px;">
+            <thead>
+              <tr>
+                <th>SKU Produk</th>
+                <th>Nama Produk</th>
+                <th>Variasi</th>
+                <th class="text-right">Harga Satuan</th>
+                <th class="text-right">Qty di Pesanan Aktif</th>
+                <th class="text-right">Stok Gudang</th>
+              </tr>
+            </thead>
+            <tbody id="productsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 4: Shopee Open Platform Verification & Sandbox -->
+    <section class="section-view" id="view-shopee-api" style="display:none;">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Shopee Open Platform (Mode Verifikasi &amp; Sandbox)</h1>
+          <div class="page-meta">
+            <span>Status Aplikasi: Dalam Tahap Verifikasi Shopee</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>Mode Operasional: Sandbox Simulator Aktif</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary" id="resetDemoDataBtn">Reset Data Demo</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="surface-panel panel-pad">
+          <h2 class="panel-title">Kredensial Shopee Open Platform v2</h2>
+          <p class="panel-subtitle">Partner ID &amp; Shop ID tersimpan di Firestore (jika login). Partner Key hanya disimpan lokal di browser demi keamanan.</p>
+
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="apiEnv">Environment</label>
+              <select id="apiEnv" class="select">
+                <option value="sandbox">Sandbox / Tahap Verifikasi (Aktif)</option>
+                <option value="production">Production (Setelah Verifikasi Disetujui)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="apiPartnerId">Partner ID</label>
+              <input type="text" id="apiPartnerId" class="input font-mono" placeholder="Contoh: 2008419" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="apiPartnerKey">Partner Key (hanya disimpan lokal)</label>
+              <input type="password" id="apiPartnerKey" class="input font-mono" placeholder="shpk..." />
+            </div>
+            <div class="field">
+              <label class="field-label" for="apiShopId">Shop ID</label>
+              <input type="text" id="apiShopId" class="input font-mono" placeholder="Contoh: 882910412" />
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="apiWebhookUrl">Webhook Push URL (Server Lokal / Cloud)</label>
+              <input type="text" id="apiWebhookUrl" class="input font-mono" readonly />
+            </div>
+          </div>
+
+          <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary" id="testSignBtn">Uji Signature HMAC-SHA256</button>
+            <button type="button" class="btn btn-primary" id="saveApiConfigBtn">Simpan Konfigurasi</button>
+          </div>
+        </div>
+
+        <div class="surface-panel panel-pad">
+          <h2 class="panel-title">Simulator Webhook &amp; Endpoint v2</h2>
+          <p class="panel-subtitle">Uji alur Shopee Webhook <code>ORDER_STATUS_UPDATE</code> dan pemanggilan <code>v2.logistics.ship_order</code> secara langsung.</p>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+            <button type="button" class="btn btn-primary btn-sm" id="testWebhookOrderBtn">Simulasi Webhook Order Baru</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="testShipOrderApiBtn">Simulasi v2.logistics.ship_order</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="testAirwayBillApiBtn">Simulasi create_shipping_document</button>
+          </div>
+
+          <div class="code-box" id="apiConsoleOutput">{
+  "environment": "sandbox_verification_mode",
+  "message": "Klik salah satu tombol simulasi di atas untuk melihat payload Shopee Open Platform v2."
+}</div>
+        </div>
+      </div>
+
+      <div class="surface-panel panel-pad">
+        <h2 class="panel-title">Deploy Endpoint Webhook 24/7 di Cloudflare Workers (Gratis)</h2>
+        <p class="panel-subtitle">File siap pakai sudah tersedia di folder <code>cloudflare/worker.js</code> dan <code>cloudflare/wrangler.toml</code> (termasuk auto-arrange saat pesanan masuk, callback OAuth Shopee, dan Cron Trigger refresh token setiap 3 jam).</p>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-label" for="cfWorkerBaseUrl">URL Cloudflare Worker Anda</label>
+            <input type="url" id="cfWorkerBaseUrl" class="input font-mono" placeholder="https://sellerhub-shopee-worker.akun-anda.workers.dev" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="cfWebhookTargetUrl">URL Push Webhook untuk Shopee Open Platform</label>
+            <input type="text" id="cfWebhookTargetUrl" class="input font-mono" readonly />
+          </div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-primary btn-sm" id="saveCfWorkerBtn">Simpan URL Worker</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="copyCfWebhookBtn">Salin Webhook URL</button>
+        </div>
+
+        <div class="code-box" style="margin-top:14px;">1. Daftar akun gratis di dash.cloudflare.com → buka Workers &amp; Pages.
+2. Buat KV Namespace bernama SHOPEE_KV, lalu isi ID-nya di cloudflare/wrangler.toml.
+3. Jalankan di terminal folder cloudflare/:
+   npx wrangler secret put SHOPEE_PARTNER_ID
+   npx wrangler secret put SHOPEE_PARTNER_KEY
+   npx wrangler deploy
+4. Tempel URL Worker Anda di kolom atas, lalu daftarkan /api/shopee/webhook &amp; /api/shopee/callback di Shopee Open Platform.</div>
+      </div>
+    </section>
+
+    <!-- View 5: AI Auto-Reply Chat Shopee -->
+    <section class="section-view" id="view-ai-chat" style="display:none;">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Pengaturan AI Balas Chat Shopee</h1>
+          <div class="page-meta">
+            <span>Atur gaya bahasa, pengetahuan toko, dan batas eskalasi admin untuk membalas chat pembeli Shopee otomatis</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="saveAiChatSettingsBtn">Simpan Pengaturan AI</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="surface-panel panel-pad">
+          <h2 class="panel-title">Aturan Balasan AI &amp; Eskalasi</h2>
+          <p class="panel-subtitle">Tersimpan ke Firebase Firestore (jika login) atau browser lokal. API AI dijalankan aman di server.</p>
+
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="aiChatEnabled">Status AI Balas Chat</label>
+              <select id="aiChatEnabled" class="select">
+                <option value="true">Aktif — Siapkan / balas chat otomatis</option>
+                <option value="false">Nonaktif — Hanya uji manual</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="aiAutoSendMode">Mode Pengiriman Balasan</label>
+              <select id="aiAutoSendMode" class="select">
+                <option value="auto_send">Kirim Otomatis (v2.sellerchat.send_message)</option>
+                <option value="draft_only">Simpan Draft Saja (Review Admin)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="aiTone">Gaya Bahasa Balasan</label>
+              <select id="aiTone" class="select">
+                <option value="ramah_sopan">Ramah &amp; Sopan (Sapaan Kak)</option>
+                <option value="cepat_ringkas">Cepat &amp; Ringkas (2-3 kalimat)</option>
+                <option value="persuasif_promo">Persuasif &amp; Dorong Checkout</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="aiReplyDelay">Jeda Balasan Natural (detik)</label>
+              <input type="number" id="aiReplyDelay" class="input tabular-nums" min="0" max="300" value="5" />
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="aiShopPersona">Nama Persona Admin Toko</label>
+              <input type="text" id="aiShopPersona" class="input" maxlength="200" placeholder="Admin SellerHub Official" />
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="aiHandoffKeywords">Kata Kunci Eskalasi ke Admin Manusia (pisahkan dengan koma)</label>
+              <input type="text" id="aiHandoffKeywords" class="input" maxlength="300" placeholder="rusak, pecah, bocor, komplain, refund, salah kirim" />
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="aiStoreKnowledge">Pengetahuan Toko, FAQ Produk &amp; Jadwal Kirim</label>
+              <textarea id="aiStoreKnowledge" class="input" rows="5" maxlength="2000" style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical;"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="surface-panel panel-pad" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <h2 class="panel-title">Uji Coba Balasan Chat Pembeli Shopee</h2>
+            <p class="panel-subtitle">Pilih contoh chat pembeli atau tulis pertanyaan sendiri untuk menguji respon AI berdasarkan aturan dan katalog SKU Anda.</p>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;" id="sampleChatButtons">
+            <button type="button" class="btn btn-secondary btn-sm" data-sample-chat="stock">Tanya Stok &amp; Ketahanan Parfum</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sample-chat="shipping">Tanya Kapan Dikirim / Resi</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sample-chat="complaint">Komplain Botol Pecah (Eskalasi)</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="testBuyerName">Nama Pembeli</label>
+              <input type="text" id="testBuyerName" class="input" value="Rizky Pratama" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="testOrderContext">Lampirkan Konteks Pesanan (Opsional)</label>
+              <select id="testOrderContext" class="select"></select>
+            </div>
+            <div class="field field-full">
+              <label class="field-label" for="testBuyerMessage">Pesan Masuk dari Pembeli Shopee</label>
+              <textarea id="testBuyerMessage" class="input" rows="3" style="height:auto;padding:10px 12px;resize:vertical;">Kak parfum Vanilla Cake ready gak? Tahan berapa lama ya, dan kalau checkout hari ini dikirim kapan?</textarea>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="generateAiReplyBtn">Buat Balasan AI</button>
+          </div>
+
+          <div id="aiReplyStatusLine" style="font-size:12.5px;color:var(--text-muted);display:none;"></div>
+
+          <div class="field">
+            <label class="field-label" for="aiReplyPreview">Hasil Balasan AI (Bisa Diedit Sebelum Dikirim)</label>
+            <textarea id="aiReplyPreview" class="input" rows="4" style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical;" placeholder="Hasil balasan AI akan muncul di sini..."></textarea>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="sendSimulatedChatBtn" disabled>Simulasi Kirim ke Chat Shopee</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal: Arrange Shipment (Drop Off & Pickup) -->
+  <div class="modal-backdrop" id="arrangeModal" role="dialog" aria-modal="true" aria-labelledby="arrangeModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title" id="arrangeModalTitle">Atur Pengiriman Shopee</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="arrangeModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <div id="arrangeSummaryText" style="font-size:13px;color:var(--text-secondary);"></div>
+
+        <div class="method-cards">
+          <button type="button" class="method-option active" data-arrange-choice="pickup">
+            <div class="method-option-title">Pickup (Kurir Jemput)</div>
+            <div class="method-option-desc">Kurir menjemput paket ke alamat gudang sesuai jadwal slot pickup.</div>
+          </button>
+          <button type="button" class="method-option" data-arrange-choice="dropoff">
+            <div class="method-option-title">Drop Off (Antar ke Agen)</div>
+            <div class="method-option-desc">Penjual mengantar paket langsung ke gerai/agen ekspedisi terdekat.</div>
+          </button>
+        </div>
+
+        <div id="pickupDetailsBox" class="form-grid">
+          <div class="field field-full">
+            <label class="field-label" for="modalPickupAddress">Alamat Pickup</label>
+            <input type="text" id="modalPickupAddress" class="input" />
+          </div>
+          <div class="field field-full">
+            <label class="field-label" for="modalPickupSlot">Jadwal Pickup</label>
+            <select id="modalPickupSlot" class="select">
+              <option value="13:00 - 17:00 WIB">Hari Ini · 13:00 - 17:00 WIB</option>
+              <option value="18:00 - 21:00 WIB">Hari Ini · 18:00 - 21:00 WIB</option>
+              <option value="09:00 - 12:00 WIB">Besok · 09:00 - 12:00 WIB</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="dropoffDetailsBox" class="field" style="display:none;">
+          <label class="field-label" for="modalDropoffNote">Agen / Counter Drop Off</label>
+          <input type="text" id="modalDropoffNote" class="input" />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="modalTargetTab">Status Setelah Pengaturan</label>
+          <select id="modalTargetTab" class="select">
+            <option value="in_process">In Process Orders (Cetak Resi dulu)</option>
+            <option value="to_pickup">To Pickup Orders (Langsung siap kirim)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="arrangeModal">Batal</button>
+        <button type="button" class="btn btn-primary" id="confirmArrangeBtn">Konfirmasi &amp; Generate Resi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cetak Resi Massal -->
+  <div class="modal-backdrop" id="resiModal" role="dialog" aria-modal="true" aria-labelledby="resiModalTitle">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="resiModalTitle">Cetak Resi Massal (Thermal 100x150mm)</h3>
+          <div style="font-size:12.5px;color:var(--text-muted);" id="resiModalSubtitle"></div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="resiModal">Tutup</button>
+      </div>
+      <div class="modal-body" style="background:var(--bg-canvas);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;cursor:pointer;">
+            <input type="checkbox" id="markPrintedMoveCheckbox" class="checkbox-input" checked />
+            <span>Tandai "Sudah Cetak" &amp; pindahkan order In Process ke To Pickup Orders saat mencetak</span>
+          </label>
+        </div>
+        <div class="label-grid" id="resiPreviewContainer"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="resiModal">Batal</button>
+        <button type="button" class="btn btn-primary" id="executePrintResiBtn">Cetak Semua Resi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cetak Summary List Berdasarkan SKU -->
+  <div class="modal-backdrop" id="summaryModal" role="dialog" aria-modal="true" aria-labelledby="summaryModalTitle">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="summaryModalTitle">Cetak Summary List Berdasarkan SKU Produk</h3>
+          <div style="font-size:12.5px;color:var(--text-muted);">Daftar rekapitulasi barang per SKU &amp; variasi untuk tim packing gudang</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="summaryModal">Tutup</button>
+      </div>
+      <div class="modal-body" style="background:var(--bg-canvas);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label style="font-size:12.5px;font-weight:600;color:var(--text-secondary);">Urutkan:</label>
+            <select id="summarySortSelect" class="select" style="height:32px;">
+              <option value="sku_asc">SKU (A - Z)</option>
+              <option value="qty_desc">Qty Terbanyak</option>
+              <option value="qty_asc">Qty Terkecil (Persis BigSeller)</option>
+            </select>
+          </div>
+          <span style="font-size:12.5px;color:var(--text-muted);">Qty &gt; 1 otomatis diberi lingkaran penanda untuk mencegah salah kirim</span>
+        </div>
+
+        <div id="summaryPreviewContainer"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="summaryModal">Batal</button>
+        <button type="button" class="btn btn-primary" id="executePrintSummaryBtn">Cetak Summary List</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-Over Order Detail Drawer -->
+  <div class="drawer-backdrop" id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-panel">
+      <div class="modal-header">
+        <h3 class="modal-title" id="drawerTitle">Detail Pesanan</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeDrawerBtn">Tutup</button>
+      </div>
+      <div class="modal-body" id="drawerBody" style="flex:1;"></div>
+      <div class="modal-footer" id="drawerFooter"></div>
+    </div>
+  </div>
+
+  <!-- Hidden Print Root (Rendered cleanly on window.print) -->
+  <div class="print-only-root" id="printOnlyRoot"></div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithPopup,
+      signOut
+    } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
+    import {
+      getFirestore,
+      collection,
+      doc,
+      getDoc,
+      getDocs,
+      getDocFromServer,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      writeBatch,
+      query,
+      where,
+      limit,
+      onSnapshot,
+      serverTimestamp
+    } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+
+    const STORAGE_KEY = 'sellerhub_omnichannel_state_v2';
+    const SECRET_KEY_STORAGE = 'sellerhub_shopee_partner_key';
+
+    const OperationType = {
+      CREATE: 'create',
+      UPDATE: 'update',
+      DELETE: 'delete',
+      LIST: 'list',
+      GET: 'get',
+      WRITE: 'write'
+    };
+
+    let firebaseApp = null;
+    let auth = null;
+    let db = null;
+    let googleProvider = null;
+    let firebaseReady = false;
+    let authReady = false;
+    let currentUser = null;
+    let unsubscribeOrders = null;
+    let unsubscribeLogs = null;
+
+    function handleFirestoreError(error, operationType, path) {
+      const errInfo = {
+        error: error instanceof Error ? error.message : String(error),
+        authInfo: {
+          userId: auth?.currentUser?.uid || null,
+          email: auth?.currentUser?.email || null,
+          emailVerified: auth?.currentUser?.emailVerified ?? null,
+          isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+          tenantId: auth?.currentUser?.tenantId || null,
+          providerInfo: auth?.currentUser?.providerData?.map(provider => ({
+            providerId: provider.providerId,
+            email: provider.email
+          })) || []
+        },
+        operationType,
+        path
+      };
+      console.error('Firestore Error: ', JSON.stringify(errInfo));
+      throw new Error(JSON.stringify(errInfo));
+    }
+
+    function getApiBase() {
+      const cfUrl = (state.shopeeConfig && state.shopeeConfig.cfWorkerUrl ? state.shopeeConfig.cfWorkerUrl : '').trim().replace(/\/+$/, '');
+      const isStaticHost = /github\.io|pages\.dev/i.test(window.location.hostname);
+      if (isStaticHost && cfUrl) return cfUrl;
+      return '';
+    }
+
+    async function initFirebase() {
+      try {
+        const resp = await fetch('./firebase-applet-config.json');
+        if (!resp.ok) return;
+        const cfg = await resp.json();
+        firebaseApp = initializeApp(cfg);
+        auth = getAuth(firebaseApp);
+        db = getFirestore(firebaseApp, cfg.firestoreDatabaseId);
+        googleProvider = new GoogleAuthProvider();
+        firebaseReady = true;
+
+        // Mandatory startup connection check
+        (async function testConnection() {
+          try {
+            await getDocFromServer(doc(db, 'test', 'connection'));
+          } catch (error) {
+            if (error instanceof Error && error.message.includes('the client is offline')) {
+              console.error('Please check your Firebase configuration.');
+            }
+          }
+        })();
+
+        onAuthStateChanged(auth, (user) => {
+          authReady = true;
+          currentUser = user;
+          updateAuthUI();
+          if (user) {
+            attachFirestoreSync(user);
+          } else {
+            detachFirestoreSync();
+            state = loadLocalState();
+            renderAll();
+          }
+        });
+      } catch (err) {
+        console.warn('Firebase config tidak tersedia, berjalan di mode lokal:', err);
+        authReady = true;
+        updateAuthUI();
+      }
+    }
+
+    const SKU_CATALOG = [
+      { sku: 'LL_COOKIES_VANILLA', name: '[TERMURAH] Parfum Vanilla Cake EDP 30ml Cookies Vanilla Eau de Parfume by Lolaloli Awet Tahan Lama', variation: '--', price: 32000, stock: 145 },
+      { sku: 'LL_MATCHA_CAKE', name: '[BEST SELLER] Parfum Matcha Cake Eau De Parfume 12LAB Parfum Wanita Pria Tahan Lama', variation: '--', price: 34000, stock: 98 },
+      { sku: 'MS_VANILLA_LACE', name: 'Parfum Scandalous KEHED Parfum Pria Wanita Parfum Tahan Lama Minyak Wangi Pria Wanita', variation: 'VANILLA L4CE,30ML', price: 29500, stock: 74 },
+      { sku: 'Mix_Opium x Vanilla', name: 'Parfum Mix Blackpium x Vanilla Promo Parfum 35ml Aroma Elegant Mewah Fresh Eau De Parfume', variation: 'Opium x Vanilla', price: 38000, stock: 62 },
+      { sku: 'OC_peachy', name: 'BEST SELLER TERMURAH Parfum Inspired Octarrina Scandalusy Eau De Parfum botol kaca', variation: 'PEACHY', price: 27000, stock: 112 },
+      { sku: 'OC_pramugari', name: 'BEST SELLER TERMURAH Parfum Inspired Octarrina Scandalusy Eau De Parfum botol kaca', variation: 'PRAMUGARI AIR', price: 27000, stock: 86 },
+      { sku: 'OC_v.eros', name: 'BEST SELLER TERMURAH Parfum Inspired Octarrina Scandalusy Eau De Parfum botol kaca', variation: 'V. EROS', price: 27000, stock: 64 },
+      { sku: 'OC_vlace', name: 'BEST SELLER TERMURAH Parfum Inspired Octarrina Scandalusy Eau De Parfum botol kaca', variation: 'VANILLA LACE', price: 27000, stock: 91 },
+      { sku: 'lovely_', name: 'Parfum Unisex Inspired By LOVELY SERIES EDP Parfum Tahan Lama 30ml', variation: 'sandalousk', price: 31000, stock: 53 },
+      { sku: 'LL_FRESH_MELON', name: '[BEST SELLER] Parfum Melon EDP 30ml Fresh Melon Eau de Parfume by Lolaloli Awet Tahan Lama', variation: '--', price: 32000, stock: 120 },
+      { sku: 'OC_bacaratte', name: 'BEST SELLER TERMURAH Parfum Inspired Octarrina Scandalusy Eau De Parfum botol kaca', variation: 'BACARATTE', price: 27000, stock: 138 }
+    ];
+
+    const BUYERS = [
+      { name: 'Rizky Pratama', phone: '0812-8492-3102', address: 'Jl. Kemanggisan Raya No. 14, Palmerah, Jakarta Barat, DKI Jakarta 11480' },
+      { name: 'Nadia Kusuma', phone: '0856-9120-4481', address: 'Perum Bumi Serpong Damai Blok G3/12, Serpong, Tangerang Selatan 15310' },
+      { name: 'Dimas Wijaya', phone: '0813-2201-7790', address: 'Jl. Setiabudi No. 89, Sukasari, Kota Bandung, Jawa Barat 40153' },
+      { name: 'Siti Aminah', phone: '0878-3341-9023', address: 'Jl. Diponegoro No. 21, Tegalsari, Kota Surabaya, Jawa Timur 60264' },
+      { name: 'Budi Santoso', phone: '0821-4582-1193', address: 'Jl. Pandanaran No. 54, Semarang Tengah, Kota Semarang 50134' },
+      { name: 'Aulia Putri', phone: '0819-7731-6620', address: 'Jl. Kaliurang KM 7, Sleman, DI Yogyakarta 55281' },
+      { name: 'Fajar Ramadhan', phone: '0852-6612-8834', address: 'Jl. Ahmad Yani No. 112, Medan Baru, Kota Medan 20153' },
+      { name: 'Clara Wijaya', phone: '0817-9902-4150', address: 'Jl. Sunset Road No. 33, Kuta, Badung, Bali 80361' }
+    ];
+
+    const STORES = [
+      'Shopee · SellerHub Official',
+      'Shopee · Fragrance Lab',
+      'TikTok Shop · SellerHub'
+    ];
+
+    const COURIERS = ['SPX Express', 'J&T Express', 'JNE Reguler', 'SiCepat REG'];
+
+    function generateOrderSn() {
+      const prefix = '261214';
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
+      let suffix = '';
+      for (let i = 0; i < 8; i++) {
+        suffix += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return prefix + suffix;
+    }
+
+    function generateTrackingNumber(courier) {
+      const rand = Math.floor(1000000000 + Math.random() * 8999999999);
+      if (courier === 'SPX Express') return 'SPXID06' + String(rand).slice(0, 9);
+      if (courier === 'J&T Express') return 'JP' + String(rand);
+      if (courier === 'JNE Reguler') return 'JNE' + String(rand).slice(0, 9);
+      return 'SC' + String(rand);
+    }
+
+    function formatCurrency(amount) {
+      return 'Rp ' + Number(amount || 0).toLocaleString('id-ID');
+    }
+
+    function formatDateTimeShort(iso) {
+      const d = new Date(iso || Date.now());
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())} ${months[d.getMonth()]} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function formatSummaryPrintTime(date = new Date()) {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${months[date.getMonth()]} ${date.getDate()},${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function sanitizeOrderItem(it) {
+      return {
+        sku: String(it.sku || '').slice(0, 80),
+        name: String(it.name || '').slice(0, 200),
+        variation: String(it.variation || '--').slice(0, 100),
+        price: Number(it.price || 0),
+        qty: Math.max(1, Math.floor(Number(it.qty || 1)))
+      };
+    }
+
+    function createOrderRecord(idx, status, opts = {}) {
+      const now = Date.now();
+      const min = 60 * 1000;
+      const hr = 60 * min;
+      const buyer = BUYERS[idx % BUYERS.length];
+      const courier = opts.courier || COURIERS[idx % COURIERS.length];
+      const store = opts.store || (idx % 5 === 4 ? 'TikTok Shop · SellerHub' : STORES[idx % 2]);
+      const rawItems = opts.items || [{ ...SKU_CATALOG[idx % SKU_CATALOG.length], qty: 1 }];
+      const items = rawItems.slice(0, 20).map(sanitizeOrderItem);
+      const total = items.reduce((sum, it) => sum + it.price * it.qty, 0);
+      const method = opts.method !== undefined
+        ? opts.method
+        : (status === 'new' || status === 'unpaid' || status === 'platform_processing' || status === 'voided' ? '' : (idx % 2 === 0 ? 'pickup' : 'dropoff'));
+      const trackingNumber = opts.trackingNumber !== undefined
+        ? opts.trackingNumber
+        : (method ? generateTrackingNumber(courier) : '');
+      const orderSn = opts.orderSn || generateOrderSn();
+      const isPrinted = opts.printed !== undefined ? opts.printed : (status === 'to_pickup' || status === 'shipped' || status === 'completed');
+
+      return {
+        id: opts.id || `ORD_${orderSn}`,
+        orderSn,
+        channel: store.startsWith('TikTok') ? 'TikTok Shop' : 'Shopee',
+        store,
+        status,
+        cancelPending: Boolean(opts.cancelPending),
+        cancelReason: String(opts.cancelReason || '').slice(0, 300),
+        orderTime: new Date(now - (idx * 23 + 5) * min).toISOString(),
+        shipBy: new Date(now + (24 - (idx % 12)) * hr).toISOString(),
+        buyerName: buyer.name,
+        buyerPhone: buyer.phone,
+        buyerAddress: buyer.address,
+        courier,
+        paymentMethod: idx % 3 === 0 ? 'COD (Bayar di Tempat)' : 'ShopeePay / Transfer',
+        isCod: idx % 3 === 0,
+        shippingMethod: method || '',
+        pickupSlot: method === 'pickup' ? '13:00 - 17:00 WIB' : '',
+        pickupAddress: method === 'pickup' ? 'Jl. Meruya Ilir No. 48, Kembangan, Jakarta Barat 11620' : '',
+        dropoffNote: method === 'dropoff' ? 'Agen SPX / J&T Kebon Jeruk' : '',
+        trackingNumber,
+        printed: isPrinted,
+        printedAt: isPrinted ? new Date(now - idx * 8 * min).toISOString() : '',
+        autoArranged: Boolean(opts.autoArranged),
+        items,
+        total
+      };
+    }
+
+    function createDemoSeedOrders(maxCount = 39) {
+      const list = [
+        createOrderRecord(1, 'new', { items: [{ ...SKU_CATALOG[0], qty: 1 }] }),
+        createOrderRecord(2, 'new', { items: [{ ...SKU_CATALOG[1], qty: 1 }, { ...SKU_CATALOG[9], qty: 1 }] }),
+        createOrderRecord(3, 'new', { items: [{ ...SKU_CATALOG[2], qty: 2 }] }),
+        createOrderRecord(7, 'in_process', { method: 'pickup', printed: false, autoArranged: true, items: [{ ...SKU_CATALOG[0], qty: 1 }] }),
+        createOrderRecord(8, 'in_process', { method: 'dropoff', printed: false, autoArranged: true, items: [{ ...SKU_CATALOG[5], qty: 1 }] }),
+        createOrderRecord(11, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[0], qty: 1 }] }),
+        createOrderRecord(12, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[1], qty: 1 }] }),
+        createOrderRecord(18, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[9], qty: 2 }] }),
+        createOrderRecord(19, 'to_pickup', { method: 'dropoff', items: [{ ...SKU_CATALOG[10], qty: 2 }] }),
+        createOrderRecord(33, 'cancel', { cancelPending: true, cancelReason: 'Pembeli ingin ubah variasi aroma', items: [{ ...SKU_CATALOG[4], qty: 1 }] })
+      ];
+
+      if (maxCount <= 10) return list;
+
+      return [
+        ...list,
+        createOrderRecord(4, 'new', { items: [{ ...SKU_CATALOG[10], qty: 1 }] }),
+        createOrderRecord(5, 'new', { items: [{ ...SKU_CATALOG[4], qty: 1 }] }),
+        createOrderRecord(6, 'new', { items: [{ ...SKU_CATALOG[3], qty: 1 }] }),
+        createOrderRecord(9, 'in_process', { method: 'pickup', items: [{ ...SKU_CATALOG[6], qty: 1 }, { ...SKU_CATALOG[7], qty: 1 }] }),
+        createOrderRecord(10, 'in_process', { method: 'dropoff', printed: true, items: [{ ...SKU_CATALOG[8], qty: 1 }] }),
+        createOrderRecord(13, 'to_pickup', { method: 'dropoff', items: [{ ...SKU_CATALOG[2], qty: 1 }] }),
+        createOrderRecord(14, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[3], qty: 1 }] }),
+        createOrderRecord(15, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[4], qty: 1 }, { ...SKU_CATALOG[5], qty: 1 }] }),
+        createOrderRecord(16, 'to_pickup', { method: 'dropoff', items: [{ ...SKU_CATALOG[6], qty: 1 }, { ...SKU_CATALOG[7], qty: 1 }] }),
+        createOrderRecord(17, 'to_pickup', { method: 'pickup', items: [{ ...SKU_CATALOG[8], qty: 1 }] }),
+        createOrderRecord(20, 'shipped', { method: 'pickup', items: [{ ...SKU_CATALOG[0], qty: 2 }] }),
+        createOrderRecord(21, 'shipped', { method: 'dropoff', items: [{ ...SKU_CATALOG[1], qty: 1 }] }),
+        createOrderRecord(25, 'platform_processing', { items: [{ ...SKU_CATALOG[3], qty: 1 }] }),
+        createOrderRecord(27, 'completed', { method: 'pickup', items: [{ ...SKU_CATALOG[10], qty: 3 }] }),
+        createOrderRecord(28, 'completed', { method: 'dropoff', items: [{ ...SKU_CATALOG[0], qty: 2 }] }),
+        createOrderRecord(34, 'cancel', { cancelPending: false, cancelReason: 'Dibatalkan otomatis oleh sistem (melewati batas bayar)', items: [{ ...SKU_CATALOG[6], qty: 1 }] }),
+        createOrderRecord(36, 'unpaid', { items: [{ ...SKU_CATALOG[0], qty: 1 }] }),
+        createOrderRecord(37, 'unpaid', { items: [{ ...SKU_CATALOG[10], qty: 2 }] }),
+        createOrderRecord(39, 'voided', { items: [{ ...SKU_CATALOG[2], qty: 1 }] })
+      ];
+    }
+
+    function createDefaultAutomation() {
+      return {
+        enabled: true,
+        defaultMode: 'pickup',
+        targetStatus: 'in_process',
+        pickupSlot: '13:00 - 17:00 WIB',
+        pickupAddress: 'Jl. Meruya Ilir No. 48, Kembangan, Jakarta Barat 11620 (Gudang SellerHub)',
+        dropoffBranch: 'Agen SPX / J&T Kebon Jeruk',
+        courierRules: {
+          'SPX Express': 'pickup',
+          'J&T Express': 'pickup',
+          'JNE Reguler': 'dropoff',
+          'SiCepat REG': 'pickup'
+        },
+        logs: []
+      };
+    }
+
+    function createDefaultAiChatSettings() {
+      return {
+        enabled: true,
+        autoSendMode: 'auto_send',
+        tone: 'ramah_sopan',
+        shopPersona: 'Admin SellerHub Official',
+        handoffKeywords: 'rusak, pecah, bocor, komplain, refund, salah kirim',
+        replyDelaySeconds: 5,
+        storeKnowledge: 'Semua varian parfum EDP 30ml/35ml ready stock selama masih bisa di-checkout. Ketahanan aroma 6-8 jam (tergantung aktivitas). Pesanan masuk sebelum jam 15:00 WIB langsung diatur pengiriman (Pickup/Drop Off) dan dikirim di hari yang sama.'
+      };
+    }
+
+    function createInitialLocalState() {
+      const orders = createDemoSeedOrders(39);
+      const automation = createDefaultAutomation();
+      automation.logs = [
+        {
+          id: 'LOG_1',
+          time: new Date(Date.now() - 12 * 60000).toISOString(),
+          orderSn: orders[3].orderSn,
+          store: orders[3].store,
+          courier: orders[3].courier,
+          method: 'pickup',
+          trackingNumber: orders[3].trackingNumber,
+          targetStatus: 'In Process Orders'
+        },
+        {
+          id: 'LOG_2',
+          time: new Date(Date.now() - 28 * 60000).toISOString(),
+          orderSn: orders[4].orderSn,
+          store: orders[4].store,
+          courier: orders[4].courier,
+          method: 'dropoff',
+          trackingNumber: orders[4].trackingNumber,
+          targetStatus: 'In Process Orders'
+        }
+      ];
+      return {
+        orders,
+        automation,
+        aiChat: createDefaultAiChatSettings(),
+        shopeeConfig: {
+          env: 'sandbox',
+          partnerId: '2008419',
+          partnerKey: localStorage.getItem(SECRET_KEY_STORAGE) || '',
+          shopId: '882910412'
+        }
+      };
+    }
+
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.orders) && parsed.automation) {
+            if (!parsed.aiChat) parsed.aiChat = createDefaultAiChatSettings();
+            return parsed;
+          }
+        }
+      } catch (_err) { /* ignore */ }
+      return createInitialLocalState();
+    }
+
+    let state = loadLocalState();
+    let currentView = 'orders';
+    let currentTab = 'new';
+    let currentStore = 'ALL';
+    let selectedIds = new Set();
+    let arrangeTargetIds = [];
+    let selectedArrangeChoice = 'pickup';
+    let currentResiOrderIds = [];
+    let currentSummaryOrderIds = [];
+    let autoStreamTimer = null;
+
+    function saveLocalState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (_err) { /* ignore */ }
+    }
+
+    // --- Firestore Persistence Helpers ---
+    function toFirestoreOrderPayload(order, uid, includeCreatedAt = false) {
+      const payload = {
+        ownerId: uid,
+        orderSn: String(order.orderSn).slice(0, 64),
+        channel: order.channel,
+        store: String(order.store).slice(0, 100),
+        status: order.status,
+        cancelPending: Boolean(order.cancelPending),
+        cancelReason: String(order.cancelReason || '').slice(0, 300),
+        updatedAt: serverTimestamp(),
+        orderTime: String(order.orderTime || new Date().toISOString()).slice(0, 40),
+        shipBy: String(order.shipBy || new Date().toISOString()).slice(0, 40),
+        buyerName: String(order.buyerName || 'Pembeli').slice(0, 120),
+        buyerPhone: String(order.buyerPhone || '').slice(0, 40),
+        buyerAddress: String(order.buyerAddress || '').slice(0, 300),
+        courier: String(order.courier || 'SPX Express').slice(0, 60),
+        paymentMethod: String(order.paymentMethod || 'ShopeePay').slice(0, 80),
+        isCod: Boolean(order.isCod),
+        shippingMethod: order.shippingMethod || '',
+        pickupSlot: String(order.pickupSlot || '').slice(0, 60),
+        pickupAddress: String(order.pickupAddress || '').slice(0, 300),
+        dropoffNote: String(order.dropoffNote || '').slice(0, 160),
+        trackingNumber: String(order.trackingNumber || '').slice(0, 80),
+        printed: Boolean(order.printed),
+        printedAt: String(order.printedAt || '').slice(0, 40),
+        autoArranged: Boolean(order.autoArranged),
+        items: (order.items || []).slice(0, 20).map(sanitizeOrderItem),
+        total: Number(order.total || 0)
+      };
+      if (includeCreatedAt) {
+        payload.createdAt = serverTimestamp();
+      }
+      return payload;
+    }
+
+    async function persistNewOrderToFirestore(order) {
+      if (!db || !currentUser) return;
+      const docPath = `orders/${order.id}`;
+      try {
+        await setDoc(doc(db, 'orders', order.id), toFirestoreOrderPayload(order, currentUser.uid, true));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, docPath);
+      }
+    }
+
+    async function persistArrangeToFirestore(order) {
+      if (!db || !currentUser) return;
+      const docPath = `orders/${order.id}`;
+      try {
+        await updateDoc(doc(db, 'orders', order.id), {
+          status: order.status,
+          shippingMethod: order.shippingMethod || '',
+          pickupSlot: String(order.pickupSlot || '').slice(0, 60),
+          pickupAddress: String(order.pickupAddress || '').slice(0, 300),
+          dropoffNote: String(order.dropoffNote || '').slice(0, 160),
+          trackingNumber: String(order.trackingNumber || '').slice(0, 80),
+          autoArranged: Boolean(order.autoArranged),
+          updatedAt: serverTimestamp()
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, docPath);
+      }
+    }
+
+    async function persistPrintedToFirestore(order) {
+      if (!db || !currentUser) return;
+      const docPath = `orders/${order.id}`;
+      try {
+        await updateDoc(doc(db, 'orders', order.id), {
+          printed: Boolean(order.printed),
+          printedAt: String(order.printedAt || '').slice(0, 40),
+          status: order.status,
+          updatedAt: serverTimestamp()
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, docPath);
+      }
+    }
+
+    async function persistCancelResolveToFirestore(order) {
+      if (!db || !currentUser) return;
+      const docPath = `orders/${order.id}`;
+      try {
+        await updateDoc(doc(db, 'orders', order.id), {
+          cancelPending: Boolean(order.cancelPending),
+          status: order.status,
+          updatedAt: serverTimestamp()
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, docPath);
+      }
+    }
+
+    async function persistAutomationLogToFirestore(logEntry) {
+      if (!db || !currentUser) return;
+      const docPath = `automationLogs/${logEntry.id}`;
+      try {
+        await setDoc(doc(db, 'automationLogs', logEntry.id), {
+          ownerId: currentUser.uid,
+          orderSn: String(logEntry.orderSn).slice(0, 64),
+          store: String(logEntry.store).slice(0, 100),
+          courier: String(logEntry.courier).slice(0, 60),
+          method: logEntry.method,
+          trackingNumber: String(logEntry.trackingNumber).slice(0, 80),
+          targetStatus: String(logEntry.targetStatus).slice(0, 60),
+          createdAt: serverTimestamp()
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, docPath);
+      }
+    }
+
+    async function persistSettingsToFirestore() {
+      if (!db || !currentUser) return;
+      const uid = currentUser.uid;
+      const docRef = doc(db, 'automationSettings', uid);
+      const docPath = `automationSettings/${uid}`;
+      const fields = {
+        enabled: Boolean(state.automation.enabled),
+        defaultMode: state.automation.defaultMode,
+        targetStatus: state.automation.targetStatus,
+        pickupSlot: String(state.automation.pickupSlot).slice(0, 60),
+        pickupAddress: String(state.automation.pickupAddress).slice(0, 300),
+        dropoffBranch: String(state.automation.dropoffBranch).slice(0, 160),
+        courierRules: state.automation.courierRules,
+        shopeeEnv: state.shopeeConfig.env || 'sandbox',
+        shopeePartnerId: String(state.shopeeConfig.partnerId || '').slice(0, 40),
+        shopeeShopId: String(state.shopeeConfig.shopId || '').slice(0, 40),
+        updatedAt: serverTimestamp()
+      };
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          await updateDoc(docRef, fields);
+        } else {
+          await setDoc(docRef, {
+            ownerId: uid,
+            ...fields,
+            createdAt: serverTimestamp()
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, docPath);
+      }
+    }
+
+    async function persistAiChatSettingsToFirestore() {
+      if (!db || !currentUser) return;
+      const uid = currentUser.uid;
+      const docRef = doc(db, 'aiChatSettings', uid);
+      const docPath = `aiChatSettings/${uid}`;
+      const cfg = state.aiChat || createDefaultAiChatSettings();
+      const fields = {
+        enabled: Boolean(cfg.enabled),
+        autoSendMode: cfg.autoSendMode,
+        tone: cfg.tone,
+        shopPersona: String(cfg.shopPersona || 'Admin SellerHub Official').slice(0, 200),
+        storeKnowledge: String(cfg.storeKnowledge || '').slice(0, 2000),
+        handoffKeywords: String(cfg.handoffKeywords || '').slice(0, 300),
+        replyDelaySeconds: Math.min(300, Math.max(0, Math.floor(Number(cfg.replyDelaySeconds || 0)))),
+        updatedAt: serverTimestamp()
+      };
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          await updateDoc(docRef, fields);
+        } else {
+          await setDoc(docRef, {
+            ownerId: uid,
+            ...fields,
+            createdAt: serverTimestamp()
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, docPath);
+      }
+    }
+
+    async function seedDemoOrdersToFirestore() {
+      if (!db || !currentUser) return;
+      const uid = currentUser.uid;
+      const sampleOrders = createDemoSeedOrders(10);
+      try {
+        const batch = writeBatch(db);
+        sampleOrders.forEach(o => {
+          batch.set(doc(db, 'orders', o.id), toFirestoreOrderPayload(o, uid, true));
+        });
+        await batch.commit();
+        showToast('10 pesanan contoh berhasil disimpan ke Firebase Firestore.');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'orders');
+      }
+    }
+
+    async function resetFirestoreDemoOrders() {
+      if (!db || !currentUser) {
+        state = createInitialLocalState();
+        selectedIds.clear();
+        saveLocalState();
+        showToast('Data demo lokal berhasil direset.');
+        renderAll();
+        return;
+      }
+      const uid = currentUser.uid;
+      try {
+        const snap = await getDocs(query(collection(db, 'orders'), where('ownerId', '==', uid), limit(100)));
+        const batch = writeBatch(db);
+        snap.docs.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+        await seedDemoOrdersToFirestore();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'orders');
+      }
+    }
+
+    function detachFirestoreSync() {
+      if (unsubscribeOrders) {
+        unsubscribeOrders();
+        unsubscribeOrders = null;
+      }
+      if (unsubscribeLogs) {
+        unsubscribeLogs();
+        unsubscribeLogs = null;
+      }
+    }
+
+    async function attachFirestoreSync(user) {
+      detachFirestoreSync();
+      const uid = user.uid;
+
+      // Load or initialize settings
+      try {
+        const settingsSnap = await getDoc(doc(db, 'automationSettings', uid));
+        if (settingsSnap.exists()) {
+          const data = settingsSnap.data();
+          state.automation = {
+            ...createDefaultAutomation(),
+            enabled: data.enabled,
+            defaultMode: data.defaultMode,
+            targetStatus: data.targetStatus,
+            pickupSlot: data.pickupSlot,
+            pickupAddress: data.pickupAddress,
+            dropoffBranch: data.dropoffBranch,
+            courierRules: data.courierRules || state.automation.courierRules,
+            logs: state.automation.logs || []
+          };
+          state.shopeeConfig = {
+            env: data.shopeeEnv || 'sandbox',
+            partnerId: data.shopeePartnerId || '',
+            partnerKey: localStorage.getItem(SECRET_KEY_STORAGE) || '',
+            shopId: data.shopeeShopId || ''
+          };
+        } else {
+          await persistSettingsToFirestore();
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, `automationSettings/${uid}`);
+      }
+
+      try {
+        const aiSnap = await getDoc(doc(db, 'aiChatSettings', uid));
+        if (aiSnap.exists()) {
+          const aiData = aiSnap.data();
+          state.aiChat = {
+            ...createDefaultAiChatSettings(),
+            enabled: aiData.enabled,
+            autoSendMode: aiData.autoSendMode,
+            tone: aiData.tone,
+            shopPersona: aiData.shopPersona,
+            storeKnowledge: aiData.storeKnowledge,
+            handoffKeywords: aiData.handoffKeywords,
+            replyDelaySeconds: aiData.replyDelaySeconds
+          };
+        } else {
+          await persistAiChatSettingsToFirestore();
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, `aiChatSettings/${uid}`);
+      }
+
+      // Live sync orders (bounded to 100)
+      const ordersQuery = query(
+        collection(db, 'orders'),
+        where('ownerId', '==', uid),
+        limit(100)
+      );
+      unsubscribeOrders = onSnapshot(ordersQuery, (snap) => {
+        state.orders = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => String(b.orderTime || '').localeCompare(String(a.orderTime || '')));
+        updateAuthUI();
+        renderAll();
+      }, (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'orders');
+      });
+
+      // Live sync automation logs (bounded to 30)
+      const logsQuery = query(
+        collection(db, 'automationLogs'),
+        where('ownerId', '==', uid),
+        limit(30)
+      );
+      unsubscribeLogs = onSnapshot(logsQuery, (snap) => {
+        state.automation.logs = snap.docs
+          .map(d => {
+            const data = d.data();
+            const created = data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString();
+            return { id: d.id, ...data, time: created };
+          })
+          .sort((a, b) => String(b.time).localeCompare(String(a.time)));
+        if (currentView === 'automation') renderAutomationView();
+      }, (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'automationLogs');
+      });
+    }
+
+    function updateAuthUI() {
+      const infoEl = document.getElementById('sidebarAuthInfo');
+      const sideBtn = document.getElementById('sidebarAuthBtn');
+      const syncTitle = document.getElementById('syncTitle');
+      const syncSub = document.getElementById('syncSubtitle');
+      const bannerBtn = document.getElementById('bannerAuthBtn');
+      const seedBtn = document.getElementById('seedFirestoreBtn');
+
+      if (!firebaseReady) {
+        infoEl.textContent = 'Mode lokal (browser)';
+        sideBtn.style.display = 'none';
+        document.getElementById('firebaseSyncBanner').style.display = 'none';
+        return;
+      }
+
+      if (currentUser) {
+        infoEl.innerHTML = `<strong>${currentUser.displayName || currentUser.email}</strong><br/><span style="color:var(--success);font-weight:600;">Firestore Tersinkron</span>`;
+        sideBtn.textContent = 'Keluar';
+        sideBtn.style.display = 'inline-flex';
+
+        syncTitle.textContent = `Tersambung ke Firebase Firestore (${currentUser.email})`;
+        syncSub.textContent = state.orders.length === 0
+          ? 'Database Firestore Anda masih kosong. Klik "Isi 10 Pesanan Contoh" atau "+ Simulasi Order Masuk".'
+          : `${state.orders.length} pesanan tersinkron otomatis dengan Firestore.`;
+        bannerBtn.style.display = 'none';
+        seedBtn.style.display = state.orders.length === 0 ? 'inline-flex' : 'none';
+      } else {
+        infoEl.textContent = 'Mode Demo Lokal (Belum Login)';
+        sideBtn.textContent = 'Masuk dengan Google';
+        sideBtn.style.display = 'inline-flex';
+
+        syncTitle.textContent = 'Database Firebase Firestore siap digunakan';
+        syncSub.textContent = 'Masuk dengan Google untuk menyimpan pesanan, aturan Drop Off/Pickup, dan riwayat resi secara permanen di Firestore.';
+        bannerBtn.style.display = 'inline-flex';
+        seedBtn.style.display = 'none';
+      }
+    }
+
+    async function handleGoogleAuthClick() {
+      if (!firebaseReady || !auth) return;
+      if (currentUser) {
+        await signOut(auth);
+        showToast('Berhasil keluar dari akun Google.');
+      } else {
+        try {
+          await signInWithPopup(auth, googleProvider);
+          showToast('Berhasil masuk. Data disinkronkan ke Firebase Firestore.');
+        } catch (err) {
+          showToast('Login Google dibatalkan atau gagal: ' + (err.message || err));
+        }
+      }
+    }
+
+    // --- UI & Business Logic ---
+    const TAB_DEFS = [
+      { key: 'new', label: 'New Orders', desc: 'Pesanan baru masuk yang menunggu pengaturan Drop Off / Pickup.' },
+      { key: 'in_process', label: 'In Process Orders', desc: 'Sudah diatur pengiriman dan siap dicetak resi massal.' },
+      { key: 'to_pickup', label: 'To Pickup Orders', desc: 'Resi sudah tercetak, menunggu penjemputan kurir atau drop off ke agen.' },
+      { key: 'shipped', label: 'Shipped', desc: 'Paket sudah diserahkan ke kurir dan dalam perjalanan.' },
+      { key: 'platform_processing', label: 'Platform Processing', desc: 'Sedang diverifikasi oleh sistem Shopee (pembayaran/risiko COD).' },
+      { key: 'completed', label: 'Completed', desc: 'Pesanan telah diterima pembeli dan transaksi selesai.' },
+      { key: 'voided', label: 'Voided Orders', desc: 'Pesanan yang diarsipkan atau dibatalkan oleh seller.' },
+      { key: 'all', label: 'All Orders', desc: 'Menampilkan seluruh pesanan dari semua status dan toko.' },
+      { key: 'divider' },
+      { key: 'cancel', label: 'Cancel Order', desc: 'Permintaan pembatalan dari pembeli dan riwayat pembatalan.' },
+      { key: 'unpaid', label: 'Unpaid Orders', desc: 'Pesanan dibuat pembeli namun belum dibayar.' }
+    ];
+
+    function showToast(message) {
+      const stack = document.getElementById('toastStack');
+      const el = document.createElement('div');
+      el.className = 'toast';
+      const span = document.createElement('span');
+      span.textContent = message;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '×';
+      closeBtn.style.cssText = 'background:none;border:none;color:#94A3B8;font-size:16px;line-height:1;padding:0;cursor:pointer;';
+      closeBtn.addEventListener('click', () => el.remove());
+      el.appendChild(span);
+      el.appendChild(closeBtn);
+      stack.appendChild(el);
+      setTimeout(() => {
+        if (el.parentNode) el.remove();
+      }, 4500);
+    }
+
+    function getStoreScopedOrders() {
+      if (currentStore === 'ALL') return state.orders;
+      return state.orders.filter(o => o.store === currentStore);
+    }
+
+    function getTabOrders(tabKey = currentTab) {
+      const scoped = getStoreScopedOrders();
+      if (tabKey === 'all') return scoped;
+      return scoped.filter(o => o.status === tabKey);
+    }
+
+    function getFilteredOrders() {
+      const search = document.getElementById('searchInput').value.trim().toLowerCase();
+      const courier = document.getElementById('courierFilter').value;
+      const method = document.getElementById('methodFilter').value;
+      const printStatus = document.getElementById('printFilter').value;
+
+      return getTabOrders().filter(o => {
+        if (courier !== 'ALL' && o.courier !== courier) return false;
+        if (method === 'pickup' && o.shippingMethod !== 'pickup') return false;
+        if (method === 'dropoff' && o.shippingMethod !== 'dropoff') return false;
+        if (method === 'unarranged' && Boolean(o.shippingMethod)) return false;
+        if (printStatus === 'printed' && !o.printed) return false;
+        if (printStatus === 'unprinted' && o.printed) return false;
+
+        if (search) {
+          const haystack = [
+            o.orderSn,
+            o.trackingNumber,
+            o.buyerName,
+            o.buyerAddress,
+            o.store,
+            ...o.items.map(i => `${i.name} ${i.sku} ${i.variation}`)
+          ].join(' ').toLowerCase();
+          if (!haystack.includes(search)) return false;
+        }
+        return true;
+      });
+    }
+
+    function resolveAutoMethodForCourier(courier) {
+      if (state.automation.defaultMode === 'rule') {
+        return state.automation.courierRules[courier] || 'pickup';
+      }
+      return state.automation.defaultMode;
+    }
+
+    async function applyArrangement(orderIds, method, opts = {}) {
+      const targetStatus = opts.targetStatus || state.automation.targetStatus || 'in_process';
+      const pickupAddress = opts.pickupAddress || state.automation.pickupAddress;
+      const pickupSlot = opts.pickupSlot || state.automation.pickupSlot;
+      const dropoffNote = opts.dropoffNote || state.automation.dropoffBranch;
+      const isAuto = Boolean(opts.isAuto);
+
+      let updated = 0;
+      const tasks = [];
+
+      state.orders.forEach(order => {
+        if (!orderIds.includes(order.id)) return;
+        order.shippingMethod = method;
+        order.trackingNumber = order.trackingNumber || generateTrackingNumber(order.courier);
+        if (method === 'pickup') {
+          order.pickupAddress = pickupAddress;
+          order.pickupSlot = pickupSlot;
+          order.dropoffNote = '';
+        } else {
+          order.dropoffNote = dropoffNote;
+          order.pickupAddress = '';
+          order.pickupSlot = '';
+        }
+        order.status = targetStatus;
+        order.autoArranged = isAuto;
+        updated++;
+
+        if (currentUser && db) {
+          tasks.push(persistArrangeToFirestore(order));
+        }
+
+        if (isAuto) {
+          const logEntry = {
+            id: `LOG_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+            time: new Date().toISOString(),
+            orderSn: order.orderSn,
+            store: order.store,
+            courier: order.courier,
+            method,
+            trackingNumber: order.trackingNumber,
+            targetStatus: targetStatus === 'to_pickup' ? 'To Pickup Orders' : 'In Process Orders'
+          };
+          state.automation.logs.unshift(logEntry);
+          if (currentUser && db) {
+            tasks.push(persistAutomationLogToFirestore(logEntry));
+          }
+        }
+      });
+
+      if (state.automation.logs.length > 40) {
+        state.automation.logs.length = 40;
+      }
+
+      if (!currentUser) saveLocalState();
+      if (tasks.length) await Promise.all(tasks);
+
+      return { updated };
+    }
+
+    async function simulateIncomingOrder(sourceLabel = 'Shopee') {
+      const idx = Math.floor(Math.random() * BUYERS.length);
+      const buyer = BUYERS[idx];
+      const courier = COURIERS[Math.floor(Math.random() * COURIERS.length)];
+      const itemCount = Math.random() > 0.65 ? 2 : 1;
+      const items = [];
+      for (let i = 0; i < itemCount; i++) {
+        const prod = SKU_CATALOG[Math.floor(Math.random() * SKU_CATALOG.length)];
+        const qty = Math.random() > 0.72 ? 2 : 1;
+        items.push(sanitizeOrderItem({ ...prod, qty }));
+      }
+
+      const total = items.reduce((s, it) => s + it.price * it.qty, 0);
+      const store = sourceLabel === 'TikTok' ? 'TikTok Shop · SellerHub' : STORES[Math.floor(Math.random() * 2)];
+      const isShopee = store.startsWith('Shopee');
+      const orderSn = generateOrderSn();
+
+      const newOrder = {
+        id: `ORD_${orderSn}`,
+        orderSn,
+        channel: isShopee ? 'Shopee' : 'TikTok Shop',
+        store,
+        status: 'new',
+        cancelPending: false,
+        cancelReason: '',
+        orderTime: new Date().toISOString(),
+        shipBy: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+        buyerName: buyer.name,
+        buyerPhone: buyer.phone,
+        buyerAddress: buyer.address,
+        courier,
+        paymentMethod: Math.random() > 0.4 ? 'ShopeePay / Transfer' : 'COD (Bayar di Tempat)',
+        isCod: false,
+        shippingMethod: '',
+        pickupSlot: '',
+        pickupAddress: '',
+        dropoffNote: '',
+        trackingNumber: '',
+        printed: false,
+        printedAt: '',
+        autoArranged: false,
+        items,
+        total
+      };
+      newOrder.isCod = newOrder.paymentMethod.startsWith('COD');
+
+      if (state.automation.enabled && isShopee) {
+        const method = resolveAutoMethodForCourier(newOrder.courier);
+        newOrder.shippingMethod = method;
+        newOrder.trackingNumber = generateTrackingNumber(newOrder.courier);
+        newOrder.status = state.automation.targetStatus || 'in_process';
+        newOrder.autoArranged = true;
+        if (method === 'pickup') {
+          newOrder.pickupSlot = state.automation.pickupSlot;
+          newOrder.pickupAddress = state.automation.pickupAddress;
+        } else {
+          newOrder.dropoffNote = state.automation.dropoffBranch;
+        }
+
+        const logEntry = {
+          id: `LOG_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+          time: new Date().toISOString(),
+          orderSn: newOrder.orderSn,
+          store: newOrder.store,
+          courier: newOrder.courier,
+          method,
+          trackingNumber: newOrder.trackingNumber,
+          targetStatus: newOrder.status === 'to_pickup' ? 'To Pickup Orders' : 'In Process Orders'
+        };
+
+        if (currentUser && db) {
+          await persistNewOrderToFirestore(newOrder);
+          await persistAutomationLogToFirestore(logEntry);
+        } else {
+          state.orders.unshift(newOrder);
+          state.automation.logs.unshift(logEntry);
+          saveLocalState();
+        }
+        const methodLabel = method === 'pickup' ? 'Pickup' : 'Drop Off';
+        showToast(`Pesanan Shopee #${newOrder.orderSn} masuk → Otomatis diatur ${methodLabel} (${newOrder.courier} · Resi ${newOrder.trackingNumber})`);
+      } else {
+        if (currentUser && db) {
+          await persistNewOrderToFirestore(newOrder);
+        } else {
+          state.orders.unshift(newOrder);
+          saveLocalState();
+        }
+        showToast(`Pesanan baru #${newOrder.orderSn} masuk ke New Orders (${newOrder.courier})`);
+      }
+
+      if (!currentUser) renderAll();
+      return newOrder;
+    }
+
+    function renderBarcodeSvg(code) {
+      const text = String(code || 'SPXID00000000');
+      let bars = '';
+      let x = 4;
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        const widths = [(c % 3) + 1, ((c >> 2) % 2) + 1, ((c >> 4) % 3) + 1, 1];
+        for (let j = 0; j < widths.length; j++) {
+          const w = widths[j];
+          if (j % 2 === 0) {
+            bars += `<rect x="${x}" y="0" width="${w}" height="38" fill="#000"/>`;
+          }
+          x += w + 1;
+        }
+      }
+      return `<svg viewBox="0 0 ${x + 4} 38" width="100%" height="38" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+    }
+
+    function renderSidebar() {
+      const scoped = getStoreScopedOrders();
+      const counts = {
+        new: 0,
+        in_process: 0,
+        to_pickup: 0,
+        shipped: 0,
+        platform_processing: 0,
+        completed: 0,
+        voided: 0,
+        cancel: 0,
+        cancelPending: 0,
+        unpaid: 0
+      };
+
+      scoped.forEach(o => {
+        if (counts[o.status] !== undefined) counts[o.status]++;
+        if (o.status === 'cancel' && o.cancelPending) counts.cancelPending++;
+      });
+
+      const container = document.getElementById('sidebarStatusList');
+      container.innerHTML = '';
+
+      TAB_DEFS.forEach(def => {
+        if (def.key === 'divider') {
+          const hr = document.createElement('hr');
+          hr.className = 'sidebar-divider';
+          container.appendChild(hr);
+          return;
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sidebar-item' + (currentTab === def.key ? ' active' : '');
+        btn.dataset.tab = def.key;
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = def.label;
+        btn.appendChild(labelSpan);
+
+        if (def.key !== 'all') {
+          const countSpan = document.createElement('span');
+          countSpan.className = 'sidebar-count';
+          if (def.key === 'cancel') {
+            countSpan.innerHTML = `<span class="count-red">(${counts.cancelPending})</span> / ${counts.cancel}`;
+          } else {
+            countSpan.textContent = counts[def.key].toLocaleString('id-ID');
+          }
+          btn.appendChild(countSpan);
+        }
+
+        btn.addEventListener('click', () => {
+          currentTab = def.key;
+          selectedIds.clear();
+          document.getElementById('ordersSidebar').classList.remove('mobile-open');
+          renderOrdersWorkspace();
+        });
+
+        container.appendChild(btn);
+      });
+    }
+
+    function renderAutoControls() {
+      const toggle = document.getElementById('autoArrangeToggle');
+      toggle.classList.toggle('on', state.automation.enabled);
+      toggle.setAttribute('aria-checked', String(state.automation.enabled));
+
+      document.querySelectorAll('[data-auto-mode]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.autoMode === state.automation.defaultMode);
+      });
+
+      const newCount = getStoreScopedOrders().filter(o => o.status === 'new').length;
+      const processAllBtn = document.getElementById('autoArrangeAllNewBtn');
+      processAllBtn.disabled = newCount === 0;
+      processAllBtn.textContent = newCount > 0 ? `Proses ${newCount} New Order` : 'New Order Kosong';
+    }
+
+    function renderOrdersTable() {
+      const tabDef = TAB_DEFS.find(t => t.key === currentTab) || TAB_DEFS[0];
+      const filtered = getFilteredOrders();
+
+      document.getElementById('currentTabTitle').textContent = tabDef.label;
+      document.getElementById('currentTabMeta').innerHTML = `
+        <span class="tabular-nums">${filtered.length} pesanan ditampilkan</span>
+        <span aria-hidden="true">&middot;</span>
+        <span>${tabDef.desc}</span>
+      `;
+
+      const countSel = selectedIds.size;
+      document.getElementById('selectedCounter').textContent = `${countSel} dipilih`;
+      document.getElementById('bulkArrangeBtn').disabled = countSel === 0;
+      document.getElementById('bulkPrintResiBtn').disabled = countSel === 0;
+      document.getElementById('bulkPrintSummaryBtn').disabled = countSel === 0;
+
+      const bulkAdv = document.getElementById('bulkAdvanceBtn');
+      if (currentTab === 'in_process') {
+        bulkAdv.style.display = 'inline-flex';
+        bulkAdv.textContent = 'Pindah ke To Pickup';
+        bulkAdv.disabled = countSel === 0;
+      } else if (currentTab === 'to_pickup') {
+        bulkAdv.style.display = 'inline-flex';
+        bulkAdv.textContent = 'Tandai Sudah Dikirim (Shipped)';
+        bulkAdv.disabled = countSel === 0;
+      } else if (currentTab === 'shipped') {
+        bulkAdv.style.display = 'inline-flex';
+        bulkAdv.textContent = 'Tandai Selesai (Completed)';
+        bulkAdv.disabled = countSel === 0;
+      } else if (currentTab === 'unpaid') {
+        bulkAdv.style.display = 'inline-flex';
+        bulkAdv.textContent = 'Simulasi Pembayaran Masuk';
+        bulkAdv.disabled = countSel === 0;
+      } else {
+        bulkAdv.style.display = 'none';
+      }
+
+      const tbody = document.getElementById('ordersTableBody');
+      const emptyEl = document.getElementById('ordersEmptyState');
+      tbody.innerHTML = '';
+
+      const allVisibleIds = filtered.map(o => o.id);
+      const selectAllEl = document.getElementById('selectAllCheckbox');
+      selectAllEl.checked = filtered.length > 0 && allVisibleIds.every(id => selectedIds.has(id));
+
+      if (filtered.length === 0) {
+        emptyEl.style.display = 'flex';
+        emptyEl.innerHTML = `
+          <p class="empty-title">Belum ada pesanan pada tab ${tabDef.label}</p>
+          <p class="empty-desc">Pesanan baru yang masuk atau sesuai filter pencarian Anda akan langsung muncul di daftar ini.</p>
+          <button type="button" class="btn btn-primary btn-sm" id="emptySimBtn">+ Simulasi Order Masuk</button>
+        `;
+        document.getElementById('emptySimBtn').addEventListener('click', () => simulateIncomingOrder('Shopee'));
+        return;
+      }
+
+      emptyEl.style.display = 'none';
+
+      filtered.forEach(order => {
+        const tr = document.createElement('tr');
+        if (selectedIds.has(order.id)) tr.className = 'selected-row';
+
+        const tdCheck = document.createElement('td');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'checkbox-input';
+        cb.checked = selectedIds.has(order.id);
+        cb.setAttribute('aria-label', `Pilih pesanan ${order.orderSn}`);
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedIds.add(order.id);
+          else selectedIds.delete(order.id);
+          renderOrdersTable();
+        });
+        tdCheck.appendChild(cb);
+        tr.appendChild(tdCheck);
+
+        const tdOrder = document.createElement('td');
+        tdOrder.innerHTML = `
+          <div class="order-id">${order.orderSn}</div>
+          <div class="inline-meta">
+            <span style="color:${order.channel === 'Shopee' ? 'var(--shopee)' : 'var(--text-primary)'};font-weight:600;">${order.store}</span>
+          </div>
+          <div class="inline-meta">
+            <span class="tabular-nums">${formatDateTimeShort(order.orderTime)}</span>
+            ${order.autoArranged ? '<span aria-hidden="true">&middot;</span><span style="color:var(--accent);font-weight:600;">Auto-Arranged</span>' : ''}
+          </div>
+        `;
+        tr.appendChild(tdOrder);
+
+        const tdItems = document.createElement('td');
+        const stack = document.createElement('div');
+        stack.className = 'item-stack';
+        order.items.forEach(it => {
+          const skuShort = it.sku.slice(0, 4).toUpperCase();
+          const row = document.createElement('div');
+          row.className = 'item-row';
+          row.innerHTML = `
+            <div class="sku-thumb">${skuShort}</div>
+            <div>
+              <div class="item-title">${it.name}</div>
+              <div class="item-sku">
+                <span class="font-mono">${it.sku}</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>${it.variation}</span>
+                <span aria-hidden="true">&middot;</span>
+                <strong class="tabular-nums" style="color:var(--text-primary);">x${it.qty}</strong>
+              </div>
+            </div>
+          `;
+          stack.appendChild(row);
+        });
+        tdItems.appendChild(stack);
+        tr.appendChild(tdItems);
+
+        const tdBuyer = document.createElement('td');
+        tdBuyer.innerHTML = `
+          <div style="font-weight:600;color:var(--text-primary);">${order.buyerName}</div>
+          <div class="inline-meta" style="max-width:220px;">${order.buyerAddress}</div>
+          <div class="inline-meta">
+            <span>${order.isCod ? 'COD' : 'Non-COD'}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>${order.paymentMethod}</span>
+          </div>
+        `;
+        tr.appendChild(tdBuyer);
+
+        const tdShip = document.createElement('td');
+        let methodHtml = '';
+        if (order.shippingMethod === 'pickup') {
+          methodHtml = `<span class="status-text status-green">Pickup (${order.pickupSlot || 'Dijadwalkan'})</span>`;
+        } else if (order.shippingMethod === 'dropoff') {
+          methodHtml = `<span class="status-text status-indigo">Drop Off (${order.dropoffNote || 'Agen Kurir'})</span>`;
+        } else if (order.status === 'cancel') {
+          methodHtml = `<span class="status-text status-red">${order.cancelPending ? 'Menunggu Persetujuan Batal' : 'Dibatalkan'}</span>`;
+        } else if (order.status === 'unpaid') {
+          methodHtml = `<span class="status-text status-amber">Menunggu Pembayaran</span>`;
+        } else if (order.status === 'platform_processing') {
+          methodHtml = `<span class="status-text status-amber">Verifikasi Platform</span>`;
+        } else {
+          methodHtml = `<span class="status-text status-muted">Belum Diatur Pengiriman</span>`;
+        }
+
+        tdShip.innerHTML = `
+          <div style="font-weight:600;color:var(--text-primary);">${order.courier}</div>
+          <div style="margin-top:2px;">${methodHtml}</div>
+          ${order.trackingNumber ? `<div class="inline-meta"><span class="font-mono" style="color:var(--text-primary);">${order.trackingNumber}</span><span aria-hidden="true">&middot;</span><span>${order.printed ? 'Resi Tercetak' : 'Belum Cetak Resi'}</span></div>` : ''}
+        `;
+        tr.appendChild(tdShip);
+
+        const tdTotal = document.createElement('td');
+        tdTotal.className = 'text-right tabular-nums';
+        tdTotal.innerHTML = `<div style="font-weight:700;color:var(--text-primary);">${formatCurrency(order.total)}</div>`;
+        tr.appendChild(tdTotal);
+
+        const tdAct = document.createElement('td');
+        tdAct.className = 'text-right';
+        const actWrap = document.createElement('div');
+        actWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;';
+
+        if (order.status === 'new') {
+          const btnArr = document.createElement('button');
+          btnArr.type = 'button';
+          btnArr.className = 'btn btn-primary btn-sm';
+          btnArr.textContent = 'Atur Pengiriman';
+          btnArr.addEventListener('click', () => openArrangeModal([order.id]));
+          actWrap.appendChild(btnArr);
+        } else if (order.status === 'in_process' || order.status === 'to_pickup') {
+          const btnResi = document.createElement('button');
+          btnResi.type = 'button';
+          btnResi.className = 'btn btn-primary btn-sm';
+          btnResi.textContent = 'Cetak Resi';
+          btnResi.addEventListener('click', () => openResiModal([order.id]));
+          actWrap.appendChild(btnResi);
+        } else if (order.status === 'cancel' && order.cancelPending) {
+          const btnApprove = document.createElement('button');
+          btnApprove.type = 'button';
+          btnApprove.className = 'btn btn-danger-outline btn-sm';
+          btnApprove.textContent = 'Setujui Batal';
+          btnApprove.addEventListener('click', async () => {
+            order.cancelPending = false;
+            if (currentUser && db) await persistCancelResolveToFirestore(order);
+            else saveLocalState();
+            showToast(`Pembatalan #${order.orderSn} disetujui.`);
+            if (!currentUser) renderAll();
+          });
+          actWrap.appendChild(btnApprove);
+        } else if (order.status === 'unpaid') {
+          const btnPay = document.createElement('button');
+          btnPay.type = 'button';
+          btnPay.className = 'btn btn-secondary btn-sm';
+          btnPay.textContent = 'Simulasi Bayar';
+          btnPay.addEventListener('click', async () => {
+            order.status = 'new';
+            if (state.automation.enabled && order.channel === 'Shopee') {
+              const method = resolveAutoMethodForCourier(order.courier);
+              await applyArrangement([order.id], method, { isAuto: true });
+              showToast(`Pembayaran #${order.orderSn} diterima → otomatis diatur ${method === 'pickup' ? 'Pickup' : 'Drop Off'}.`);
+            } else {
+              if (currentUser && db) await persistArrangeToFirestore(order);
+              else saveLocalState();
+              showToast(`Pembayaran #${order.orderSn} diterima → masuk ke New Orders.`);
+            }
+            if (!currentUser) renderAll();
+          });
+          actWrap.appendChild(btnPay);
+        } else if (order.status === 'platform_processing') {
+          const btnVerify = document.createElement('button');
+          btnVerify.type = 'button';
+          btnVerify.className = 'btn btn-secondary btn-sm';
+          btnVerify.textContent = 'Lolos Verifikasi';
+          btnVerify.addEventListener('click', async () => {
+            order.status = 'new';
+            if (state.automation.enabled && order.channel === 'Shopee') {
+              const method = resolveAutoMethodForCourier(order.courier);
+              await applyArrangement([order.id], method, { isAuto: true });
+              showToast(`Verifikasi platform #${order.orderSn} selesai → otomatis diatur ${method === 'pickup' ? 'Pickup' : 'Drop Off'}.`);
+            } else {
+              if (currentUser && db) await persistArrangeToFirestore(order);
+              else saveLocalState();
+              showToast(`Verifikasi platform #${order.orderSn} selesai → masuk ke New Orders.`);
+            }
+            if (!currentUser) renderAll();
+          });
+          actWrap.appendChild(btnVerify);
+        }
+
+        const btnDetail = document.createElement('button');
+        btnDetail.type = 'button';
+        btnDetail.className = 'btn btn-ghost btn-sm';
+        btnDetail.textContent = 'Detail';
+        btnDetail.addEventListener('click', () => openDetailDrawer(order.id));
+        actWrap.appendChild(btnDetail);
+
+        tdAct.appendChild(actWrap);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderOrdersWorkspace() {
+      renderSidebar();
+      renderAutoControls();
+      renderOrdersTable();
+    }
+
+    function renderAutomationView() {
+      document.getElementById('ruleAutoEnabled').value = String(state.automation.enabled);
+      document.getElementById('ruleDefaultMode').value = state.automation.defaultMode;
+      document.getElementById('ruleTargetStatus').value = state.automation.targetStatus;
+      document.getElementById('rulePickupSlot').value = state.automation.pickupSlot;
+      document.getElementById('ruleDropoffBranch').value = state.automation.dropoffBranch;
+      document.getElementById('rulePickupAddress').value = state.automation.pickupAddress;
+
+      const rulesBody = document.getElementById('courierRulesBody');
+      rulesBody.innerHTML = '';
+      COURIERS.forEach(courier => {
+        const tr = document.createElement('tr');
+        const current = state.automation.courierRules[courier] || 'pickup';
+        const sampleResi = generateTrackingNumber(courier).slice(0, 8) + '••••';
+
+        tr.innerHTML = `
+          <td style="font-weight:600;">${courier}</td>
+          <td></td>
+          <td class="font-mono" style="color:var(--text-muted);">${sampleResi}</td>
+        `;
+        const sel = document.createElement('select');
+        sel.className = 'select';
+        sel.style.height = '32px';
+        sel.innerHTML = `
+          <option value="pickup" ${current === 'pickup' ? 'selected' : ''}>Pickup (Jemput Kurir)</option>
+          <option value="dropoff" ${current === 'dropoff' ? 'selected' : ''}>Drop Off (Antar ke Gerai)</option>
+        `;
+        sel.addEventListener('change', async () => {
+          state.automation.courierRules[courier] = sel.value;
+          if (currentUser && db) await persistSettingsToFirestore();
+          else saveLocalState();
+          showToast(`Aturan kurir ${courier} diperbarui ke ${sel.value === 'pickup' ? 'Pickup' : 'Drop Off'}.`);
+        });
+        tr.children[1].appendChild(sel);
+        rulesBody.appendChild(tr);
+      });
+
+      const logsBody = document.getElementById('automationLogsBody');
+      logsBody.innerHTML = '';
+      if (state.automation.logs.length === 0) {
+        logsBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">Belum ada riwayat eksekusi otomatis.</td></tr>';
+        return;
+      }
+      state.automation.logs.forEach(log => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="tabular-nums">${formatDateTimeShort(log.time)}</td>
+          <td class="font-mono" style="font-weight:600;">${log.orderSn}</td>
+          <td>${log.store}</td>
+          <td>${log.courier}</td>
+          <td><span class="status-text ${log.method === 'pickup' ? 'status-green' : 'status-indigo'}">${log.method === 'pickup' ? 'Pickup' : 'Drop Off'}</span></td>
+          <td class="font-mono">${log.trackingNumber}</td>
+          <td>${log.targetStatus}</td>
+        `;
+        logsBody.appendChild(tr);
+      });
+    }
+
+    function renderProductsView() {
+      const activeCounts = new Map();
+      state.orders.forEach(o => {
+        if (['new', 'in_process', 'to_pickup'].includes(o.status)) {
+          o.items.forEach(it => {
+            activeCounts.set(it.sku, (activeCounts.get(it.sku) || 0) + it.qty);
+          });
+        }
+      });
+
+      const tbody = document.getElementById('productsTableBody');
+      tbody.innerHTML = '';
+      SKU_CATALOG.forEach(p => {
+        const qtyNeeded = activeCounts.get(p.sku) || 0;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="font-mono" style="font-weight:600;">${p.sku}</td>
+          <td>${p.name}</td>
+          <td>${p.variation}</td>
+          <td class="text-right tabular-nums">${formatCurrency(p.price)}</td>
+          <td class="text-right tabular-nums" style="font-weight:700;color:${qtyNeeded > 0 ? 'var(--accent)' : 'var(--text-muted)'};">${qtyNeeded}</td>
+          <td class="text-right tabular-nums">${p.stock}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderShopeeApiView() {
+      document.getElementById('apiEnv').value = state.shopeeConfig.env || 'sandbox';
+      document.getElementById('apiPartnerId').value = state.shopeeConfig.partnerId || '';
+      document.getElementById('apiPartnerKey').value = localStorage.getItem(SECRET_KEY_STORAGE) || state.shopeeConfig.partnerKey || '';
+      document.getElementById('apiShopId').value = state.shopeeConfig.shopId || '';
+      const origin = window.location.origin && window.location.origin.startsWith('http')
+        ? window.location.origin
+        : 'http://localhost:3000';
+      const cfUrl = (localStorage.getItem('sellerhub_cf_worker_url') || '').replace(/\/+$/, '');
+      document.getElementById('cfWorkerBaseUrl').value = cfUrl;
+      document.getElementById('cfWebhookTargetUrl').value = cfUrl ? `${cfUrl}/api/shopee/webhook` : `${origin}/api/shopee/webhook`;
+      document.getElementById('apiWebhookUrl').value = cfUrl ? `${cfUrl}/api/shopee/webhook` : `${origin}/api/shopee/webhook`;
+    }
+
+    function renderAiChatView() {
+      const cfg = state.aiChat || createDefaultAiChatSettings();
+      document.getElementById('aiChatEnabled').value = String(cfg.enabled);
+      document.getElementById('aiAutoSendMode').value = cfg.autoSendMode;
+      document.getElementById('aiTone').value = cfg.tone;
+      document.getElementById('aiReplyDelay').value = String(cfg.replyDelaySeconds ?? 5);
+      document.getElementById('aiShopPersona').value = cfg.shopPersona || '';
+      document.getElementById('aiHandoffKeywords').value = cfg.handoffKeywords || '';
+      document.getElementById('aiStoreKnowledge').value = cfg.storeKnowledge || '';
+
+      const orderSelect = document.getElementById('testOrderContext');
+      const prev = orderSelect.value;
+      orderSelect.innerHTML = '<option value="">Tidak ada pesanan dilampirkan</option>';
+      state.orders.slice(0, 15).forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = `${o.orderSn} · ${o.buyerName} (${o.courier}${o.trackingNumber ? ' · ' + o.trackingNumber : ''})`;
+        orderSelect.appendChild(opt);
+      });
+      if (prev) orderSelect.value = prev;
+    }
+
+    function renderAll() {
+      if (currentView === 'orders') renderOrdersWorkspace();
+      if (currentView === 'automation') renderAutomationView();
+      if (currentView === 'products') renderProductsView();
+      if (currentView === 'ai-chat') renderAiChatView();
+      if (currentView === 'shopee-api') renderShopeeApiView();
+    }
+
+    function switchView(viewName) {
+      currentView = viewName;
+      document.querySelectorAll('.topnav-link').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.view === viewName);
+      });
+      document.getElementById('view-orders').style.display = viewName === 'orders' ? 'flex' : 'none';
+      document.getElementById('view-automation').style.display = viewName === 'automation' ? 'flex' : 'none';
+      document.getElementById('view-products').style.display = viewName === 'products' ? 'flex' : 'none';
+      document.getElementById('view-ai-chat').style.display = viewName === 'ai-chat' ? 'flex' : 'none';
+      document.getElementById('view-shopee-api').style.display = viewName === 'shopee-api' ? 'flex' : 'none';
+      renderAll();
+    }
+
+    function openModal(id) {
+      document.getElementById(id).classList.add('open');
+    }
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    function openArrangeModal(orderIds) {
+      arrangeTargetIds = orderIds;
+      selectedArrangeChoice = state.automation.defaultMode === 'dropoff' ? 'dropoff' : 'pickup';
+
+      document.getElementById('arrangeSummaryText').textContent =
+        `Mengatur pengiriman untuk ${orderIds.length} pesanan terpilih. Sistem akan membuat No. Resi dan memindahkan status pesanan.`;
+      document.getElementById('modalPickupAddress').value = state.automation.pickupAddress;
+      document.getElementById('modalPickupSlot').value = state.automation.pickupSlot;
+      document.getElementById('modalDropoffNote').value = state.automation.dropoffBranch;
+      document.getElementById('modalTargetTab').value = state.automation.targetStatus;
+
+      updateArrangeChoiceUI();
+      openModal('arrangeModal');
+    }
+
+    function updateArrangeChoiceUI() {
+      document.querySelectorAll('[data-arrange-choice]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.arrangeChoice === selectedArrangeChoice);
+      });
+      document.getElementById('pickupDetailsBox').style.display = selectedArrangeChoice === 'pickup' ? 'grid' : 'none';
+      document.getElementById('dropoffDetailsBox').style.display = selectedArrangeChoice === 'dropoff' ? 'flex' : 'none';
+    }
+
+    function buildResiCardHtml(order) {
+      const resi = order.trackingNumber || generateTrackingNumber(order.courier);
+      const totalQty = order.items.reduce((s, it) => s + it.qty, 0);
+      const itemsRows = order.items.map(it => `
+        <tr>
+          <td><strong>${it.sku}</strong><br/>${it.name.slice(0, 48)}${it.name.length > 48 ? '...' : ''}</td>
+          <td>${it.variation}</td>
+          <td style="text-align:center;font-weight:700;">${it.qty}</td>
+        </tr>
+      `).join('');
+
+      return `
+        <article class="resi-card">
+          <div class="resi-top">
+            <div>
+              <div class="resi-brand">${order.channel} · ${order.courier}</div>
+              <div style="font-size:11px;color:#475569;">${order.shippingMethod === 'dropoff' ? 'DROP OFF' : 'PICKUP'} · ${order.isCod ? 'COD ' + formatCurrency(order.total) : 'NON-COD'}</div>
+            </div>
+            <div class="resi-courier">
+              <div class="font-mono">${order.orderSn}</div>
+              <div style="font-size:10px;font-weight:500;">Batas Kirim: ${formatDateTimeShort(order.shipBy)}</div>
+            </div>
+          </div>
+          <div class="resi-barcode-box">
+            ${renderBarcodeSvg(resi)}
+            <div class="resi-code">${resi}</div>
+          </div>
+          <div class="resi-parties">
+            <div>
+              <strong>Penerima:</strong><br/>
+              ${order.buyerName} (${order.buyerPhone})<br/>
+              ${order.buyerAddress}
+            </div>
+            <div>
+              <strong>Pengirim:</strong><br/>
+              ${order.store}<br/>
+              Jakarta Barat, DKI Jakarta
+            </div>
+          </div>
+          <table class="resi-items-table">
+            <thead>
+              <tr>
+                <th>Produk / SKU</th>
+                <th>Variasi</th>
+                <th style="text-align:center;">Qty</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRows}</tbody>
+          </table>
+          <div class="resi-foot">
+            <span>Total Qty: ${totalQty} pcs</span>
+            <span>SellerHub Omni-Channel</span>
+          </div>
+        </article>
+      `;
+    }
+
+    async function openResiModal(orderIds) {
+      const printable = state.orders.filter(o => orderIds.includes(o.id));
+      if (printable.length === 0) {
+        showToast('Tidak ada pesanan yang dipilih untuk dicetak resinya.');
+        return;
+      }
+      for (const o of printable) {
+        if (!o.trackingNumber) {
+          o.trackingNumber = generateTrackingNumber(o.courier);
+          if (currentUser && db) await persistArrangeToFirestore(o);
+        }
+      }
+      if (!currentUser) saveLocalState();
+
+      currentResiOrderIds = printable.map(o => o.id);
+      document.getElementById('resiModalSubtitle').textContent = `${printable.length} label pengiriman siap cetak`;
+      document.getElementById('resiPreviewContainer').innerHTML = printable.map(buildResiCardHtml).join('');
+      openModal('resiModal');
+    }
+
+    function buildSummarySheetHtml(orderIds, sortBy = 'sku_asc') {
+      const targetOrders = state.orders.filter(o => orderIds.includes(o.id));
+      const grouped = new Map();
+      let totalItems = 0;
+
+      targetOrders.forEach(o => {
+        o.items.forEach(it => {
+          totalItems += it.qty;
+          const key = `${it.sku}__${it.variation}`;
+          if (!grouped.has(key)) {
+            grouped.set(key, {
+              name: it.name,
+              sku: it.sku,
+              variation: it.variation || '--',
+              qty: 0
+            });
+          }
+          grouped.get(key).qty += it.qty;
+        });
+      });
+
+      const list = Array.from(grouped.values());
+      if (sortBy === 'sku_asc') {
+        list.sort((a, b) => a.sku.localeCompare(b.sku));
+      } else if (sortBy === 'qty_desc') {
+        list.sort((a, b) => b.qty - a.qty || a.sku.localeCompare(b.sku));
+      } else {
+        list.sort((a, b) => a.qty - b.qty || a.sku.localeCompare(b.sku));
+      }
+
+      const rowsHtml = list.map(entry => {
+        const qtyDisplay = entry.qty > 1
+          ? `<span class="qty-circled">${entry.qty}</span>`
+          : `<span class="qty-plain">${entry.qty}</span>`;
+        return `
+          <tr>
+            <td>${entry.name}</td>
+            <td>
+              <div style="font-weight:500;">${entry.sku}</div>
+              <div>${entry.variation}</div>
+            </td>
+            <td>${qtyDisplay}</td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="summary-sheet">
+          <h2 class="summary-heading">Summary List</h2>
+          <div class="summary-meta-grid">
+            <div>Package Qty: <strong class="tabular-nums">${targetOrders.length}</strong></div>
+            <div>SKU Qty: <strong class="tabular-nums">${list.length}</strong></div>
+            <div>Total Items: <strong class="tabular-nums">${totalItems}</strong></div>
+            <div>Print: <span class="tabular-nums">${formatSummaryPrintTime(new Date())}</span></div>
+          </div>
+          <table class="summary-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>SKU &amp; Variation</th>
+                <th>Qty</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml || '<tr><td colspan="3" style="text-align:center;padding:20px;">Tidak ada item pada pesanan terpilih.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function openSummaryModal(orderIds) {
+      if (!orderIds || orderIds.length === 0) {
+        showToast('Pilih pesanan terlebih dahulu atau buka tab dengan pesanan.');
+        return;
+      }
+      currentSummaryOrderIds = orderIds;
+      const sortBy = document.getElementById('summarySortSelect').value;
+      document.getElementById('summaryPreviewContainer').innerHTML = buildSummarySheetHtml(currentSummaryOrderIds, sortBy);
+      openModal('summaryModal');
+    }
+
+    function openDetailDrawer(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+
+      document.getElementById('drawerTitle').textContent = `Pesanan #${order.orderSn}`;
+      const itemsHtml = order.items.map(it => `
+        <div style="display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border-hairline);">
+          <div>
+            <div style="font-weight:600;color:var(--text-primary);">${it.name}</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">SKU: <span class="font-mono">${it.sku}</span> · Variasi: ${it.variation}</div>
+          </div>
+          <div class="tabular-nums" style="text-align:right;white-space:nowrap;">
+            <div style="font-weight:700;">x${it.qty}</div>
+            <div style="font-size:12px;color:var(--text-muted);">${formatCurrency(it.price * it.qty)}</div>
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('drawerBody').innerHTML = `
+        <div class="surface-panel panel-pad">
+          <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:8px;">
+            <span style="font-size:12.5px;color:var(--text-muted);">Channel &amp; Toko</span>
+            <strong style="font-size:13px;">${order.store}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:8px;">
+            <span style="font-size:12.5px;color:var(--text-muted);">Kurir &amp; Metode</span>
+            <strong style="font-size:13px;">${order.courier} · ${order.shippingMethod ? (order.shippingMethod === 'pickup' ? 'Pickup' : 'Drop Off') : 'Belum Diatur'}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:8px;">
+            <span style="font-size:12.5px;color:var(--text-muted);">No. Resi</span>
+            <span class="font-mono" style="font-weight:700;">${order.trackingNumber || '-'}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:12px;">
+            <span style="font-size:12.5px;color:var(--text-muted);">Pembayaran</span>
+            <span style="font-size:13px;">${order.paymentMethod} · <strong class="tabular-nums">${formatCurrency(order.total)}</strong></span>
+          </div>
+        </div>
+
+        <div class="surface-panel panel-pad">
+          <h4 style="margin:0 0 8px;font-size:13.5px;font-weight:700;">Alamat Pengiriman</h4>
+          <div style="font-weight:600;">${order.buyerName} (${order.buyerPhone})</div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:4px;">${order.buyerAddress}</div>
+        </div>
+
+        <div class="surface-panel panel-pad">
+          <h4 style="margin:0 0 6px;font-size:13.5px;font-weight:700;">Item Produk</h4>
+          ${itemsHtml}
+        </div>
+
+        <div>
+          <h4 style="margin:0 0 6px;font-size:13px;font-weight:700;">Simulasi Payload Shopee API</h4>
+          <div class="code-box">${JSON.stringify({
+            order_sn: order.orderSn,
+            order_status: order.status.toUpperCase(),
+            shipping_carrier: order.courier,
+            fulfillment_type: order.shippingMethod || 'UNARRANGED',
+            tracking_number: order.trackingNumber || null,
+            item_list: order.items.map(i => ({ item_sku: i.sku, model_name: i.variation, model_quantity_purchased: i.qty }))
+          }, null, 2)}</div>
+        </div>
+      `;
+
+      const footer = document.getElementById('drawerFooter');
+      footer.innerHTML = '';
+      if (order.status === 'new') {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-primary';
+        b.textContent = 'Atur Pengiriman (Drop Off / Pickup)';
+        b.addEventListener('click', () => {
+          document.getElementById('detailDrawer').classList.remove('open');
+          openArrangeModal([order.id]);
+        });
+        footer.appendChild(b);
+      } else if (order.trackingNumber) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-primary';
+        b.textContent = 'Cetak Resi';
+        b.addEventListener('click', () => {
+          document.getElementById('detailDrawer').classList.remove('open');
+          openResiModal([order.id]);
+        });
+        footer.appendChild(b);
+      }
+      const closeB = document.createElement('button');
+      closeB.type = 'button';
+      closeB.className = 'btn btn-secondary';
+      closeB.textContent = 'Tutup';
+      closeB.addEventListener('click', () => document.getElementById('detailDrawer').classList.remove('open'));
+      footer.appendChild(closeB);
+
+      document.getElementById('detailDrawer').classList.add('open');
+    }
+
+    // Wire Global Events
+    document.getElementById('sidebarAuthBtn').addEventListener('click', handleGoogleAuthClick);
+    document.getElementById('bannerAuthBtn').addEventListener('click', handleGoogleAuthClick);
+    document.getElementById('seedFirestoreBtn').addEventListener('click', seedDemoOrdersToFirestore);
+
+    document.querySelectorAll('.topnav-link').forEach(btn => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById('brandLink').addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView('orders');
+    });
+
+    document.getElementById('mobileMenuBtn').addEventListener('click', () => {
+      document.getElementById('ordersSidebar').classList.toggle('mobile-open');
+    });
+
+    document.getElementById('processingAccordionBtn').addEventListener('click', () => {
+      const list = document.getElementById('sidebarStatusList');
+      const expanded = list.style.display !== 'none';
+      list.style.display = expanded ? 'none' : 'flex';
+      document.getElementById('processingChevron').style.transform = expanded ? 'rotate(180deg)' : 'rotate(0deg)';
+    });
+
+    document.getElementById('storeFilter').addEventListener('change', (e) => {
+      currentStore = e.target.value;
+      selectedIds.clear();
+      renderOrdersWorkspace();
+    });
+
+    ['searchInput', 'courierFilter', 'methodFilter', 'printFilter'].forEach(id => {
+      document.getElementById(id).addEventListener('input', renderOrdersTable);
+      document.getElementById(id).addEventListener('change', renderOrdersTable);
+    });
+
+    document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('courierFilter').value = 'ALL';
+      document.getElementById('methodFilter').value = 'ALL';
+      document.getElementById('printFilter').value = 'ALL';
+      renderOrdersTable();
+    });
+
+    document.getElementById('selectAllCheckbox').addEventListener('change', (e) => {
+      const visible = getFilteredOrders();
+      if (e.target.checked) {
+        visible.forEach(o => selectedIds.add(o.id));
+      } else {
+        visible.forEach(o => selectedIds.delete(o.id));
+      }
+      renderOrdersTable();
+    });
+
+    document.getElementById('autoArrangeToggle').addEventListener('click', async () => {
+      state.automation.enabled = !state.automation.enabled;
+      if (currentUser && db) await persistSettingsToFirestore();
+      else saveLocalState();
+      renderAutoControls();
+      showToast(state.automation.enabled
+        ? 'Atur Shopee Otomatis DIAKTIFKAN (Pickup/Drop Off langsung berjalan saat order masuk).'
+        : 'Atur Shopee Otomatis DINONAKTIFKAN.');
+    });
+
+    document.querySelectorAll('[data-auto-mode]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        state.automation.defaultMode = btn.dataset.autoMode;
+        if (currentUser && db) await persistSettingsToFirestore();
+        else saveLocalState();
+        renderAutoControls();
+        const label = btn.dataset.autoMode === 'pickup' ? 'Pickup' : (btn.dataset.autoMode === 'dropoff' ? 'Drop Off' : 'Sesuai Aturan Kurir');
+        showToast(`Mode otomatis diubah ke: ${label}.`);
+      });
+    });
+
+    document.getElementById('autoStreamToggle').addEventListener('click', () => {
+      const el = document.getElementById('autoStreamToggle');
+      const isRunning = Boolean(autoStreamTimer);
+      if (isRunning) {
+        clearInterval(autoStreamTimer);
+        autoStreamTimer = null;
+        el.classList.remove('on');
+        el.setAttribute('aria-checked', 'false');
+        showToast('Simulasi order stream dihentikan.');
+      } else {
+        el.classList.add('on');
+        el.setAttribute('aria-checked', 'true');
+        showToast('Simulasi order stream aktif (order Shopee baru masuk setiap 8 detik).');
+        autoStreamTimer = setInterval(() => simulateIncomingOrder('Shopee'), 8000);
+      }
+    });
+
+    async function runAutoArrangeAllNew() {
+      const newOrders = getStoreScopedOrders().filter(o => o.status === 'new');
+      if (newOrders.length === 0) {
+        showToast('Tidak ada pesanan di New Orders untuk diatur.');
+        return;
+      }
+      for (const o of newOrders) {
+        const method = resolveAutoMethodForCourier(o.courier);
+        await applyArrangement([o.id], method, { isAuto: true });
+      }
+      showToast(`${newOrders.length} pesanan Shopee di New Orders berhasil diatur otomatis!`);
+      if (!currentUser) renderAll();
+    }
+
+    document.getElementById('autoArrangeAllNewBtn').addEventListener('click', runAutoArrangeAllNew);
+    document.getElementById('runAutomationNowBtn').addEventListener('click', runAutoArrangeAllNew);
+    document.getElementById('simulateIncomingBtn').addEventListener('click', () => simulateIncomingOrder('Shopee'));
+
+    document.getElementById('bulkArrangeBtn').addEventListener('click', () => {
+      openArrangeModal(Array.from(selectedIds));
+    });
+
+    document.getElementById('bulkPrintResiBtn').addEventListener('click', () => {
+      openResiModal(Array.from(selectedIds));
+    });
+
+    document.getElementById('bulkPrintSummaryBtn').addEventListener('click', () => {
+      openSummaryModal(Array.from(selectedIds));
+    });
+
+    document.getElementById('quickPrintResiBtn').addEventListener('click', () => {
+      const ids = selectedIds.size > 0
+        ? Array.from(selectedIds)
+        : getFilteredOrders().map(o => o.id);
+      openResiModal(ids);
+    });
+
+    document.getElementById('quickPrintSummaryBtn').addEventListener('click', () => {
+      const ids = selectedIds.size > 0
+        ? Array.from(selectedIds)
+        : getFilteredOrders().map(o => o.id);
+      openSummaryModal(ids);
+    });
+
+    document.getElementById('printAllActiveSummaryBtn').addEventListener('click', () => {
+      const ids = state.orders
+        .filter(o => ['in_process', 'to_pickup'].includes(o.status))
+        .map(o => o.id);
+      openSummaryModal(ids);
+    });
+
+    document.getElementById('bulkAdvanceBtn').addEventListener('click', async () => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+
+      for (const o of state.orders) {
+        if (!ids.includes(o.id)) continue;
+        if (currentTab === 'in_process') {
+          o.status = 'to_pickup';
+          if (currentUser && db) await persistArrangeToFirestore(o);
+        } else if (currentTab === 'to_pickup') {
+          o.status = 'shipped';
+          if (currentUser && db) await persistArrangeToFirestore(o);
+        } else if (currentTab === 'shipped') {
+          o.status = 'completed';
+          if (currentUser && db) await persistArrangeToFirestore(o);
+        } else if (currentTab === 'unpaid') {
+          o.status = 'new';
+          if (state.automation.enabled && o.channel === 'Shopee') {
+            const method = resolveAutoMethodForCourier(o.courier);
+            await applyArrangement([o.id], method, { isAuto: true });
+          } else if (currentUser && db) {
+            await persistArrangeToFirestore(o);
+          }
+        }
+      }
+      selectedIds.clear();
+      if (!currentUser) saveLocalState();
+      showToast(`${ids.length} pesanan berhasil diperbarui.`);
+      if (!currentUser) renderAll();
+    });
+
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+    });
+    document.getElementById('closeDrawerBtn').addEventListener('click', () => {
+      document.getElementById('detailDrawer').classList.remove('open');
+    });
+
+    document.querySelectorAll('[data-arrange-choice]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedArrangeChoice = btn.dataset.arrangeChoice;
+        updateArrangeChoiceUI();
+      });
+    });
+
+    document.getElementById('confirmArrangeBtn').addEventListener('click', async () => {
+      const targetStatus = document.getElementById('modalTargetTab').value;
+      const pickupAddress = document.getElementById('modalPickupAddress').value;
+      const pickupSlot = document.getElementById('modalPickupSlot').value;
+      const dropoffNote = document.getElementById('modalDropoffNote').value;
+
+      const { updated } = await applyArrangement(arrangeTargetIds, selectedArrangeChoice, {
+        targetStatus,
+        pickupAddress,
+        pickupSlot,
+        dropoffNote,
+        isAuto: false
+      });
+      selectedIds.clear();
+      closeModal('arrangeModal');
+      showToast(`${updated} pesanan diatur ke ${selectedArrangeChoice === 'pickup' ? 'Pickup' : 'Drop Off'} dan dipindahkan ke ${targetStatus === 'to_pickup' ? 'To Pickup Orders' : 'In Process Orders'}.`);
+      if (!currentUser) renderAll();
+    });
+
+    document.getElementById('executePrintResiBtn').addEventListener('click', async () => {
+      const shouldMove = document.getElementById('markPrintedMoveCheckbox').checked;
+      const printable = state.orders.filter(o => currentResiOrderIds.includes(o.id));
+
+      if (shouldMove) {
+        for (const o of printable) {
+          o.printed = true;
+          o.printedAt = new Date().toISOString();
+          if (o.status === 'in_process') {
+            o.status = 'to_pickup';
+          }
+          if (currentUser && db) await persistPrintedToFirestore(o);
+        }
+        if (!currentUser) saveLocalState();
+      }
+
+      document.getElementById('printOnlyRoot').innerHTML = printable.map(buildResiCardHtml).join('');
+      closeModal('resiModal');
+      if (!currentUser) renderAll();
+      setTimeout(() => window.print(), 100);
+    });
+
+    document.getElementById('summarySortSelect').addEventListener('change', (e) => {
+      document.getElementById('summaryPreviewContainer').innerHTML = buildSummarySheetHtml(currentSummaryOrderIds, e.target.value);
+    });
+
+    document.getElementById('executePrintSummaryBtn').addEventListener('click', () => {
+      const sortBy = document.getElementById('summarySortSelect').value;
+      document.getElementById('printOnlyRoot').innerHTML = buildSummarySheetHtml(currentSummaryOrderIds, sortBy);
+      closeModal('summaryModal');
+      setTimeout(() => window.print(), 100);
+    });
+
+    document.getElementById('saveAutoSettingsBtn').addEventListener('click', async () => {
+      state.automation.enabled = document.getElementById('ruleAutoEnabled').value === 'true';
+      state.automation.defaultMode = document.getElementById('ruleDefaultMode').value;
+      state.automation.targetStatus = document.getElementById('ruleTargetStatus').value;
+      state.automation.pickupSlot = document.getElementById('rulePickupSlot').value;
+      state.automation.dropoffBranch = document.getElementById('ruleDropoffBranch').value;
+      state.automation.pickupAddress = document.getElementById('rulePickupAddress').value;
+      if (currentUser && db) await persistSettingsToFirestore();
+      else saveLocalState();
+      showToast('Pengaturan otomatis pengiriman Shopee disimpan.');
+      renderAll();
+    });
+
+    document.getElementById('saveApiConfigBtn').addEventListener('click', async () => {
+      const partnerKey = document.getElementById('apiPartnerKey').value.trim();
+      localStorage.setItem(SECRET_KEY_STORAGE, partnerKey);
+      state.shopeeConfig = {
+        env: document.getElementById('apiEnv').value,
+        partnerId: document.getElementById('apiPartnerId').value.trim(),
+        partnerKey,
+        shopId: document.getElementById('apiShopId').value.trim()
+      };
+      if (currentUser && db) await persistSettingsToFirestore();
+      else saveLocalState();
+      showToast('Konfigurasi Shopee Open Platform disimpan.');
+    });
+
+    document.getElementById('testSignBtn').addEventListener('click', async () => {
+      const partnerId = document.getElementById('apiPartnerId').value.trim() || '2008419';
+      const partnerKey = document.getElementById('apiPartnerKey').value.trim();
+      const shopId = document.getElementById('apiShopId').value.trim() || '882910412';
+      const out = document.getElementById('apiConsoleOutput');
+
+      try {
+        const resp = await fetch(`${getApiBase()}/api/shopee/sign-preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ partnerId, partnerKey, shopId, apiPath: '/api/v2/logistics/ship_order' })
+        });
+        if (!resp.ok) throw new Error('Offline');
+        const data = await resp.json();
+        out.textContent = JSON.stringify({ endpoint: '/api/v2/logistics/ship_order', ...data }, null, 2);
+      } catch (_err) {
+        const ts = Math.floor(Date.now() / 1000);
+        out.textContent = JSON.stringify({
+          endpoint: '/api/v2/logistics/ship_order',
+          timestamp: ts,
+          baseString: `${partnerId}/api/v2/logistics/ship_order${ts}${shopId}`,
+          sandbox_note: 'Dihasilkan secara lokal'
+        }, null, 2);
+      }
+    });
+
+    document.getElementById('testWebhookOrderBtn').addEventListener('click', async () => {
+      const order = await simulateIncomingOrder('Shopee');
+      const payload = {
+        code: 3,
+        shop_id: Number(state.shopeeConfig.shopId || 882910412),
+        timestamp: Math.floor(Date.now() / 1000),
+        data: { ordersn: order.orderSn, status: 'READY_TO_SHIP' }
+      };
+      try {
+        await fetch(`${getApiBase()}/api/shopee/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (_e) { /* standalone fallback */ }
+      document.getElementById('apiConsoleOutput').textContent = JSON.stringify({
+        event: 'ORDER_STATUS_UPDATE (Sandbox)',
+        webhook_payload: payload,
+        auto_arrange_result: order.shippingMethod ? {
+          status: 'ARRANGED',
+          method: order.shippingMethod,
+          tracking_number: order.trackingNumber
+        } : 'QUEUED_IN_NEW_ORDERS'
+      }, null, 2);
+    });
+
+    document.getElementById('testShipOrderApiBtn').addEventListener('click', () => {
+      const sample = state.orders.find(o => o.channel === 'Shopee') || state.orders[0];
+      if (!sample) return;
+      const method = resolveAutoMethodForCourier(sample.courier);
+      document.getElementById('apiConsoleOutput').textContent = JSON.stringify({
+        request: {
+          url: 'https://partner.test-stable.shopeemobile.com/api/v2/logistics/ship_order',
+          body: method === 'pickup'
+            ? { order_sn: sample.orderSn, pickup: { address_id: 1001, pickup_time_id: state.automation.pickupSlot } }
+            : { order_sn: sample.orderSn, dropoff: { branch_id: 204, tracking_no: '' } }
+        },
+        response: {
+          error: '',
+          message: '',
+          request_id: 'sandbox_req_' + Date.now()
+        }
+      }, null, 2);
+    });
+
+    document.getElementById('testAirwayBillApiBtn').addEventListener('click', () => {
+      const sample = state.orders.find(o => o.trackingNumber) || state.orders[0];
+      if (!sample) return;
+      document.getElementById('apiConsoleOutput').textContent = JSON.stringify({
+        request: {
+          url: 'https://partner.test-stable.shopeemobile.com/api/v2/logistics/create_shipping_document',
+          body: {
+            order_list: [{ order_sn: sample.orderSn, tracking_number: sample.trackingNumber || 'SPXID068192031' }],
+            shipping_document_type: 'THERMAL_AIR_WAYBILL'
+          }
+        },
+        response: {
+          error: '',
+          response: { result_list: [{ order_sn: sample.orderSn, status: 'READY' }] }
+        }
+      }, null, 2);
+    });
+
+    document.getElementById('resetDemoDataBtn').addEventListener('click', resetFirestoreDemoOrders);
+
+    document.getElementById('saveCfWorkerBtn').addEventListener('click', () => {
+      const val = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      localStorage.setItem('sellerhub_cf_worker_url', val);
+      renderShopeeApiView();
+      showToast(val ? `URL Cloudflare Worker disimpan: ${val}` : 'URL Cloudflare Worker dikosongkan.');
+    });
+
+    document.getElementById('copyCfWebhookBtn').addEventListener('click', async () => {
+      const target = document.getElementById('cfWebhookTargetUrl').value;
+      try {
+        await navigator.clipboard.writeText(target);
+        showToast(`Webhook URL disalin: ${target}`);
+      } catch (_err) {
+        showToast(`Salin manual Webhook URL: ${target}`);
+      }
+    });
+
+    document.getElementById('testCfWorkerBtn').addEventListener('click', async () => {
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      if (!base) {
+        showToast('Masukkan URL Cloudflare Worker Anda terlebih dahulu.');
+        return;
+      }
+      const out = document.getElementById('apiConsoleOutput');
+      try {
+        const resp = await fetch(`${base}/api/health`);
+        const data = await resp.json();
+        out.textContent = JSON.stringify({ worker_url: base, health: data }, null, 2);
+        showToast('Koneksi ke Cloudflare Worker berhasil.');
+      } catch (err) {
+        out.textContent = JSON.stringify({ worker_url: base, error: err.message || 'Gagal terhubung' }, null, 2);
+        showToast('Gagal menghubungi Cloudflare Worker. Pastikan URL benar dan sudah di-deploy.');
+      }
+    });
+
+    // AI Shopee Chat Settings & Simulator Handlers
+    function collectAiChatSettingsFromForm() {
+      return {
+        enabled: document.getElementById('aiChatEnabled').value === 'true',
+        autoSendMode: document.getElementById('aiAutoSendMode').value,
+        tone: document.getElementById('aiTone').value,
+        replyDelaySeconds: Math.min(300, Math.max(0, Math.floor(Number(document.getElementById('aiReplyDelay').value || 0)))),
+        shopPersona: document.getElementById('aiShopPersona').value.trim() || 'Admin SellerHub Official',
+        handoffKeywords: document.getElementById('aiHandoffKeywords').value.trim(),
+        storeKnowledge: document.getElementById('aiStoreKnowledge').value.trim()
+      };
+    }
+
+    document.getElementById('saveAiChatSettingsBtn').addEventListener('click', async () => {
+      state.aiChat = collectAiChatSettingsFromForm();
+      if (currentUser && db) await persistAiChatSettingsToFirestore();
+      else saveLocalState();
+      showToast('Pengaturan AI balas chat Shopee berhasil disimpan.');
+    });
+
+    document.querySelectorAll('[data-sample-chat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const type = btn.dataset.sampleChat;
+        const msgInput = document.getElementById('testBuyerMessage');
+        const orderSel = document.getElementById('testOrderContext');
+        if (type === 'stock') {
+          document.getElementById('testBuyerName').value = 'Rizky Pratama';
+          orderSel.value = '';
+          msgInput.value = 'Kak parfum Vanilla Cake ready gak? Tahan berapa lama ya, dan kalau checkout hari ini dikirim kapan?';
+        } else if (type === 'shipping') {
+          const sampleOrder = state.orders.find(o => o.trackingNumber) || state.orders[0];
+          if (sampleOrder) {
+            document.getElementById('testBuyerName').value = sampleOrder.buyerName;
+            orderSel.value = sampleOrder.id;
+            msgInput.value = `Min pesanan ${sampleOrder.orderSn} aku pakai ${sampleOrder.courier} statusnya sudah dikirim atau belum ya?`;
+          }
+        } else if (type === 'complaint') {
+          const sampleOrder = state.orders.find(o => o.status === 'shipped' || o.status === 'completed') || state.orders[0];
+          document.getElementById('testBuyerName').value = sampleOrder ? sampleOrder.buyerName : 'Nadia Kusuma';
+          orderSel.value = sampleOrder ? sampleOrder.id : '';
+          msgInput.value = 'Kak paket baru sampai tapi botol parfumnya pecah di dalam dus, bisa minta refund atau kirim ulang?';
+        }
+      });
+    });
+
+    document.getElementById('generateAiReplyBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('generateAiReplyBtn');
+      const statusEl = document.getElementById('aiReplyStatusLine');
+      const previewEl = document.getElementById('aiReplyPreview');
+      const sendBtn = document.getElementById('sendSimulatedChatBtn');
+
+      const buyerMessage = document.getElementById('testBuyerMessage').value.trim();
+      const buyerName = document.getElementById('testBuyerName').value.trim() || 'Kak';
+      if (!buyerMessage) {
+        showToast('Masukkan pesan pembeli terlebih dahulu.');
+        return;
+      }
+
+      const aiSettings = collectAiChatSettingsFromForm();
+      state.aiChat = aiSettings;
+
+      const selectedOrderId = document.getElementById('testOrderContext').value;
+      const ord = selectedOrderId ? state.orders.find(o => o.id === selectedOrderId) : null;
+      const orderContext = ord ? {
+        orderSn: ord.orderSn,
+        status: ord.status,
+        courier: ord.courier,
+        shippingMethod: ord.shippingMethod || 'belum_diatur',
+        trackingNumber: ord.trackingNumber || null,
+        items: ord.items.map(i => `${i.name} (${i.sku} / ${i.variation}) x${i.qty}`)
+      } : null;
+
+      const catalogSummary = SKU_CATALOG.slice(0, 8)
+        .map(p => `${p.sku}: ${p.name} (${p.variation}) - ${formatCurrency(p.price)}, stok ${p.stock}`)
+        .join('\n');
+
+      btn.disabled = true;
+      btn.textContent = 'Menyusun Balasan...';
+      statusEl.style.display = 'none';
+
+      try {
+        const resp = await fetch(`${getApiBase()}/api/ai/shopee-chat-reply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            buyerMessage,
+            buyerName,
+            orderContext,
+            catalogSummary,
+            aiSettings
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || 'Gagal membuat balasan AI');
+        }
+        previewEl.value = data.reply || '';
+        statusEl.style.display = 'block';
+        const span = document.createElement('span');
+        if (data.escalateToAdmin) {
+          span.className = 'status-text status-red';
+          span.textContent = `Eskalasi ke Admin Manusia · Kata kunci terdeteksi: ${data.matchedKeywords.join(', ')}`;
+        } else if (data.autoSendEligible) {
+          span.className = 'status-text status-green';
+          span.textContent = `Siap Kirim Otomatis (${data.model}) · Jeda ${aiSettings.replyDelaySeconds} detik`;
+        } else {
+          span.className = 'status-text status-indigo';
+          span.textContent = `Mode Draft (${data.model}) · Siap ditinjau admin`;
+        }
+        statusEl.replaceChildren(span);
+        sendBtn.disabled = !previewEl.value.trim();
+      } catch (err) {
+        statusEl.style.display = 'block';
+        const span = document.createElement('span');
+        span.className = 'status-text status-red';
+        span.textContent = (err && err.message) ? err.message : 'Gagal memproses balasan AI';
+        statusEl.replaceChildren(span);
+        showToast((err && err.message) ? err.message : 'Gagal menghubungi endpoint AI');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Buat Balasan AI';
+      }
+    });
+
+    document.getElementById('sendSimulatedChatBtn').addEventListener('click', () => {
+      const reply = document.getElementById('aiReplyPreview').value.trim();
+      if (!reply) return;
+      const buyer = document.getElementById('testBuyerName').value.trim() || 'Pembeli';
+      showToast(`Balasan terkirim ke chat Shopee ${buyer} (simulasi v2.sellerchat.send_message).`);
+    });
+
+    // Boot UI & Firebase
+    renderAll();
+    initFirebase();
+  </script>
+</body>
+</html>

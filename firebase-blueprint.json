@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "Order": {
+      "title": "Order",
+      "description": "Marketplace order managed across Shopee and omni-channel fulfillment statuses.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "description": "Firebase Auth UID of the seller owning this order." },
+        "orderSn": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["Shopee", "TikTok Shop", "Lazada"] },
+        "store": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": {
+          "type": "string",
+          "enum": ["new", "in_process", "to_pickup", "shipped", "platform_processing", "completed", "voided", "cancel", "unpaid"]
+        },
+        "cancelPending": { "type": "boolean" },
+        "cancelReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "orderTime": { "type": "string", "maxLength": 40 },
+        "shipBy": { "type": "string", "maxLength": 40 },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "buyerPhone": { "type": "string", "maxLength": 40 },
+        "buyerAddress": { "type": "string", "maxLength": 300 },
+        "courier": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paymentMethod": { "type": "string", "maxLength": 80 },
+        "isCod": { "type": "boolean" },
+        "shippingMethod": { "type": "string", "enum": ["", "pickup", "dropoff"] },
+        "pickupSlot": { "type": "string", "maxLength": 60 },
+        "pickupAddress": { "type": "string", "maxLength": 300 },
+        "dropoffNote": { "type": "string", "maxLength": 160 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "printed": { "type": "boolean" },
+        "printedAt": { "type": "string", "maxLength": 40 },
+        "autoArranged": { "type": "boolean" },
+        "items": { "type": "array", "description": "Bounded list of up to 20 SKU line items." },
+        "total": { "type": "number" }
+      },
+      "required": [
+        "ownerId", "orderSn", "channel", "store", "status", "cancelPending", "cancelReason",
+        "createdAt", "updatedAt", "orderTime", "shipBy", "buyerName", "buyerPhone", "buyerAddress",
+        "courier", "paymentMethod", "isCod", "shippingMethod", "pickupSlot", "pickupAddress",
+        "dropoffNote", "trackingNumber", "printed", "printedAt", "autoArranged", "items", "total"
+      ]
+    },
+    "AutomationSettings": {
+      "title": "AutomationSettings",
+      "description": "Seller preferences for automatic Shopee Drop Off / Pickup arrangement and non-secret API identifiers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "defaultMode": { "type": "string", "enum": ["pickup", "dropoff", "rule"] },
+        "targetStatus": { "type": "string", "enum": ["in_process", "to_pickup"] },
+        "pickupSlot": { "type": "string", "maxLength": 60 },
+        "pickupAddress": { "type": "string", "maxLength": 300 },
+        "dropoffBranch": { "type": "string", "maxLength": 160 },
+        "courierRules": { "type": "object" },
+        "shopeeEnv": { "type": "string", "enum": ["sandbox", "production"] },
+        "shopeePartnerId": { "type": "string", "maxLength": 40 },
+        "shopeeShopId": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "enabled", "defaultMode", "targetStatus", "pickupSlot", "pickupAddress",
+        "dropoffBranch", "courierRules", "shopeeEnv", "shopeePartnerId", "shopeeShopId",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AutomationLog": {
+      "title": "AutomationLog",
+      "description": "Immutable log entry for automatic Shopee shipment arrangement.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "orderSn": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "store": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "courier": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "method": { "type": "string", "enum": ["pickup", "dropoff"] },
+        "trackingNumber": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "targetStatus": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "orderSn", "store", "courier", "method", "trackingNumber", "targetStatus", "createdAt"
+      ]
+    },
+    "ProductSku": {
+      "title": "ProductSku",
+      "description": "Seller product SKU catalog entry for warehouse stock and Summary List reconciliation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "variation": { "type": "string", "maxLength": 100 },
+        "price": { "type": "number" },
+        "stock": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sku", "name", "variation", "price", "stock", "createdAt", "updatedAt"]
+    },
+    "AiChatSettings": {
+      "title": "AiChatSettings",
+      "description": "Seller AI auto-reply preferences for Shopee buyer chat.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "autoSendMode": { "type": "string", "enum": ["auto_send", "draft_only"] },
+        "tone": { "type": "string", "enum": ["ramah_sopan", "cepat_ringkas", "persuasif_promo"] },
+        "shopPersona": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "storeKnowledge": { "type": "string", "maxLength": 2000 },
+        "handoffKeywords": { "type": "string", "maxLength": 300 },
+        "replyDelaySeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "enabled", "autoSendMode", "tone", "shopPersona",
+        "storeKnowledge", "handoffKeywords", "replyDelaySeconds", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Marketplace orders scoped by ownerId."
+    },
+    "/automationSettings/{userId}": {
+      "schema": { "$ref": "#/entities/AutomationSettings" },
+      "description": "Per-user auto-arrange and Shopee configuration document keyed by user UID."
+    },
+    "/automationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AutomationLog" },
+      "description": "Append-only auto-arrange execution logs scoped by ownerId."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/ProductSku" },
+      "description": "Seller SKU catalog documents scoped by ownerId."
+    },
+    "/aiChatSettings/{userId}": {
+      "schema": { "$ref": "#/entities/AiChatSettings" },
+      "description": "Per-user AI Shopee chat reply configuration keyed by user UID."
+    }
+  }
+}
