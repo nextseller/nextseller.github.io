@@ -7,9 +7,9 @@ SHOPEE_ENV = "sandbox"
 AUTO_ARRANGE_ENABLED = "true"
 DEFAULT_SHIPPING_METHOD = "pickup"
 
-# Refresh Shopee access_token automatically every 3 hours (token expires every 4 hours)
+# Check & auto-pack READY_TO_SHIP orders every 1 minute; refresh token automatically if >= 2h old
 [triggers]
-crons = ["0 */3 * * *"]
+crons = ["* * * * *"]
 
 # Optional: Create a free KV namespace in Cloudflare Dashboard or via `npx wrangler kv namespace create SHOPEE_KV`
 # [[kv_namespaces]]

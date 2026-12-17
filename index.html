@@ -3227,19 +3227,41 @@
     let isSyncingWorker = false;
     let workerAutoSyncTimer = null;
 
+    let workerVisibilityBound = false;
+    let workerAutoSyncActive = false;
+
+    function scheduleNextWorkerSync(delayMs = 800) {
+      if (workerAutoSyncTimer) {
+        clearTimeout(workerAutoSyncTimer);
+        workerAutoSyncTimer = null;
+      }
+      if (!workerAutoSyncActive || !state.shopeeConfig?.cfWorkerUrl) return;
+      workerAutoSyncTimer = setTimeout(() => {
+        if (workerAutoSyncActive && currentUser && state.shopeeConfig?.cfWorkerUrl) {
+          syncFromCloudflareWorker(true);
+        }
+      }, delayMs);
+    }
+
     function startWorkerAutoSync() {
       stopWorkerAutoSync();
       if (!state.shopeeConfig?.cfWorkerUrl) return;
-      workerAutoSyncTimer = setInterval(() => {
-        if (document.visibilityState === 'visible' && currentUser && state.shopeeConfig?.cfWorkerUrl) {
-          syncFromCloudflareWorker(true);
-        }
-      }, 30000);
+      workerAutoSyncActive = true;
+      if (!workerVisibilityBound) {
+        workerVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && currentUser && state.shopeeConfig?.cfWorkerUrl) {
+            syncFromCloudflareWorker(true);
+          }
+        });
+      }
+      scheduleNextWorkerSync(800);
     }
 
     function stopWorkerAutoSync() {
+      workerAutoSyncActive = false;
       if (workerAutoSyncTimer) {
-        clearInterval(workerAutoSyncTimer);
+        clearTimeout(workerAutoSyncTimer);
         workerAutoSyncTimer = null;
       }
     }
@@ -3411,24 +3433,38 @@
         for (const mapped of mappedList) {
           const idx = state.orders.findIndex(o => o.orderSn === mapped.orderSn || o.id === mapped.id);
           let target = mapped;
+          let changed = false;
           if (idx >= 0) {
+            const prev = state.orders[idx];
             target = {
-              ...state.orders[idx],
+              ...prev,
               ...mapped,
-              labelPrinted: state.orders[idx].labelPrinted,
-              pickListPrinted: state.orders[idx].pickListPrinted,
-              marked: state.orders[idx].marked
+              labelPrinted: prev.labelPrinted,
+              pickListPrinted: prev.pickListPrinted,
+              marked: prev.marked
             };
+            changed = (
+              prev.status !== target.status ||
+              (prev.trackingNumber || '') !== (target.trackingNumber || '') ||
+              (prev.shippingMethod || '') !== (target.shippingMethod || '') ||
+              (prev.courier || '') !== (target.courier || '') ||
+              (prev.note || '') !== (target.note || '') ||
+              (prev.buyerUsername || '') !== (target.buyerUsername || '') ||
+              (prev.address || '') !== (target.address || '')
+            );
             state.orders[idx] = target;
-            updatedCount++;
+            if (changed) updatedCount++;
           } else {
             state.orders.unshift(mapped);
             addedCount++;
+            changed = true;
           }
-          await persistOrderToFirestore(target);
+          if (changed) {
+            await persistOrderToFirestore(target);
+          }
         }
 
-        if (mappedList.length > 0) {
+        if (addedCount > 0 || updatedCount > 0) {
           saveLocalState();
           renderAll();
         }
@@ -3474,6 +3510,7 @@
         isSyncingWorker = false;
         if (bannerBtn) { bannerBtn.disabled = false; bannerBtn.textContent = 'Sync Shopee (Worker)'; }
         if (serviceBtn) { serviceBtn.disabled = false; serviceBtn.textContent = 'Sync Order Shopee Sekarang'; }
+        if (workerAutoSyncActive) scheduleNextWorkerSync(800);
       }
     }
 

@@ -99,7 +99,7 @@ async function refreshShopToken(env, shopId, saved) {
   return { error: refreshed?.error || 'refresh_failed', message: refreshed?.message || 'Gagal refresh token' };
 }
 
-async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null) {
+async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, { skipTracking = false } = {}) {
   if (!env.SHOPEE_KV) {
     return { arranged: false, skipped: true, reason: 'SHOPEE_KV binding not configured yet' };
   }
@@ -183,7 +183,7 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null) 
   });
 
   let trackingNumber = '';
-  if (!shipRes.error) {
+  if (!shipRes.error && !skipTracking) {
     const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
       method: 'GET',
       accessToken,
@@ -203,7 +203,7 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null) 
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') {
       return jsonResponse({ ok: true });
     }
@@ -216,6 +216,8 @@ export default {
         runtime: 'cloudflare-workers',
         env: env.SHOPEE_ENV || 'sandbox',
         autoArrange: env.AUTO_ARRANGE_ENABLED === 'true',
+        webhookUrl: `${url.origin}/api/shopee/webhook`,
+        cron: '* * * * *',
         timestamp: new Date().toISOString(),
       });
     }
@@ -257,10 +259,10 @@ export default {
       return jsonResponse({ ok: true, shop_id: shopId, token_saved: Boolean(tokenRes.access_token) });
     }
 
-    // 3. Shopee Push Webhook Receiver (24/7 Instant Auto-Arrange)
+    // 3. Shopee Push Webhook Receiver (24/7 Sub-Second Auto-Arrange)
     if (url.pathname === '/api/shopee/webhook' && request.method === 'POST') {
       const rawBody = await request.text();
-      const authHeader = request.headers.get('Authorization') || '';
+      const authHeader = (request.headers.get('Authorization') || '').trim().toLowerCase();
 
       const pushSigningKey = String(env.SHOPEE_PUSH_PARTNER_KEY || env.SHOPEE_PARTNER_KEY || '').trim();
       if (pushSigningKey && authHeader) {
@@ -278,6 +280,10 @@ export default {
         return jsonResponse({ error: 'Invalid JSON payload' }, 400);
       }
 
+      const orderSn = payload.data?.ordersn || payload.data?.order_sn;
+      const orderStatus = String(payload.data?.status || '').toUpperCase();
+      const shopId = payload.shop_id ? String(payload.shop_id) : '';
+
       const eventRecord = {
         id: `wh_${Date.now()}`,
         receivedAt: new Date().toISOString(),
@@ -287,26 +293,42 @@ export default {
         autoArrangeResult: null,
       };
 
-      // code 3 = ORDER_STATUS_UPDATE
+      // code 3 = ORDER_STATUS_UPDATE (execute ship_order immediately without blocking on tracking/KV log)
       if (
         env.AUTO_ARRANGE_ENABLED === 'true' &&
-        payload.code === 3 &&
-        payload.data?.ordersn &&
-        payload.data?.status === 'READY_TO_SHIP'
+        Number(payload.code) === 3 &&
+        orderSn &&
+        orderStatus === 'READY_TO_SHIP'
       ) {
-        eventRecord.autoArrangeResult = await autoArrangeOrder(
-          env,
-          String(payload.shop_id),
-          payload.data.ordersn
-        );
+        let targetShopId = shopId;
+        if (!targetShopId && env.SHOPEE_KV) {
+          const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
+          targetShopId = tokenKeys.keys[0]?.name.replace(/^token:/, '') || '';
+        }
+        if (targetShopId) {
+          eventRecord.autoArrangeResult = await autoArrangeOrder(
+            env,
+            targetShopId,
+            orderSn,
+            null,
+            { skipTracking: true }
+          );
+        }
       }
 
       if (env.SHOPEE_KV) {
-        const existingRaw = await env.SHOPEE_KV.get('recent_events');
-        const list = existingRaw ? JSON.parse(existingRaw) : [];
-        list.unshift(eventRecord);
-        if (list.length > 50) list.length = 50;
-        await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
+        const saveEventPromise = (async () => {
+          const existingRaw = await env.SHOPEE_KV.get('recent_events');
+          const list = existingRaw ? JSON.parse(existingRaw) : [];
+          list.unshift(eventRecord);
+          if (list.length > 50) list.length = 50;
+          await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
+        })().catch(() => null);
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(saveEventPromise);
+        } else {
+          await saveEventPromise;
+        }
       }
 
       return jsonResponse({ status: 'received', event: eventRecord });
@@ -408,7 +430,7 @@ export default {
           let trackingNumber = '';
           let orderStatus = ord.order_status;
 
-          if (shouldAutoPack && orderStatus === 'READY_TO_SHIP' && autoPackCalls < 8) {
+          if (shouldAutoPack && orderStatus === 'READY_TO_SHIP' && autoPackCalls < 10) {
             autoPackCalls++;
             const packRes = await autoArrangeOrder(env, shopId, ord.order_sn);
             autoPackResults.push({ shop_id: shopId, order_sn: ord.order_sn, ...packRes });
@@ -581,7 +603,7 @@ export default {
             order_status: 'READY_TO_SHIP',
           },
         }).catch(() => null);
-        const readyOrders = (listRes?.response?.order_list || []).slice(0, 5);
+        const readyOrders = (listRes?.response?.order_list || []).slice(0, 10);
         for (const o of readyOrders) {
           if (o.order_sn) {
             await autoArrangeOrder(env, String(saved.shop_id), o.order_sn).catch(() => null);
