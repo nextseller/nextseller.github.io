@@ -1502,6 +1502,8 @@
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan Konfigurasi</button>
               <button type="button" class="btn btn-secondary" id="syncOrdersFromServiceBtn">Sync Order Shopee Sekarang</button>
+              <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
+              <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
               <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
               <button type="button" class="btn btn-secondary" id="testSignPreviewBtn">Uji HMAC-SHA256 Sign</button>
             </div>
@@ -2889,7 +2891,7 @@
     let workerVisibilityBound = false;
     let workerAutoSyncActive = false;
 
-    function scheduleNextWorkerSync(delayMs = 800) {
+    function scheduleNextWorkerSync(delayMs = 1500) {
       if (workerAutoSyncTimer) {
         clearTimeout(workerAutoSyncTimer);
         workerAutoSyncTimer = null;
@@ -2914,7 +2916,7 @@
           }
         });
       }
-      scheduleNextWorkerSync(800);
+      scheduleNextWorkerSync(1500);
     }
 
     function stopWorkerAutoSync() {
@@ -2946,8 +2948,12 @@
       }
 
       try {
-        const autoPackParam = state.automation?.autoArrangeEnabled ? '?auto_pack=1' : '';
-        let resp = await fetch(`${cfBase}/api/shopee/orders${autoPackParam}`);
+        const qp = new URLSearchParams();
+        if (state.automation?.autoArrangeEnabled) qp.set('auto_pack', '1');
+        if (state.shopeeConfig?.shopId) qp.set('shop_id', String(state.shopeeConfig.shopId).trim());
+        if (silent) qp.set('include_events', '0');
+        const qs = qp.toString() ? `?${qp.toString()}` : '';
+        let resp = await fetch(`${cfBase}/api/shopee/orders${qs}`);
         let data = await resp.json().catch(() => ({}));
         let workerNeedsRedeploy = false;
 
@@ -3041,7 +3047,8 @@
         let productsUpdated = false;
         if (!silent || state.products.length === 0) {
           try {
-            const prodResp = await fetch(`${cfBase}/api/shopee/products`);
+            const prodQp = state.shopeeConfig?.shopId ? `?shop_id=${encodeURIComponent(String(state.shopeeConfig.shopId).trim())}` : '';
+            const prodResp = await fetch(`${cfBase}/api/shopee/products${prodQp}`);
             const prodJson = await prodResp.json().catch(() => ({}));
             if (Array.isArray(prodJson.products)) {
               state.products = prodJson.products.map(p => ({
@@ -3158,7 +3165,7 @@
         isSyncingWorker = false;
         if (bannerBtn) { bannerBtn.disabled = false; bannerBtn.textContent = 'Sync Shopee (Worker)'; }
         if (serviceBtn) { serviceBtn.disabled = false; serviceBtn.textContent = 'Sync Order Shopee Sekarang'; }
-        if (workerAutoSyncActive) scheduleNextWorkerSync(800);
+        if (workerAutoSyncActive) scheduleNextWorkerSync(document.visibilityState === 'visible' ? 1500 : 5000);
       }
     }
 
@@ -3749,6 +3756,52 @@
         syncFromCloudflareWorker(false);
       } else {
         stopWorkerAutoSync();
+      }
+    });
+
+    document.getElementById('enableShopeePushBtn').addEventListener('click', async () => {
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      const out = document.getElementById('apiConsoleOutput');
+      if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
+      out.style.display = 'block';
+      out.textContent = 'Mendaftarkan Live Webhook Shopee (Push Code 3)...';
+      try {
+        const resp = await fetch(`${base}/api/shopee/push-config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            callback_url: `${base}/api/shopee/webhook`,
+            set_push_config_on: [1, 2, 3, 4, 15, 30]
+          })
+        });
+        const data = await safeJson(resp);
+        out.textContent = JSON.stringify(data, null, 2);
+        if (data.ok) showToast('Live Webhook Shopee (Push Code 3) berhasil diaktifkan!');
+        else showToast(`Shopee merespons: ${data.shopee_response?.message || data.shopee_response?.error || 'Periksa log console'}`);
+      } catch (err) {
+        out.textContent = JSON.stringify({ error: err.message }, null, 2);
+      }
+    });
+
+    document.getElementById('checkShopeePushBtn').addEventListener('click', async () => {
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      const out = document.getElementById('apiConsoleOutput');
+      if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
+      out.style.display = 'block';
+      out.textContent = 'Memeriksa konfigurasi push & log webhook...';
+      try {
+        const [cfgResp, evResp] = await Promise.all([
+          fetch(`${base}/api/shopee/push-config`),
+          fetch(`${base}/api/shopee/events`)
+        ]);
+        const [cfgJson, evJson] = await Promise.all([safeJson(cfgResp), safeJson(evResp)]);
+        out.textContent = JSON.stringify({
+          push_config: cfgJson,
+          recent_webhook_events: (evJson.events || []).slice(0, 10)
+        }, null, 2);
+        showToast('Status push & log webhook dimuat.');
+      } catch (err) {
+        out.textContent = JSON.stringify({ error: err.message }, null, 2);
       }
     });
 
