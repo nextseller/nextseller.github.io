@@ -2213,9 +2213,11 @@
             renderAll();
             if (state.shopeeConfig?.cfWorkerUrl) {
               syncFromCloudflareWorker(true);
+              startWorkerAutoSync();
             }
           } else {
             if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+            stopWorkerAutoSync();
           }
         });
       } catch (err) {
@@ -3222,7 +3224,28 @@
       return new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
     }
 
+    let isSyncingWorker = false;
+    let workerAutoSyncTimer = null;
+
+    function startWorkerAutoSync() {
+      stopWorkerAutoSync();
+      if (!state.shopeeConfig?.cfWorkerUrl) return;
+      workerAutoSyncTimer = setInterval(() => {
+        if (document.visibilityState === 'visible' && currentUser && state.shopeeConfig?.cfWorkerUrl) {
+          syncFromCloudflareWorker(true);
+        }
+      }, 30000);
+    }
+
+    function stopWorkerAutoSync() {
+      if (workerAutoSyncTimer) {
+        clearInterval(workerAutoSyncTimer);
+        workerAutoSyncTimer = null;
+      }
+    }
+
     async function syncFromCloudflareWorker(silent = false) {
+      if (isSyncingWorker) return;
       const cfBase = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
       if (!cfBase) {
         if (!silent) {
@@ -3233,13 +3256,17 @@
         return;
       }
 
+      isSyncingWorker = true;
       const bannerBtn = document.getElementById('bannerSyncWorkerBtn');
       const serviceBtn = document.getElementById('syncOrdersFromServiceBtn');
-      if (bannerBtn) { bannerBtn.disabled = true; bannerBtn.textContent = 'Menyinkronkan...'; }
-      if (serviceBtn) { serviceBtn.disabled = true; serviceBtn.textContent = 'Menyinkronkan...'; }
+      if (!silent) {
+        if (bannerBtn) { bannerBtn.disabled = true; bannerBtn.textContent = 'Menyinkronkan...'; }
+        if (serviceBtn) { serviceBtn.disabled = true; serviceBtn.textContent = 'Menyinkronkan...'; }
+      }
 
       try {
-        let resp = await fetch(`${cfBase}/api/shopee/orders`);
+        const autoPackParam = state.automation?.autoArrangeEnabled ? '?auto_pack=1' : '';
+        let resp = await fetch(`${cfBase}/api/shopee/orders${autoPackParam}`);
         let data = await resp.json().catch(() => ({}));
         let workerNeedsRedeploy = false;
 
@@ -3406,6 +3433,11 @@
           renderAll();
         }
 
+        const packedOk = Array.isArray(data.auto_pack_results)
+          ? data.auto_pack_results.filter(r => r.arranged).length
+          : 0;
+        const packErr = Array.isArray(data.errors) ? data.errors.find(e => e.step === 'auto_pack') : null;
+
         const outEl = document.getElementById('apiConsoleOutput');
         if (outEl && activeModule === 'service') {
           outEl.style.display = 'block';
@@ -3413,14 +3445,19 @@
             workerNeedsRedeploy,
             connected_shops: connectedShops,
             real_orders_count: realOrders.length,
+            auto_packed_count: packedOk,
             webhook_events_count: events.length,
             errors: data.errors || []
           }, null, 2);
         }
 
-        if (!silent) {
+        if (packedOk > 0) {
+          showToast(`Auto-Pack berhasil mengatur ${packedOk} order Shopee ke In-Process Orders!`);
+        } else if (!silent) {
           if (workerNeedsRedeploy) {
             showToast(`Worker masih versi lama (${webhookOnlyCount} webhook event disinkron). Deploy ulang cloudflare/worker.js untuk menarik daftar order penuh.`);
+          } else if (packErr) {
+            showToast(`Order disinkron, tapi Auto-Pack ditolak Shopee (${packErr.order_sn}): ${packErr.message || packErr.error}`);
           } else if (realOrders.length > 0) {
             showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui).`);
           } else if (webhookOnlyCount > 0) {
@@ -3434,6 +3471,7 @@
       } catch (err) {
         if (!silent) showToast(`Gagal sinkron Worker: ${err.message}`);
       } finally {
+        isSyncingWorker = false;
         if (bannerBtn) { bannerBtn.disabled = false; bannerBtn.textContent = 'Sync Shopee (Worker)'; }
         if (serviceBtn) { serviceBtn.disabled = false; serviceBtn.textContent = 'Sync Order Shopee Sekarang'; }
       }
@@ -4000,7 +4038,12 @@
       if (partnerKey) localStorage.setItem('sellerhub_shopee_partner_key', partnerKey);
       await persistAutomationToFirestore();
       showToast('Konfigurasi Shopee & Cloudflare Worker disimpan.');
-      if (cfUrl) syncFromCloudflareWorker(false);
+      if (cfUrl) {
+        startWorkerAutoSync();
+        syncFromCloudflareWorker(false);
+      } else {
+        stopWorkerAutoSync();
+      }
     });
 
     document.getElementById('testCfWorkerBtn').addEventListener('click', async () => {

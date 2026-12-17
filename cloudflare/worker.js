@@ -264,8 +264,9 @@ export default {
 
       const pushSigningKey = String(env.SHOPEE_PUSH_PARTNER_KEY || env.SHOPEE_PARTNER_KEY || '').trim();
       if (pushSigningKey && authHeader) {
-        const expected = await hmacSha256Hex(pushSigningKey, `${url.href}|${rawBody}`);
-        if (authHeader !== expected) {
+        const expectedHref = await hmacSha256Hex(pushSigningKey, `${url.href}|${rawBody}`);
+        const expectedHttps = await hmacSha256Hex(pushSigningKey, `https://${url.host}${url.pathname}${url.search}|${rawBody}`);
+        if (authHeader !== expectedHref && authHeader !== expectedHttps) {
           return jsonResponse({ error: 'Invalid webhook signature' }, 401);
         }
       }
@@ -323,10 +324,12 @@ export default {
         return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', orders: [], events: [] }, 200);
       }
       const targetShop = url.searchParams.get('shop_id');
+      const shouldAutoPack = url.searchParams.get('auto_pack') === '1' && env.AUTO_ARRANGE_ENABLED === 'true';
       const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
       const nowSec = Math.floor(Date.now() / 1000);
       const fromSec = nowSec - 14 * 86400;
       const fetchedOrders = [];
+      const autoPackResults = [];
       const errors = [];
 
       for (const key of tokenKeys.keys) {
@@ -400,11 +403,33 @@ export default {
 
         const orderDetails = detailRes.response?.order_list || [];
         let trackingCalls = 0;
+        let autoPackCalls = 0;
         for (const ord of orderDetails) {
           let trackingNumber = '';
+          let orderStatus = ord.order_status;
+
+          if (shouldAutoPack && orderStatus === 'READY_TO_SHIP' && autoPackCalls < 8) {
+            autoPackCalls++;
+            const packRes = await autoArrangeOrder(env, shopId, ord.order_sn);
+            autoPackResults.push({ shop_id: shopId, order_sn: ord.order_sn, ...packRes });
+            if (packRes.arranged) {
+              orderStatus = 'PROCESSED';
+              if (packRes.tracking_number) trackingNumber = packRes.tracking_number;
+            } else {
+              errors.push({
+                shop_id: shopId,
+                step: 'auto_pack',
+                order_sn: ord.order_sn,
+                error: packRes.shopee_response?.error || packRes.step || 'auto_pack_failed',
+                message: packRes.shopee_response?.message || packRes.reason || 'Gagal auto-pack',
+              });
+            }
+          }
+
           if (
-            trackingCalls < 25 &&
-            (ord.order_status === 'PROCESSED' || ord.order_status === 'SHIPPED' || ord.order_status === 'READY_TO_SHIP')
+            !trackingNumber &&
+            trackingCalls < 20 &&
+            (orderStatus === 'PROCESSED' || orderStatus === 'SHIPPED' || orderStatus === 'READY_TO_SHIP')
           ) {
             trackingCalls++;
             const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
@@ -419,6 +444,7 @@ export default {
             shop_id: shopId,
             tracking_number: trackingNumber,
             ...ord,
+            order_status: orderStatus,
           });
         }
       }
@@ -427,8 +453,10 @@ export default {
       const events = eventsRaw ? JSON.parse(eventsRaw) : [];
       return jsonResponse({
         ok: true,
+        auto_arrange_enabled: env.AUTO_ARRANGE_ENABLED === 'true',
         connected_shops: tokenKeys.keys.map((k) => k.name.replace(/^token:/, '')),
         orders: fetchedOrders,
+        auto_pack_results: autoPackResults,
         events,
         errors,
       });
@@ -521,16 +549,45 @@ export default {
     return jsonResponse({ service: 'SellerHub Shopee Worker', status: 'running' });
   },
 
-  // Cron Trigger every 3 hours: refresh Shopee access_token automatically
+  // Cron Trigger: refresh Shopee access_token (>= 2h old) & auto-pack any READY_TO_SHIP orders 24/7
   async scheduled(_event, env) {
     if (!env.SHOPEE_KV || !env.SHOPEE_PARTNER_ID || !env.SHOPEE_PARTNER_KEY) return;
     const keys = await env.SHOPEE_KV.list({ prefix: 'token:' });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fromSec = nowSec - 7 * 86400;
+
     for (const key of keys.keys) {
       const raw = await env.SHOPEE_KV.get(key.name);
       if (!raw) continue;
-      const saved = JSON.parse(raw);
+      let saved = JSON.parse(raw);
       if (!saved.refresh_token || !saved.shop_id) continue;
-      await refreshShopToken(env, saved.shop_id, saved);
+
+      const savedAgeMs = Date.now() - Date.parse(saved.saved_at || 0);
+      if (!saved.saved_at || Number.isNaN(savedAgeMs) || savedAgeMs > 2 * 3600 * 1000) {
+        const refreshed = await refreshShopToken(env, saved.shop_id, saved);
+        if (refreshed?.access_token) saved = refreshed;
+      }
+
+      if (env.AUTO_ARRANGE_ENABLED === 'true' && saved.access_token) {
+        const listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+          method: 'GET',
+          accessToken: saved.access_token,
+          shopId: saved.shop_id,
+          query: {
+            time_range_field: 'create_time',
+            time_from: fromSec,
+            time_to: nowSec,
+            page_size: 10,
+            order_status: 'READY_TO_SHIP',
+          },
+        }).catch(() => null);
+        const readyOrders = (listRes?.response?.order_list || []).slice(0, 5);
+        for (const o of readyOrders) {
+          if (o.order_sn) {
+            await autoArrangeOrder(env, String(saved.shop_id), o.order_sn).catch(() => null);
+          }
+        }
+      }
     }
   },
 };
