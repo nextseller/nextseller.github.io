@@ -509,6 +509,143 @@ export default {
       return jsonResponse({ ok: Boolean(result.arranged), shop_id: shopId, order_sn: orderSn, ...result });
     }
 
+    // 4d. Fetch real products & SKU variations from connected Shopee shops in KV
+    if (url.pathname === '/api/shopee/products' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', products: [], errors: [] }, 200);
+      }
+      const targetShop = url.searchParams.get('shop_id');
+      const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
+      const fetchedProducts = [];
+      const errors = [];
+
+      for (const key of tokenKeys.keys) {
+        const shopId = key.name.replace(/^token:/, '');
+        if (targetShop && shopId !== targetShop) continue;
+        const rawTok = await env.SHOPEE_KV.get(key.name);
+        if (!rawTok) continue;
+        let tok = JSON.parse(rawTok);
+        if (!tok.access_token) continue;
+
+        let listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: { offset: 0, page_size: 50, item_status: 'NORMAL' },
+        });
+
+        if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token) {
+          const refreshed = await refreshShopToken(env, shopId, tok);
+          if (refreshed?.access_token) {
+            tok = refreshed;
+            listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: { offset: 0, page_size: 50, item_status: 'NORMAL' },
+            });
+          } else {
+            errors.push({
+              shop_id: shopId,
+              step: 'refresh_token',
+              error: refreshed?.error || listRes.error,
+              message: refreshed?.message || listRes.message,
+            });
+            continue;
+          }
+        }
+
+        if (listRes.error) {
+          errors.push({ shop_id: shopId, step: 'get_item_list', error: listRes.error, message: listRes.message });
+          continue;
+        }
+
+        const itemIds = (listRes.response?.item || []).map((it) => it.item_id).filter(Boolean);
+        if (itemIds.length === 0) continue;
+
+        const baseRes = await shopeeFetch(env, '/api/v2/product/get_item_base_info', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: {
+            item_id_list: itemIds.slice(0, 50).join(','),
+            need_tax_info: 'false',
+            need_complaint_policy: 'false',
+          },
+        });
+
+        if (baseRes.error) {
+          errors.push({ shop_id: shopId, step: 'get_item_base_info', error: baseRes.error, message: baseRes.message });
+          continue;
+        }
+
+        const itemList = baseRes.response?.item_list || [];
+        let modelCalls = 0;
+        for (const item of itemList) {
+          const basePrice = Number(item.price_info?.[0]?.current_price ?? item.price_info?.[0]?.original_price ?? 0);
+          const baseStock = Number(
+            item.stock_info_v2?.summary_info?.total_available_stock ??
+            item.stock_info_v2?.seller_stock?.[0]?.stock ??
+            item.stock_info?.[0]?.current_stock ??
+            0
+          );
+
+          if (item.has_model && modelCalls < 12) {
+            modelCalls++;
+            const modelRes = await shopeeFetch(env, '/api/v2/product/get_model_list', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: { item_id: item.item_id },
+            }).catch(() => null);
+            const models = modelRes?.response?.model || [];
+            if (models.length > 0) {
+              for (const mod of models) {
+                const modPrice = Number(mod.price_info?.[0]?.current_price ?? mod.price_info?.[0]?.original_price ?? basePrice);
+                const modStock = Number(
+                  mod.stock_info_v2?.summary_info?.total_available_stock ??
+                  mod.stock_info_v2?.seller_stock?.[0]?.stock ??
+                  mod.stock_info?.[0]?.current_stock ??
+                  0
+                );
+                fetchedProducts.push({
+                  shop_id: shopId,
+                  item_id: item.item_id,
+                  model_id: mod.model_id,
+                  sku: mod.model_sku || item.item_sku || String(item.item_id),
+                  name: item.item_name || `Item #${item.item_id}`,
+                  variation: mod.model_name || '-',
+                  price: modPrice,
+                  stock: modStock,
+                  status: item.item_status || 'NORMAL',
+                });
+              }
+              continue;
+            }
+          }
+
+          fetchedProducts.push({
+            shop_id: shopId,
+            item_id: item.item_id,
+            model_id: null,
+            sku: item.item_sku || String(item.item_id),
+            name: item.item_name || `Item #${item.item_id}`,
+            variation: '-',
+            price: basePrice,
+            stock: baseStock,
+            status: item.item_status || 'NORMAL',
+          });
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        connected_shops: tokenKeys.keys.map((k) => k.name.replace(/^token:/, '')),
+        products: fetchedProducts,
+        errors,
+      });
+    }
+
     // 5. Signature Preview
     if (url.pathname === '/api/shopee/sign-preview' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
@@ -540,7 +677,7 @@ export default {
         .filter((k) => k && buyerMessage.toLowerCase().includes(k));
 
       const systemInstruction = [
-        `Anda adalah ${aiSettings.shopPersona || 'Admin SellerHub Official'}, admin toko Shopee.`,
+        `Anda adalah ${aiSettings.shopPersona || 'Admin Toko'}, admin toko Shopee.`,
         `Gaya bahasa: ${aiSettings.tone || 'ramah_sopan'}.`,
         aiSettings.storeKnowledge || '',
       ].filter(Boolean).join('\n\n');

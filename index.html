@@ -989,12 +989,11 @@
         <div class="dropdown-wrap">
           <button type="button" class="top-icon-btn" id="notifBtn" aria-label="Notifikasi pesanan">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-            <span class="notif-count" id="notifBadge">3</span>
+            <span class="notif-count" id="notifBadge">0</span>
           </button>
           <div class="dropdown-menu align-right" id="notifMenu" style="width:290px;">
             <div style="padding:8px 12px;font-weight:700;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
               <span>Notifikasi Sistem</span>
-              <button type="button" class="btn btn-primary btn-sm" id="notifSimulateBtn">+ Simulasi Order</button>
             </div>
             <div id="notifList" style="max-height:240px;overflow-y:auto;padding:4px 0;"></div>
           </div>
@@ -1045,7 +1044,6 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
           <div class="sidebar-group-items collapsed" data-group-body="orderEntry">
-            <button type="button" class="sidebar-item" data-side-action="simulate-order"><span>Simulasi Order Masuk</span></button>
             <button type="button" class="sidebar-item" data-side-action="manual-order"><span>Create Manual Order</span></button>
           </div>
         </div>
@@ -1128,9 +1126,8 @@
               </span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-secondary btn-sm" id="bannerSyncWorkerBtn">Sync Shopee (Worker)</button>
+              <button type="button" class="btn btn-primary btn-sm" id="bannerSyncWorkerBtn">Sync Shopee (Worker)</button>
               <button type="button" class="btn btn-secondary btn-sm" id="bannerAutoRulesBtn">Aturan Drop Off / Pickup</button>
-              <button type="button" class="btn btn-primary btn-sm" id="bannerSimOrderBtn">+ Simulasi Order Shopee</button>
             </div>
           </div>
 
@@ -1140,10 +1137,6 @@
               <div class="filter-label">Marketplace:</div>
               <div class="filter-chips" data-filter-group="marketplace">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
-                <button type="button" class="filter-chip" data-val="Shopee">Shopee</button>
-                <button type="button" class="filter-chip" data-val="Facebook">Facebook</button>
-                <button type="button" class="filter-chip" data-val="Manual Orders">Manual Orders</button>
-                <button type="button" class="filter-chip" data-val="POS Retail Orders">POS Retail Orders</button>
               </div>
             </div>
 
@@ -1151,10 +1144,6 @@
               <div class="filter-label">Store:</div>
               <div class="filter-chips" data-filter-group="store">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
-                <button type="button" class="filter-chip" data-val="Shopee: Lolaloli Perfume">Shopee: Lolaloli Perfume</button>
-                <button type="button" class="filter-chip" data-val="Shopee: SellerHub Official">Shopee: SellerHub Official</button>
-                <button type="button" class="filter-chip" data-val="Shopee: Fragrance Lab">Shopee: Fragrance Lab</button>
-                <button type="button" class="filter-chip" data-val="POS Retail Store">POS Retail Store</button>
               </div>
             </div>
 
@@ -1162,10 +1151,6 @@
               <div class="filter-label">Logistics:</div>
               <div class="filter-chips" data-filter-group="logistics">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
-                <button type="button" class="filter-chip" data-val="Shopee-ID-SPX">Shopee-ID-SPX</button>
-                <button type="button" class="filter-chip" data-val="Shopee-ID-Antareja">Shopee-ID-Antareja</button>
-                <button type="button" class="filter-chip" data-val="Shopee-ID-JNE">Shopee-ID-JNE</button>
-                <button type="button" class="filter-chip" data-val="Shopee-ID-J&T">Shopee-ID-J&amp;T</button>
               </div>
             </div>
 
@@ -1174,7 +1159,6 @@
               <div class="filter-chips" data-filter-group="warehouse">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
                 <button type="button" class="filter-chip" data-val="Default Warehouse">Default Warehouse</button>
-                <button type="button" class="filter-chip" data-val="Gudang Jakarta Barat">Gudang Jakarta Barat</button>
               </div>
             </div>
 
@@ -1228,7 +1212,7 @@
                 <select class="erp-select-sm" data-adv="requestInvoice"><option value="">Request Invoice: All</option><option value="yes">Requested</option><option value="no">Not Requested</option></select>
                 <select class="erp-select-sm" data-adv="carryMethod"><option value="">Cargo Carry Method: All</option><option value="pickup">Pickup</option><option value="dropoff">Dropoff</option></select>
                 <select class="erp-select-sm" data-adv="productQty"><option value="">Product Quantity: All</option><option value="1">1 pcs</option><option value="2+">2+ pcs</option></select>
-                <select class="erp-select-sm" data-adv="productType"><option value="">Product Type: All</option><option value="parfum">Parfum / Kosmetik</option><option value="bundle">Bundle</option></select>
+                <select class="erp-select-sm" data-adv="productType"><option value="">Product Type: All</option><option value="single">Single Item</option><option value="bundle">Bundle</option></select>
                 <select class="erp-select-sm" data-adv="scanSendImage"><option value="">Scan to Send Image: All</option><option value="yes">Enabled</option><option value="no">Disabled</option></select>
                 <select class="erp-select-sm" data-adv="waybillTimes"><option value="">Waybill Printed Times: All</option><option value="0">0 times</option><option value="1+">1+ times</option></select>
                 <select class="erp-select-sm" data-adv="crossBorder"><option value="">Cross-Border: All</option><option value="local">Local ID</option><option value="cb">Cross-Border</option></select>
@@ -1444,19 +1428,19 @@
                 </div>
                 <div class="field-group">
                   <label class="field-label" for="aiReplyDelay">Jeda Balas (Detik)</label>
-                  <input type="number" id="aiReplyDelay" class="erp-input" min="0" max="60" value="3" />
+                  <input type="number" id="aiReplyDelay" class="erp-input" min="0" max="60" value="" placeholder="Masukkan jeda dalam detik" />
                 </div>
                 <div class="field-group" style="grid-column:1 / -1;">
                   <label class="field-label" for="aiShopPersona">Nama Persona Toko</label>
-                  <input type="text" id="aiShopPersona" class="erp-input" value="Admin SellerHub Official" />
+                  <input type="text" id="aiShopPersona" class="erp-input" value="" placeholder="Masukkan nama persona toko" />
                 </div>
                 <div class="field-group" style="grid-column:1 / -1;">
                   <label class="field-label" for="aiHandoffKeywords">Kata Kunci Eskalasi ke Admin (pisahkan koma)</label>
-                  <input type="text" id="aiHandoffKeywords" class="erp-input" value="refund, komplain, rusak, pecah, penipuan, retur" />
+                  <input type="text" id="aiHandoffKeywords" class="erp-input" value="" placeholder="Pisahkan kata kunci dengan koma" />
                 </div>
                 <div class="field-group" style="grid-column:1 / -1;">
                   <label class="field-label" for="aiStoreKnowledge">Info Toko &amp; FAQ Produk</label>
-                  <textarea id="aiStoreKnowledge" class="erp-textarea">Jam kirim Senin-Sabtu pukul 16:00 WIB. Order sebelum 15:00 dikirim hari yang sama via SPX, Anteraja, atau JNE. Semua parfum ready stock dan bergaransi aman dengan bubble wrap.</textarea>
+                  <textarea id="aiStoreKnowledge" class="erp-textarea" placeholder="Masukkan informasi toko dan FAQ produk"></textarea>
                 </div>
               </div>
               <div style="margin-top:12px;display:flex;justify-content:flex-end;">
@@ -1467,16 +1451,11 @@
             <!-- AI Chat Tester -->
             <div class="erp-card" style="padding:16px;">
               <h3 style="margin:0 0 4px;font-size:14px;">Uji Coba Balasan AI Chat Pembeli</h3>
-              <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Simulasikan pertanyaan pembeli Shopee lengkap dengan konteks pesanan.</p>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-                <button type="button" class="btn btn-secondary btn-sm sample-chat-btn" data-sample="stock">Tanya Stok</button>
-                <button type="button" class="btn btn-secondary btn-sm sample-chat-btn" data-sample="shipping">Tanya Resi</button>
-                <button type="button" class="btn btn-secondary btn-sm sample-chat-btn" data-sample="complaint">Komplain (Eskalasi)</button>
-              </div>
+              <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Uji balasan AI dengan pesan pembeli dan konteks pesanan aktif.</p>
               <div class="form-grid">
                 <div class="field-group">
                   <label class="field-label" for="testBuyerName">Nama Pembeli</label>
-                  <input type="text" id="testBuyerName" class="erp-input" value="Rina Wijaya" />
+                  <input type="text" id="testBuyerName" class="erp-input" value="" placeholder="Masukkan nama pembeli" />
                 </div>
                 <div class="field-group">
                   <label class="field-label" for="testOrderContext">Konteks Pesanan</label>
@@ -1484,7 +1463,7 @@
                 </div>
                 <div class="field-group" style="grid-column:1 / -1;">
                   <label class="field-label" for="testBuyerMessage">Pesan Pembeli</label>
-                  <textarea id="testBuyerMessage" class="erp-textarea" style="min-height:64px;">Kak parfum Cookies Vanilla 30ml ready gak? Kalau checkout sekarang bisa kirim hari ini?</textarea>
+                  <textarea id="testBuyerMessage" class="erp-textarea" style="min-height:64px;" placeholder="Masukkan pesan pembeli"></textarea>
                 </div>
               </div>
               <div style="margin:10px 0;display:flex;gap:8px;align-items:center;">
@@ -1493,7 +1472,7 @@
               </div>
               <div class="field-group">
                 <label class="field-label" for="aiReplyPreview">Hasil Balasan AI</label>
-                <textarea id="aiReplyPreview" class="erp-textarea" style="min-height:84px;background:#F9FAFB;" placeholder="Klik 'Buat Balasan AI' untuk menguji balasan..."></textarea>
+                <textarea id="aiReplyPreview" class="erp-textarea" style="min-height:84px;background:#F9FAFB;" placeholder="Hasil balasan AI akan muncul di sini"></textarea>
               </div>
             </div>
           </div>
@@ -1505,19 +1484,19 @@
             <div class="form-grid">
               <div class="field-group">
                 <label class="field-label" for="cfWorkerBaseUrl">URL Cloudflare Worker</label>
-                <input type="url" id="cfWorkerBaseUrl" class="erp-input" placeholder="https://proud-wildflower-605f.sellerhub974.workers.dev" />
+                <input type="url" id="cfWorkerBaseUrl" class="erp-input" placeholder="Masukkan URL Cloudflare Worker" />
               </div>
               <div class="field-group">
                 <label class="field-label" for="apiPartnerId">Shopee Partner ID</label>
-                <input type="text" id="apiPartnerId" class="erp-input" placeholder="1259254" />
+                <input type="text" id="apiPartnerId" class="erp-input" placeholder="Masukkan Partner ID" />
               </div>
               <div class="field-group">
-                <label class="field-label" for="apiPartnerKey">Shopee Partner Key (disimpan lokal di browser)</label>
-                <input type="password" id="apiPartnerKey" class="erp-input" placeholder="Test / Live API Partner Key" />
+                <label class="field-label" for="apiPartnerKey">Shopee Partner Key (disimpan lokal per akun)</label>
+                <input type="password" id="apiPartnerKey" class="erp-input" placeholder="Masukkan Partner Key" />
               </div>
               <div class="field-group">
                 <label class="field-label" for="apiShopId">Shop ID Shopee</label>
-                <input type="text" id="apiShopId" class="erp-input" placeholder="882910412" />
+                <input type="text" id="apiShopId" class="erp-input" placeholder="Masukkan Shop ID" />
               </div>
             </div>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -1570,7 +1549,7 @@
           </div>
           <div class="field-group" style="grid-column:1 / -1;">
             <label class="field-label" for="defaultPickupAddrInput">Alamat Pickup Default</label>
-            <input type="text" id="defaultPickupAddrInput" class="erp-input" value="Gudang SellerHub, Jl. Kemanggisan Raya No. 14, Jakarta Barat" />
+            <input type="text" id="defaultPickupAddrInput" class="erp-input" value="" placeholder="Masukkan alamat pickup" />
           </div>
           <div class="field-group">
             <label class="field-label" for="printPaperSizeSel">Ukuran Kertas Resi</label>
@@ -1603,9 +1582,9 @@
         <button type="button" class="btn btn-ghost btn-sm" data-close-modal="scanModal">Tutup</button>
       </div>
       <div class="modal-body">
-        <p style="margin:0 0 10px;font-size:12px;color:var(--text-muted);">Scan atau ketik nomor resi (mis. <code>SPXID069812341</code>) atau Order No. untuk langsung memindahkan pesanan ke status <strong>Shipped</strong>.</p>
+        <p style="margin:0 0 10px;font-size:12px;color:var(--text-muted);">Scan atau ketik nomor resi atau Order No. untuk langsung memindahkan pesanan ke status <strong>Shipped</strong>.</p>
         <div style="display:flex;gap:8px;">
-          <input type="text" id="scanTrackingInput" class="erp-input" style="flex:1;" placeholder="Scan barcode resi / Order No..." />
+          <input type="text" id="scanTrackingInput" class="erp-input" style="flex:1;" placeholder="Masukkan nomor resi atau Order No." />
           <button type="button" class="btn btn-primary" id="executeScanShipBtn">Scan &amp; Ship</button>
         </div>
         <div id="scanResultBox" style="margin-top:12px;font-size:12px;"></div>
@@ -1638,7 +1617,7 @@
         <div class="form-grid">
           <div class="field-group">
             <label class="field-label" for="manualBuyerInput">Nama Pembeli</label>
-            <input type="text" id="manualBuyerInput" class="erp-input" value="Andi Wijaya" />
+            <input type="text" id="manualBuyerInput" class="erp-input" value="" placeholder="Masukkan nama pembeli" />
           </div>
           <div class="field-group">
             <label class="field-label" for="manualCourierSel">Kurir</label>
@@ -1687,18 +1666,24 @@
   <script type="module">
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
     import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
-    import { getFirestore, collection, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+    import { getFirestore, collection, deleteDoc, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
-    const SKU_CATALOG = [
-      { sku: 'LL_COOKIES_VANILLA', name: '[TERMURAH] Parfum Vanilla Cake EDP 30ml Cookies Vanilla Eau de Parfume by Lolaloli', variation: '30ML Cookies', price: 118000, stock: 145 },
-      { sku: 'LL_MATCHA_CAKE', name: '[BEST SELLER] Parfum Matcha Cake Eau De Parfume 12LAB Tahan Lama', variation: '35ML Matcha', price: 96000, stock: 98 },
-      { sku: 'MS_VANILLA_LACE', name: 'Parfum Scandalous KEHED Parfum Pria Wanita Tahan Lama', variation: 'VANILLA L4CE, 30ML', price: 89000, stock: 74 },
-      { sku: 'Mix_Opium_Vanilla', name: 'Parfum Mix Blackpium x Vanilla Promo Parfum 35ml Aroma Elegant', variation: 'Opium x Vanilla', price: 125000, stock: 62 },
-      { sku: 'OC_peachy', name: 'BEST SELLER Parfum Inspired Octarrina Scandalusy Botol Kaca', variation: 'PEACHY', price: 79000, stock: 112 },
-      { sku: 'OC_pramugari', name: 'BEST SELLER Parfum Inspired Octarrina Scandalusy Botol Kaca', variation: 'PRAMUGARI AIR', price: 79000, stock: 86 },
-      { sku: 'LL_FRESH_MELON', name: '[BEST SELLER] Parfum Melon EDP 30ml Fresh Melon Lolaloli', variation: '30ML Melon', price: 118000, stock: 120 },
-      { sku: 'OC_bacaratte', name: 'BEST SELLER Parfum Inspired Octarrina Scandalusy Botol Kaca', variation: 'BACARATTE', price: 79000, stock: 138 }
-    ];
+    const LEGACY_FICTIONAL_SKUS = new Set([
+      'LL_COOKIES_VANILLA', 'LL_MATCHA_CAKE', 'MS_VANILLA_LACE',
+      'Mix_Opium_Vanilla', 'OC_peachy', 'OC_pramugari',
+      'LL_FRESH_MELON', 'OC_bacaratte', 'PUSH-TEST'
+    ]);
+
+    function isFictionalOrder(ord) {
+      if (!ord || typeof ord !== 'object') return true;
+      const id = String(ord.id || '');
+      const sn = String(ord.orderSn || '');
+      if (id.startsWith('ord_898')) return true;
+      if (sn === '2501080NKAMXA8' || id === 'shopee_2501080NKAMXA8') return true;
+      if (String(ord.note || '').includes('Push Test Data')) return true;
+      if (Array.isArray(ord.items) && ord.items.some(it => LEGACY_FICTIONAL_SKUS.has(String(it.sku || '')))) return true;
+      return false;
+    }
 
     const SIDEBAR_STATUSES = [
       { key: 'new', label: 'New Orders' },
@@ -1713,342 +1698,30 @@
       { key: 'unpaid', label: 'Unpaid Orders' }
     ];
 
-    function buildSeedOrders(uid = 'local') {
-      const now = Date.now();
-      const fmt = (ms) => {
-        const d = new Date(ms);
-        const pad = (n) => String(n).padStart(2, '0');
-        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      };
-      return [
-        {
-          id: 'ord_898245',
-          userId: uid,
-          internalNo: '#BS2W898245',
-          orderSn: '261214T1Z23PD5',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Lolaloli Perfume',
-          status: 'in_process',
-          buyerUsername: 'rizky_pratama92',
-          recipientMasked: 'R***y P*****a',
-          province: 'DKI Jakarta',
-          country: 'Indonesia',
-          address: 'Jl. Kemanggisan Raya No. 14, Palmerah, Jakarta Barat 11480',
-          courier: 'Shopee-ID-SPX',
-          shippingMethod: 'pickup',
-          trackingNumber: 'SPXID06981234112',
-          paymentMethod: 'COD',
-          warehouse: 'Default Warehouse',
-          labelPrinted: false,
-          pickListPrinted: false,
-          marked: false,
-          preOrder: false,
-          note: 'Tolong bungkus bubble wrap tebal',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 2),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 2),
-          createdTs: now - 3600 * 1000 * 2,
-          items: [{ sku: 'LL_COOKIES_VANILLA', name: SKU_CATALOG[0].name, variation: '30ML Cookies', qty: 1, unitPrice: 118000 }]
-        },
-        {
-          id: 'ord_898246',
-          userId: uid,
-          internalNo: '#BS2W898246',
-          orderSn: '261214U8K91LM2',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Lolaloli Perfume',
-          status: 'in_process',
-          buyerUsername: 'nadia_kusuma',
-          recipientMasked: 'N***a K****a',
-          province: 'Banten',
-          country: 'Indonesia',
-          address: 'BSD Blok G3/12, Serpong, Tangerang Selatan 15310',
-          courier: 'Shopee-ID-Antareja',
-          shippingMethod: 'dropoff',
-          trackingNumber: 'ANT90238199402',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Default Warehouse',
-          labelPrinted: true,
-          pickListPrinted: false,
-          marked: true,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: true,
-          createdAt: fmt(now - 3600 * 1000 * 3),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 3),
-          createdTs: now - 3600 * 1000 * 3,
-          items: [
-            { sku: 'LL_MATCHA_CAKE', name: SKU_CATALOG[1].name, variation: '35ML Matcha', qty: 2, unitPrice: 96000 },
-            { sku: 'OC_peachy', name: SKU_CATALOG[4].name, variation: 'PEACHY', qty: 1, unitPrice: 79000 }
-          ]
-        },
-        {
-          id: 'ord_898247',
-          userId: uid,
-          internalNo: '#BS2W898247',
-          orderSn: '261214M4P72QX8',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: SellerHub Official',
-          status: 'in_process',
-          buyerUsername: 'dimas.wijaya',
-          recipientMasked: 'D***s W****a',
-          province: 'Jawa Barat',
-          country: 'Indonesia',
-          address: 'Jl. Setiabudi No. 89, Sukasari, Bandung 40153',
-          courier: 'Shopee-ID-JNE',
-          shippingMethod: 'pickup',
-          trackingNumber: 'JNAP0293847112',
-          paymentMethod: 'COD',
-          warehouse: 'Gudang Jakarta Barat',
-          labelPrinted: false,
-          pickListPrinted: false,
-          marked: false,
-          preOrder: false,
-          note: 'Kirim sore ini ya min',
-          riskBuyer: 'high',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 5),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 5),
-          createdTs: now - 3600 * 1000 * 5,
-          items: [{ sku: 'Mix_Opium_Vanilla', name: SKU_CATALOG[3].name, variation: 'Opium x Vanilla', qty: 2, unitPrice: 125000 }]
-        },
-        {
-          id: 'ord_898248',
-          userId: uid,
-          internalNo: '#BS2W898248',
-          orderSn: '261214R9N33WV1',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Fragrance Lab',
-          status: 'in_process',
-          buyerUsername: 'siti_aminah88',
-          recipientMasked: 'S***i A****h',
-          province: 'Jawa Timur',
-          country: 'Indonesia',
-          address: 'Jl. Diponegoro No. 21, Tegalsari, Surabaya 60264',
-          courier: 'Shopee-ID-SPX',
-          shippingMethod: 'pickup',
-          trackingNumber: 'SPXID06981239841',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Default Warehouse',
-          labelPrinted: false,
-          pickListPrinted: true,
-          marked: false,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 7),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 7),
-          createdTs: now - 3600 * 1000 * 7,
-          items: [{ sku: 'MS_VANILLA_LACE', name: SKU_CATALOG[2].name, variation: 'VANILLA L4CE, 30ML', qty: 1, unitPrice: 89000 }]
-        },
-        {
-          id: 'ord_898249',
-          userId: uid,
-          internalNo: '#BS2W898249',
-          orderSn: '261214A1F55ZT4',
-          marketplace: 'Facebook',
-          storeName: 'Shopee: Lolaloli Perfume',
-          status: 'in_process',
-          buyerUsername: 'budi_santoso_id',
-          recipientMasked: 'B***i S*****o',
-          province: 'Jawa Tengah',
-          country: 'Indonesia',
-          address: 'Jl. Pandanaran No. 54, Semarang Tengah 50134',
-          courier: 'Shopee-ID-J&T',
-          shippingMethod: 'dropoff',
-          trackingNumber: 'JP9938471203',
-          paymentMethod: 'COD',
-          warehouse: 'Default Warehouse',
-          labelPrinted: false,
-          pickListPrinted: false,
-          marked: false,
-          preOrder: true,
-          note: 'PO 2 hari',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 9),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 9),
-          createdTs: now - 3600 * 1000 * 9,
-          items: [
-            { sku: 'LL_FRESH_MELON', name: SKU_CATALOG[6].name, variation: '30ML Melon', qty: 1, unitPrice: 118000 },
-            { sku: 'OC_bacaratte', name: SKU_CATALOG[7].name, variation: 'BACARATTE', qty: 2, unitPrice: 79000 }
-          ]
-        },
-        {
-          id: 'ord_898250',
-          userId: uid,
-          internalNo: '#BS2W898250',
-          orderSn: '261214K7L12YT9',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: SellerHub Official',
-          status: 'in_process',
-          buyerUsername: 'aulia.putri',
-          recipientMasked: 'A***a P***i',
-          province: 'DI Yogyakarta',
-          country: 'Indonesia',
-          address: 'Jl. Kaliurang KM 7, Sleman, Yogyakarta 55281',
-          courier: 'Shopee-ID-SPX',
-          shippingMethod: 'pickup',
-          trackingNumber: 'SPXID06981241002',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Gudang Jakarta Barat',
-          labelPrinted: true,
-          pickListPrinted: true,
-          marked: true,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: true,
-          createdAt: fmt(now - 3600 * 1000 * 11),
-          expireNote: 'Expire in 24 hours',
-          paidAt: fmt(now - 3600 * 1000 * 11),
-          createdTs: now - 3600 * 1000 * 11,
-          items: [{ sku: 'OC_pramugari', name: SKU_CATALOG[5].name, variation: 'PRAMUGARI AIR', qty: 1, unitPrice: 79000 }]
-        },
-        {
-          id: 'ord_898231',
-          userId: uid,
-          internalNo: '#BS2W898231',
-          orderSn: '261213H2C88MN3',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Lolaloli Perfume',
-          status: 'shipped',
-          buyerUsername: 'fajar_ramadhan',
-          recipientMasked: 'F***r R******n',
-          province: 'Sumatera Utara',
-          country: 'Indonesia',
-          address: 'Jl. Ahmad Yani No. 112, Medan Baru 20153',
-          courier: 'Shopee-ID-JNE',
-          shippingMethod: 'pickup',
-          trackingNumber: 'JNAP0293800912',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Default Warehouse',
-          labelPrinted: true,
-          pickListPrinted: true,
-          marked: false,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 86400 * 1000),
-          expireNote: '',
-          paidAt: fmt(now - 86400 * 1000),
-          createdTs: now - 86400 * 1000,
-          items: [{ sku: 'LL_COOKIES_VANILLA', name: SKU_CATALOG[0].name, variation: '30ML Cookies', qty: 3, unitPrice: 118000 }]
-        },
-        {
-          id: 'ord_898210',
-          userId: uid,
-          internalNo: '#BS2W898210',
-          orderSn: '261210B6V44OP1',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Fragrance Lab',
-          status: 'completed',
-          buyerUsername: 'clara_wijaya',
-          recipientMasked: 'C***a W****a',
-          province: 'Bali',
-          country: 'Indonesia',
-          address: 'Jl. Sunset Road No. 33, Kuta, Badung 80361',
-          courier: 'Shopee-ID-Antareja',
-          shippingMethod: 'dropoff',
-          trackingNumber: 'ANT90238100119',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Default Warehouse',
-          labelPrinted: true,
-          pickListPrinted: true,
-          marked: false,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 86400 * 1000 * 4),
-          expireNote: '',
-          paidAt: fmt(now - 86400 * 1000 * 4),
-          createdTs: now - 86400 * 1000 * 4,
-          items: [{ sku: 'OC_bacaratte', name: SKU_CATALOG[7].name, variation: 'BACARATTE', qty: 1, unitPrice: 79000 }]
-        },
-        {
-          id: 'ord_898251',
-          userId: uid,
-          internalNo: '#BS2W898251',
-          orderSn: '261214C9X11AB2',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: Lolaloli Perfume',
-          status: 'cancel',
-          cancelPending: true,
-          buyerUsername: 'hendra_setiawan',
-          recipientMasked: 'H****a S******n',
-          province: 'DKI Jakarta',
-          country: 'Indonesia',
-          address: 'Jl. Tebet Timur Dalam No. 9, Jakarta Selatan',
-          courier: 'Shopee-ID-SPX',
-          shippingMethod: 'pickup',
-          trackingNumber: '',
-          paymentMethod: 'COD',
-          warehouse: 'Default Warehouse',
-          labelPrinted: false,
-          pickListPrinted: false,
-          marked: false,
-          preOrder: false,
-          note: 'Pembeli ingin ubah alamat',
-          riskBuyer: 'high',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 4),
-          expireNote: 'Respond within 24h',
-          paidAt: fmt(now - 3600 * 1000 * 4),
-          createdTs: now - 3600 * 1000 * 4,
-          items: [{ sku: 'LL_MATCHA_CAKE', name: SKU_CATALOG[1].name, variation: '35ML Matcha', qty: 1, unitPrice: 96000 }]
-        },
-        {
-          id: 'ord_898252',
-          userId: uid,
-          internalNo: '#BS2W898252',
-          orderSn: '261214P3Z77KL6',
-          marketplace: 'Shopee',
-          storeName: 'Shopee: SellerHub Official',
-          status: 'unpaid',
-          buyerUsername: 'putri_anggraini',
-          recipientMasked: 'P***i A*******i',
-          province: 'Jawa Barat',
-          country: 'Indonesia',
-          address: 'Jl. Margonda Raya No. 88, Depok 16424',
-          courier: 'Shopee-ID-SPX',
-          shippingMethod: '',
-          trackingNumber: '',
-          paymentMethod: 'Prepaid',
-          warehouse: 'Default Warehouse',
-          labelPrinted: false,
-          pickListPrinted: false,
-          marked: false,
-          preOrder: false,
-          note: '',
-          riskBuyer: 'low',
-          priorityDelivery: false,
-          createdAt: fmt(now - 3600 * 1000 * 1),
-          expireNote: 'Unpaid · Cancel in 23h',
-          paidAt: 'Unpaid',
-          createdTs: now - 3600 * 1000 * 1,
-          items: [{ sku: 'LL_COOKIES_VANILLA', name: SKU_CATALOG[0].name, variation: '30ML Cookies', qty: 1, unitPrice: 118000 }]
-        }
-      ];
+    const STORAGE_KEY_PREFIX = 'sellerhub_oms_v3_state';
+    function getUserStorageKey(base, uid = currentUser?.uid) {
+      return uid ? `${base}_${uid}` : null;
     }
 
-    const STORAGE_KEY = 'sellerhub_oms_v2_state';
+    function clearLegacyGlobalStorage() {
+      [
+        'sellerhub_oms_v2_state',
+        'sellerhub_cf_worker_url',
+        'sellerhub_shopee_partner_id',
+        'sellerhub_shopee_partner_key',
+        'sellerhub_shopee_shop_id',
+        'sellerhub_saved_filter'
+      ].forEach(k => localStorage.removeItem(k));
+    }
+
     function defaultState() {
       return {
-        orders: buildSeedOrders('local'),
+        orders: [],
+        products: [],
         automation: {
           autoArrangeEnabled: true,
           defaultMethod: 'pickup',
-          defaultPickupAddress: 'Gudang SellerHub, Jl. Kemanggisan Raya No. 14, Jakarta Barat',
+          defaultPickupAddress: '',
           printPaperSize: '100x150',
           autoUpdatePrinted: true
         },
@@ -2056,48 +1729,49 @@
           enabled: true,
           autoSendMode: 'auto_send',
           tone: 'ramah_sopan',
-          replyDelaySeconds: 3,
-          shopPersona: 'Admin SellerHub Official',
-          handoffKeywords: 'refund, komplain, rusak, pecah, penipuan, retur',
-          storeKnowledge: 'Jam kirim Senin-Sabtu pukul 16:00 WIB. Order sebelum 15:00 dikirim hari yang sama via SPX, Anteraja, atau JNE. Semua parfum ready stock dan bergaransi aman dengan bubble wrap.'
+          replyDelaySeconds: '',
+          shopPersona: '',
+          handoffKeywords: '',
+          storeKnowledge: ''
         },
         shopeeConfig: {
-          cfWorkerUrl: localStorage.getItem('sellerhub_cf_worker_url') || '',
-          partnerId: localStorage.getItem('sellerhub_shopee_partner_id') || '1259254',
-          shopId: localStorage.getItem('sellerhub_shopee_shop_id') || '882910412'
+          cfWorkerUrl: '',
+          partnerId: '',
+          shopId: ''
         },
-        notifications: [
-          { id: 'n1', text: 'Order #BS2W898245 otomatis diatur Pickup (SPX)', time: 'Baru saja' },
-          { id: 'n2', text: '1 permintaan pembatalan menunggu persetujuan', time: '14 mnt lalu' },
-          { id: 'n3', text: 'Sinkronisasi stok SKU & Cloudflare Worker siap', time: '1 jam lalu' }
-        ]
+        notifications: []
       };
     }
 
-    let state = loadLocalState();
+    clearLegacyGlobalStorage();
+    let state = defaultState();
     let activeModule = 'orders';
-    let activeStatus = 'in_process'; // Default active sidebar tab
+    let activeStatus = 'in_process';
     let activeSubTab = 'printable';
     let pageSize = 100;
     let selectedOrderIds = new Set();
 
-    const filters = {
-      marketplace: 'All',
-      store: 'All',
-      logistics: 'All',
-      warehouse: 'All',
-      printStatus: 'All',
-      packageType: 'All',
-      paymentQuick: 'All',
-      orderMark: 'All',
-      timeRange: 'Order Time',
-      customStart: '',
-      customEnd: '',
-      searchField: 'orderNo',
-      searchQuery: '',
-      searchMode: 'Fuzzy',
-      adv: {}
-    };
+    function createDefaultFilters() {
+      return {
+        marketplace: 'All',
+        store: 'All',
+        logistics: 'All',
+        warehouse: 'All',
+        printStatus: 'All',
+        packageType: 'All',
+        paymentQuick: 'All',
+        orderMark: 'All',
+        timeRange: 'Order Time',
+        customStart: '',
+        customEnd: '',
+        searchField: 'orderNo',
+        searchQuery: '',
+        searchMode: 'Fuzzy',
+        adv: {}
+      };
+    }
+
+    const filters = createDefaultFilters();
 
     // Firebase State
     let firebaseApp = null;
@@ -2109,23 +1783,42 @@
     let currentUser = null;
     let unsubOrders = null;
 
-    function loadLocalState() {
+    function loadLocalState(uid = currentUser?.uid) {
+      const base = defaultState();
+      if (!uid) return base;
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return defaultState();
-        const parsed = JSON.parse(raw);
-        return { ...defaultState(), ...parsed, orders: Array.isArray(parsed.orders) && parsed.orders.length ? parsed.orders : buildSeedOrders('local') };
+        const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}_${uid}`);
+        const parsed = raw ? JSON.parse(raw) : {};
+        const cleanOrders = Array.isArray(parsed.orders) ? parsed.orders.filter(o => !isFictionalOrder(o)) : [];
+        const cleanProducts = Array.isArray(parsed.products)
+          ? parsed.products.filter(p => !LEGACY_FICTIONAL_SKUS.has(String(p.sku || '')))
+          : [];
+        return {
+          ...base,
+          ...parsed,
+          orders: cleanOrders,
+          products: cleanProducts,
+          shopeeConfig: {
+            cfWorkerUrl: localStorage.getItem(`sellerhub_cf_worker_url_${uid}`) || parsed.shopeeConfig?.cfWorkerUrl || '',
+            partnerId: localStorage.getItem(`sellerhub_shopee_partner_id_${uid}`) || parsed.shopeeConfig?.partnerId || '',
+            shopId: localStorage.getItem(`sellerhub_shopee_shop_id_${uid}`) || parsed.shopeeConfig?.shopId || ''
+          }
+        };
       } catch {
-        return defaultState();
+        return base;
       }
     }
 
     function saveLocalState() {
+      const uid = currentUser?.uid;
+      if (!uid) return;
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}_${uid}`, JSON.stringify({
           orders: state.orders,
+          products: state.products,
           automation: state.automation,
           aiChat: state.aiChat,
+          shopeeConfig: state.shopeeConfig,
           notifications: state.notifications
         }));
       } catch {}
@@ -2206,9 +1899,21 @@
 
         onAuthStateChanged(auth, async (user) => {
           authReady = true;
+          stopWorkerAutoSync();
+          if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+          firestoreDocsCache.clear();
+          selectedOrderIds.clear();
+          clearLegacyGlobalStorage();
           currentUser = user;
           updateAuthGateUI();
           if (user) {
+            state = loadLocalState(user.uid);
+            Object.assign(filters, createDefaultFilters());
+            restoreSavedFilters(user.uid);
+            fillAiSettingsForm();
+            fillShopeeConfigForm();
+            renderProductsTable();
+            renderAll();
             await attachFirestoreSync(user);
             renderAll();
             if (state.shopeeConfig?.cfWorkerUrl) {
@@ -2216,8 +1921,12 @@
               startWorkerAutoSync();
             }
           } else {
-            if (unsubOrders) { unsubOrders(); unsubOrders = null; }
-            stopWorkerAutoSync();
+            state = defaultState();
+            Object.assign(filters, createDefaultFilters());
+            fillAiSettingsForm();
+            fillShopeeConfigForm();
+            renderProductsTable();
+            renderAll();
           }
         });
       } catch (err) {
@@ -2398,10 +2107,10 @@
           enabled: Boolean(state.aiChat.enabled),
           autoSendMode: ['auto_send', 'draft_only'].includes(state.aiChat.autoSendMode) ? state.aiChat.autoSendMode : 'auto_send',
           tone: ['ramah_sopan', 'cepat_ringkas', 'persuasif_promo'].includes(state.aiChat.tone) ? state.aiChat.tone : 'ramah_sopan',
-          shopPersona: (String(state.aiChat.shopPersona || 'Admin SellerHub Official').slice(0, 200)) || 'Admin SellerHub Official',
+          shopPersona: String(state.aiChat.shopPersona || '').trim().slice(0, 200) || 'Toko',
           storeKnowledge: String(state.aiChat.storeKnowledge || '').slice(0, 2000),
           handoffKeywords: String(state.aiChat.handoffKeywords || '').slice(0, 300),
-          replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 3)))),
+          replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 0)))),
           updatedAt: serverTimestamp()
         };
         if (snap.exists()) {
@@ -2428,7 +2137,7 @@
           dropoffBranch: '',
           courierRules: {},
           shopeeEnv: 'sandbox',
-          shopeePartnerId: String(state.shopeeConfig?.partnerId || '1259254').slice(0, 40),
+          shopeePartnerId: String(state.shopeeConfig?.partnerId || '').slice(0, 40),
           shopeeShopId: String(state.shopeeConfig?.shopId || '').slice(0, 40),
           updatedAt: serverTimestamp()
         };
@@ -2457,95 +2166,92 @@
             ...state.automation,
             autoArrangeEnabled: d.enabled !== undefined ? Boolean(d.enabled) : state.automation.autoArrangeEnabled,
             defaultMethod: d.defaultMode || state.automation.defaultMethod,
-            defaultPickupAddress: d.pickupAddress || state.automation.defaultPickupAddress
+            defaultPickupAddress: d.pickupAddress ?? state.automation.defaultPickupAddress
           };
+          if (d.shopeePartnerId && !state.shopeeConfig.partnerId) state.shopeeConfig.partnerId = d.shopeePartnerId;
+          if (d.shopeeShopId && !state.shopeeConfig.shopId) state.shopeeConfig.shopId = d.shopeeShopId;
+          fillShopeeConfigForm();
         }
       } catch {}
 
       if (unsubOrders) unsubOrders();
       const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid));
       unsubOrders = onSnapshot(q, async (snap) => {
-        if (snap.empty && !localStorage.getItem(`sellerhub_seeded_${user.uid}`)) {
-          localStorage.setItem(`sellerhub_seeded_${user.uid}`, '1');
-          const seed = buildSeedOrders(user.uid);
-          state.orders = seed;
-          saveLocalState();
-          try {
-            const batch = writeBatch(db);
-            for (const ord of seed) {
-              batch.set(doc(db, 'orders', ord.id), buildFirestoreCreateOrder(ord, user.uid));
-              firestoreDocsCache.set(ord.id, { exists: true, status: ord.status, cancelPending: Boolean(ord.cancelPending) });
-            }
-            await batch.commit();
-          } catch {}
-          renderAll();
-          return;
-        }
-        if (!snap.empty) {
-          const remoteOrders = snap.docs.map((d) => {
-            const data = d.data();
-            firestoreDocsCache.set(d.id, { exists: true, status: data.status, cancelPending: Boolean(data.cancelPending) });
-            const tsMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : (Date.parse(data.orderTime || '') || Date.now());
-            const storeLabel = data.store || 'Shopee: SellerHub Official';
-            const shopIdMatch = storeLabel.match(/#(\d+)/)?.[1] || '';
-            return {
-              id: d.id,
-              userId: data.ownerId || user.uid,
-              shopId: shopIdMatch,
-              internalNo: d.id.startsWith('shopee_') ? `#SHP${String(data.orderSn || '').slice(-6)}` : `#BS2W${String(d.id).replace(/\D/g, '').slice(-6) || '898000'}`,
-              orderSn: data.orderSn || d.id,
-              marketplace: data.channel || 'Shopee',
-              storeName: storeLabel,
-              status: data.status || 'in_process',
-              cancelPending: Boolean(data.cancelPending),
-              buyerUsername: data.buyerName || 'buyer',
-              recipientMasked: data.buyerName || 'Buyer',
-              province: 'Indonesia',
-              country: 'Indonesia',
-              address: data.buyerAddress || 'Indonesia',
-              courier: data.courier || 'Shopee-ID-SPX',
-              shippingMethod: data.shippingMethod || '',
-              trackingNumber: data.trackingNumber || '',
-              paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
-              warehouse: 'Default Warehouse',
-              labelPrinted: Boolean(data.printed),
-              pickListPrinted: Boolean(data.printed),
-              printedAt: data.printedAt || '',
-              marked: false,
-              preOrder: false,
-              note: data.cancelReason || data.dropoffNote || '',
-              riskBuyer: 'low',
-              priorityDelivery: false,
-              createdAt: data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000)),
-              expireNote: data.shipBy || '',
-              paidAt: data.status === 'unpaid' ? 'Unpaid' : (data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000))),
-              createdTs: tsMs,
-              items: Array.isArray(data.items) ? data.items : []
-            };
-          }).sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
-
-          // Preserve local UI flags (marked, recipientMasked, province, etc.) if already loaded
-          const existingById = new Map(state.orders.map(o => [o.id, o]));
-          state.orders = remoteOrders.map(ro => {
-            const prev = existingById.get(ro.id);
-            return prev ? {
-              ...ro,
-              internalNo: prev.internalNo || ro.internalNo,
-              marked: prev.marked,
-              pickListPrinted: prev.pickListPrinted || ro.pickListPrinted,
-              recipientMasked: prev.recipientMasked || ro.recipientMasked,
-              province: prev.province || ro.province,
-              warehouse: prev.warehouse || ro.warehouse,
-              riskBuyer: prev.riskBuyer || ro.riskBuyer,
-              priorityDelivery: prev.priorityDelivery,
-              preOrder: prev.preOrder,
-              shopId: prev.shopId || ro.shopId,
-              createdTs: prev.createdTs || ro.createdTs
-            } : ro;
+        const remoteOrders = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const candidate = {
+            id: d.id,
+            orderSn: data.orderSn || d.id,
+            note: data.cancelReason || data.dropoffNote || '',
+            items: Array.isArray(data.items) ? data.items : []
+          };
+          if (isFictionalOrder(candidate)) {
+            deleteDoc(doc(db, 'orders', d.id)).catch(() => null);
+            firestoreDocsCache.delete(d.id);
+            continue;
+          }
+          firestoreDocsCache.set(d.id, { exists: true, status: data.status, cancelPending: Boolean(data.cancelPending) });
+          const tsMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : (Date.parse(data.orderTime || '') || Date.now());
+          const storeLabel = data.store || 'Shopee';
+          const shopIdMatch = storeLabel.match(/#(\d+)/)?.[1] || '';
+          remoteOrders.push({
+            id: d.id,
+            userId: data.ownerId || user.uid,
+            shopId: shopIdMatch,
+            internalNo: d.id.startsWith('shopee_') ? `#SHP${String(data.orderSn || '').slice(-6)}` : `#ORD${String(d.id).replace(/\D/g, '').slice(-6) || '001'}`,
+            orderSn: data.orderSn || d.id,
+            marketplace: data.channel || 'Shopee',
+            storeName: storeLabel,
+            status: data.status || 'in_process',
+            cancelPending: Boolean(data.cancelPending),
+            buyerUsername: data.buyerName || '',
+            recipientMasked: data.buyerName || '',
+            province: 'Indonesia',
+            country: 'Indonesia',
+            address: data.buyerAddress || '',
+            courier: data.courier || 'Shopee-ID-SPX',
+            shippingMethod: data.shippingMethod || '',
+            trackingNumber: data.trackingNumber || '',
+            paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
+            warehouse: 'Default Warehouse',
+            labelPrinted: Boolean(data.printed),
+            pickListPrinted: Boolean(data.printed),
+            printedAt: data.printedAt || '',
+            marked: false,
+            preOrder: false,
+            note: data.cancelReason || data.dropoffNote || '',
+            riskBuyer: 'low',
+            priorityDelivery: false,
+            createdAt: data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000)),
+            expireNote: data.shipBy || '',
+            paidAt: data.status === 'unpaid' ? 'Unpaid' : (data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000))),
+            createdTs: tsMs,
+            items: Array.isArray(data.items) ? data.items : []
           });
-          saveLocalState();
-          renderAll();
         }
+        remoteOrders.sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
+
+        const existingById = new Map(state.orders.map(o => [o.id, o]));
+        state.orders = remoteOrders.map(ro => {
+          const prev = existingById.get(ro.id);
+          return prev ? {
+            ...ro,
+            internalNo: prev.internalNo || ro.internalNo,
+            marked: prev.marked,
+            pickListPrinted: prev.pickListPrinted || ro.pickListPrinted,
+            recipientMasked: prev.recipientMasked || ro.recipientMasked,
+            province: prev.province || ro.province,
+            warehouse: prev.warehouse || ro.warehouse,
+            riskBuyer: prev.riskBuyer || ro.riskBuyer,
+            priorityDelivery: prev.priorityDelivery,
+            preOrder: prev.preOrder,
+            shopId: prev.shopId || ro.shopId,
+            createdTs: prev.createdTs || ro.createdTs
+          } : ro;
+        });
+        saveLocalState();
+        renderAll();
       });
     }
 
@@ -3155,53 +2861,6 @@
       openModal('detailModal');
     }
 
-    async function simulateIncomingOrder() {
-      const sku = SKU_CATALOG[Math.floor(Math.random() * SKU_CATALOG.length)];
-      const couriers = ['Shopee-ID-SPX', 'Shopee-ID-Antareja', 'Shopee-ID-JNE', 'Shopee-ID-J&T'];
-      const courier = couriers[Math.floor(Math.random() * couriers.length)];
-      const randNum = Math.floor(898300 + Math.random() * 9000);
-      const orderSn = `261214${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
-      const auto = state.automation.autoArrangeEnabled;
-      const ord = {
-        id: `ord_${Date.now()}`,
-        userId: currentUser ? currentUser.uid : 'local',
-        internalNo: `#BS2W${randNum}`,
-        orderSn,
-        marketplace: 'Shopee',
-        storeName: 'Shopee: Lolaloli Perfume',
-        status: auto ? 'in_process' : 'new',
-        buyerUsername: `shopee_buyer_${Math.floor(100 + Math.random() * 899)}`,
-        recipientMasked: 'D***i A****a',
-        province: 'DKI Jakarta',
-        country: 'Indonesia',
-        address: 'Jl. Sudirman Kav. 45, Jakarta Selatan 12930',
-        courier,
-        shippingMethod: auto ? state.automation.defaultMethod : '',
-        trackingNumber: auto ? `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}` : '',
-        paymentMethod: Math.random() > 0.5 ? 'COD' : 'Prepaid',
-        warehouse: 'Default Warehouse',
-        labelPrinted: false,
-        pickListPrinted: false,
-        marked: false,
-        preOrder: false,
-        note: '',
-        riskBuyer: 'low',
-        priorityDelivery: false,
-        createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        expireNote: 'Expire in 24 hours',
-        paidAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        createdTs: Date.now(),
-        items: [{ sku: sku.sku, name: sku.name, variation: sku.variation, qty: 1, unitPrice: sku.price }]
-      };
-      state.orders.unshift(ord);
-      state.notifications.unshift({ id: `n_${Date.now()}`, text: `Order ${ord.internalNo} masuk (${auto ? 'Auto ' + ord.shippingMethod : 'New Orders'})`, time: 'Baru saja' });
-      if (state.notifications.length > 10) state.notifications.length = 10;
-      await persistOrderToFirestore(ord);
-      saveLocalState();
-      renderAll();
-      showToast(`Order baru ${ord.internalNo} masuk (${auto ? 'Otomatis diatur ' + ord.shippingMethod : 'Menunggu di New Orders'}).`);
-    }
-
     const SHOPEE_STATUS_MAP = {
       UNPAID: 'unpaid',
       READY_TO_SHIP: 'new',
@@ -3301,28 +2960,27 @@
           throw new Error(data.error || `HTTP ${resp.status}`);
         }
 
-        const uid = currentUser ? currentUser.uid : 'local';
+        const uid = currentUser ? currentUser.uid : null;
+        if (!uid) return;
         const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
-        if (connectedShops.length && (!state.shopeeConfig.shopId || state.shopeeConfig.shopId === '882910412')) {
+        if (connectedShops.length && !state.shopeeConfig.shopId) {
           state.shopeeConfig.shopId = String(connectedShops[0]);
-          localStorage.setItem('sellerhub_shopee_shop_id', state.shopeeConfig.shopId);
+          localStorage.setItem(`sellerhub_shopee_shop_id_${uid}`, state.shopeeConfig.shopId);
         }
 
         const realOrders = Array.isArray(data.orders) ? data.orders : [];
         const events = Array.isArray(data.events) ? data.events : [];
-        const seenOrderSn = new Set();
         const mappedList = [];
 
         for (const ord of realOrders) {
           const orderSn = cleanText(ord.order_sn);
           if (!orderSn) continue;
-          seenOrderSn.add(orderSn);
           const status = SHOPEE_STATUS_MAP[ord.order_status] || 'in_process';
           const addr = ord.recipient_address || {};
           const fullAddr = [addr.full_address, addr.district, addr.city, addr.state, addr.zipcode]
             .map(v => cleanText(v))
             .filter(Boolean)
-            .join(', ') || 'Alamat Shopee Sandbox';
+            .join(', ');
           const rawCarrier = cleanText(ord.shipping_carrier);
           const courier = rawCarrier
             ? (rawCarrier.startsWith('Shopee') ? rawCarrier : `Shopee-ID-${rawCarrier}`)
@@ -3330,7 +2988,7 @@
           const items = Array.isArray(ord.item_list) && ord.item_list.length
             ? ord.item_list.map(it => ({
                 sku: cleanText(it.item_sku || it.model_sku || it.item_id || 'SHOPEE-SKU'),
-                name: cleanText(it.item_name || 'Produk Shopee Sandbox'),
+                name: cleanText(it.item_name || `Item #${it.item_id || orderSn}`),
                 variation: cleanText(it.model_name || '-'),
                 qty: Math.max(1, Number(it.model_quantity_purchased || 1)),
                 unitPrice: Number(it.model_discounted_price || it.model_original_price || 0)
@@ -3352,10 +3010,10 @@
             internalNo: `#SHP${orderSn.slice(-6)}`,
             orderSn,
             marketplace: 'Shopee',
-            storeName: `Shopee: Shop #${cleanText(ord.shop_id || state.shopeeConfig.shopId || 'Sandbox')}`,
+            storeName: `Shopee: Shop #${cleanText(ord.shop_id || state.shopeeConfig.shopId || '')}`,
             status,
-            buyerUsername: cleanText(ord.buyer_username || 'shopee_buyer'),
-            recipientMasked: cleanText(addr.name || ord.buyer_username || 'Shopee Buyer'),
+            buyerUsername: cleanText(ord.buyer_username || ''),
+            recipientMasked: cleanText(addr.name || ord.buyer_username || ''),
             province: cleanText(addr.state || addr.city || 'Indonesia'),
             country: 'Indonesia',
             address: fullAddr,
@@ -3379,55 +3037,45 @@
           });
         }
 
-        let webhookOnlyCount = 0;
-        for (const ev of events) {
-          if (ev.code !== 3 || !ev.data?.ordersn) continue;
-          const orderSn = cleanText(ev.data.ordersn);
-          if (!orderSn || seenOrderSn.has(orderSn)) continue;
-          seenOrderSn.add(orderSn);
-          webhookOnlyCount++;
-          const status = SHOPEE_STATUS_MAP[ev.data.status] || 'new';
-          const isPushTest = orderSn === '2501080NKAMXA8';
-          const evTs = ev.data.update_time ? Number(ev.data.update_time) * 1000 : Date.parse(ev.receivedAt || '') || Date.now();
-          mappedList.push({
-            id: `shopee_${orderSn.replace(/[^a-zA-Z0-9_-]/g, '')}`,
-            userId: uid,
-            internalNo: `#SHP${orderSn.slice(-6)}`,
-            orderSn,
-            marketplace: 'Shopee',
-            storeName: `Shopee: Shop #${cleanText(ev.shop_id || 'Webhook')}`,
-            status,
-            buyerUsername: isPushTest ? 'shopee_push_test' : 'shopee_webhook_buyer',
-            recipientMasked: isPushTest ? 'Push Test Data' : 'Webhook Order',
-            province: 'Indonesia',
-            country: 'Indonesia',
-            address: isPushTest ? 'Data uji coba dari Shopee Push Mechanism' : 'Sinkron dari Shopee Webhook Event',
-            courier: 'Shopee-ID-SPX',
-            shippingMethod: ev.autoArrangeResult?.arranged ? (ev.autoArrangeResult.method || 'pickup') : '',
-            trackingNumber: '',
-            paymentMethod: 'Prepaid',
-            warehouse: 'Default Warehouse',
-            labelPrinted: false,
-            pickListPrinted: false,
-            marked: false,
-            preOrder: false,
-            note: isPushTest ? 'Push Test Data (Shopee Console)' : `Webhook status: ${cleanText(ev.data.status || '')}`,
-            riskBuyer: 'low',
-            priorityDelivery: false,
-            createdAt: fmtShopeeTs(Math.floor(evTs / 1000)),
-            expireNote: 'Dari Webhook Worker',
-            paidAt: status === 'unpaid' ? 'Unpaid' : fmtShopeeTs(Math.floor(evTs / 1000)),
-            createdTs: evTs,
-            items: [{
-              sku: isPushTest ? 'PUSH-TEST' : 'SHOPEE-WH',
-              name: isPushTest ? 'Shopee Webhook Test Event' : `Order Webhook #${orderSn}`,
-              variation: cleanText(ev.data.status || '-'),
-              qty: 1,
-              unitPrice: 0
-            }]
-          });
+        // Sync real Shopee products on manual sync or initial load
+        let productsUpdated = false;
+        if (!silent || state.products.length === 0) {
+          try {
+            const prodResp = await fetch(`${cfBase}/api/shopee/products`);
+            const prodJson = await prodResp.json().catch(() => ({}));
+            if (Array.isArray(prodJson.products)) {
+              state.products = prodJson.products.map(p => ({
+                sku: cleanText(p.sku || p.item_id || 'SKU'),
+                name: cleanText(p.name || 'Produk Shopee'),
+                variation: cleanText(p.variation || '-'),
+                price: Number(p.price || 0),
+                stock: Number(p.stock || 0),
+                shopId: cleanText(p.shop_id || ''),
+                itemId: p.item_id || null
+              }));
+              productsUpdated = true;
+            }
+          } catch {}
+        }
+        if (!productsUpdated && state.products.length === 0 && mappedList.length > 0) {
+          const derivedMap = new Map();
+          for (const mo of mappedList) {
+            for (const it of (mo.items || [])) {
+              const k = `${it.sku}__${it.variation}`;
+              if (!derivedMap.has(k)) {
+                derivedMap.set(k, { sku: it.sku, name: it.name, variation: it.variation || '-', price: Number(it.unitPrice || 0), stock: 0 });
+              }
+            }
+          }
+          if (derivedMap.size > 0) {
+            state.products = Array.from(derivedMap.values());
+            productsUpdated = true;
+          }
         }
 
+        // Remove any lingering fictional orders
+        const beforeLen = state.orders.length;
+        state.orders = state.orders.filter(o => !isFictionalOrder(o));
         let addedCount = 0;
         let updatedCount = 0;
         for (const mapped of mappedList) {
@@ -3464,8 +3112,9 @@
           }
         }
 
-        if (addedCount > 0 || updatedCount > 0) {
+        if (addedCount > 0 || updatedCount > 0 || productsUpdated || state.orders.length !== beforeLen) {
           saveLocalState();
+          renderProductsTable();
           renderAll();
         }
 
@@ -3481,6 +3130,7 @@
             workerNeedsRedeploy,
             connected_shops: connectedShops,
             real_orders_count: realOrders.length,
+            real_products_count: state.products.length,
             auto_packed_count: packedOk,
             webhook_events_count: events.length,
             errors: data.errors || []
@@ -3491,17 +3141,15 @@
           showToast(`Auto-Pack berhasil mengatur ${packedOk} order Shopee ke In-Process Orders!`);
         } else if (!silent) {
           if (workerNeedsRedeploy) {
-            showToast(`Worker masih versi lama (${webhookOnlyCount} webhook event disinkron). Deploy ulang cloudflare/worker.js untuk menarik daftar order penuh.`);
+            showToast('Worker masih versi lama. Deploy ulang cloudflare/worker.js untuk menarik daftar order & produk Shopee.');
           } else if (packErr) {
             showToast(`Order disinkron, tapi Auto-Pack ditolak Shopee (${packErr.order_sn}): ${packErr.message || packErr.error}`);
-          } else if (realOrders.length > 0) {
-            showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui).`);
-          } else if (webhookOnlyCount > 0) {
-            showToast(`Sinkron ${webhookOnlyCount} webhook event. Order Sandbox toko #${connectedShops.join(', ') || state.shopeeConfig.shopId} masih kosong.`);
+          } else if (realOrders.length > 0 || productsUpdated) {
+            showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui) & ${state.products.length} produk.`);
           } else if (Array.isArray(data.errors) && data.errors.length) {
             showToast(`Worker merespons error Shopee: ${data.errors[0].error || data.errors[0].message}`);
           } else {
-            showToast(`Worker terhubung (Toko: ${connectedShops.join(', ') || '-'}). Belum ada order baru di Shopee Sandbox.`);
+            showToast(`Worker terhubung (Toko: ${connectedShops.join(', ') || '-'}). Belum ada order di Shopee.`);
           }
         }
       } catch (err) {
@@ -3536,13 +3184,19 @@
 
     function renderProductsTable() {
       const tbody = document.getElementById('productsTableBody');
-      tbody.innerHTML = SKU_CATALOG.map(p => `
+      if (!tbody) return;
+      const list = Array.isArray(state.products) ? state.products : [];
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state-box"><div style="font-size:14px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada produk dari API Shopee</div><div style="font-size:12px;">Hubungkan URL Cloudflare Worker di menu Service lalu klik <strong>Sync Shopee (Worker)</strong>.</div></div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(p => `
         <tr>
-          <td class="font-mono" style="color:var(--link-blue);font-weight:600;">${p.sku}</td>
-          <td>${p.name}</td>
-          <td>${p.variation}</td>
+          <td class="font-mono" style="color:var(--link-blue);font-weight:600;">${escHtml(p.sku)}</td>
+          <td>${escHtml(p.name)}</td>
+          <td>${escHtml(p.variation || '-')}</td>
           <td class="tabular-nums">${formatIDR(p.price)}</td>
-          <td class="tabular-nums" style="font-weight:600;">${p.stock} pcs</td>
+          <td class="tabular-nums" style="font-weight:600;">${Number(p.stock || 0)} pcs</td>
         </tr>
       `).join('');
     }
@@ -3582,7 +3236,7 @@
           </div>
           <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
             <div style="font-size:11.5px;color:var(--text-muted);">SKU Terdaftar</div>
-            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${SKU_CATALOG.length} SKU</div>
+            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${state.products.length} SKU</div>
           </div>
         </div>
       `;
@@ -3593,39 +3247,53 @@
       document.getElementById('aiChatEnabled').value = String(a.enabled);
       document.getElementById('aiAutoSendMode').value = a.autoSendMode || 'auto_send';
       document.getElementById('aiTone').value = a.tone || 'ramah_sopan';
-      document.getElementById('aiReplyDelay').value = a.replyDelaySeconds ?? 3;
+      document.getElementById('aiReplyDelay').value = (a.replyDelaySeconds === '' || a.replyDelaySeconds === undefined || a.replyDelaySeconds === null) ? '' : String(a.replyDelaySeconds);
       document.getElementById('aiShopPersona').value = a.shopPersona || '';
       document.getElementById('aiHandoffKeywords').value = a.handoffKeywords || '';
       document.getElementById('aiStoreKnowledge').value = a.storeKnowledge || '';
 
+      document.getElementById('testBuyerName').value = '';
+      document.getElementById('testBuyerMessage').value = '';
+      document.getElementById('aiReplyPreview').value = '';
+      const statusEl = document.getElementById('aiReplyStatusLine');
+      if (statusEl) statusEl.style.display = 'none';
+
       const sel = document.getElementById('testOrderContext');
       sel.innerHTML = `<option value="">-- Tanpa konteks pesanan --</option>` +
-        state.orders.slice(0, 8).map(o => `<option value="${o.id}">${o.internalNo} · ${o.orderSn} (${o.status})</option>`).join('');
+        state.orders.slice(0, 8).map(o => `<option value="${escHtml(o.id)}">${escHtml(o.internalNo)} · ${escHtml(o.orderSn)} (${escHtml(o.status)})</option>`).join('');
     }
 
     function fillShopeeConfigForm() {
-      document.getElementById('cfWorkerBaseUrl').value = state.shopeeConfig.cfWorkerUrl || '';
-      document.getElementById('apiPartnerId').value = state.shopeeConfig.partnerId || '1259254';
-      document.getElementById('apiPartnerKey').value = localStorage.getItem('sellerhub_shopee_partner_key') || '';
-      document.getElementById('apiShopId').value = state.shopeeConfig.shopId || '';
+      const uid = currentUser?.uid;
+      document.getElementById('cfWorkerBaseUrl').value = state.shopeeConfig?.cfWorkerUrl || '';
+      document.getElementById('apiPartnerId').value = state.shopeeConfig?.partnerId || '';
+      document.getElementById('apiPartnerKey').value = uid ? (localStorage.getItem(`sellerhub_shopee_partner_key_${uid}`) || '') : '';
+      document.getElementById('apiShopId').value = state.shopeeConfig?.shopId || '';
+      const outEl = document.getElementById('apiConsoleOutput');
+      if (outEl) { outEl.style.display = 'none'; outEl.textContent = ''; }
     }
 
     function renderNotifications() {
       document.getElementById('notifBadge').textContent = state.notifications.length;
+      if (state.notifications.length === 0) {
+        document.getElementById('notifList').innerHTML = `<div style="padding:12px;font-size:11.5px;color:var(--text-muted);text-align:center;">Tidak ada notifikasi baru.</div>`;
+        return;
+      }
       document.getElementById('notifList').innerHTML = state.notifications.map(n => `
         <div style="padding:7px 12px;border-bottom:1px solid #F3F4F6;font-size:11.5px;">
-          <div style="color:var(--text-main);">${n.text}</div>
-          <div style="color:var(--text-muted);font-size:10.5px;margin-top:2px;">${n.time}</div>
+          <div style="color:var(--text-main);">${escHtml(n.text)}</div>
+          <div style="color:var(--text-muted);font-size:10.5px;margin-top:2px;">${escHtml(n.time)}</div>
         </div>
       `).join('');
     }
 
     function renderDynamicFilterChips() {
+      const mktWrap = document.querySelector('[data-filter-group="marketplace"]');
       const storeWrap = document.querySelector('[data-filter-group="store"]');
       const logWrap = document.querySelector('[data-filter-group="logistics"]');
-      const rebuildGroup = (wrap, key, baseList, field) => {
+      const rebuildGroup = (wrap, key, field) => {
         if (!wrap) return;
-        const vals = new Set(['All', ...baseList]);
+        const vals = new Set(['All']);
         for (const ord of state.orders) {
           if (ord[field]) vals.add(ord[field]);
         }
@@ -3646,8 +3314,9 @@
           wrap.appendChild(btn);
         }
       };
-      rebuildGroup(storeWrap, 'store', ['Shopee: Lolaloli Perfume', 'Shopee: SellerHub Official', 'Shopee: Fragrance Lab', 'POS Retail Store'], 'storeName');
-      rebuildGroup(logWrap, 'logistics', ['Shopee-ID-SPX', 'Shopee-ID-Antareja', 'Shopee-ID-JNE', 'Shopee-ID-J&T'], 'courier');
+      rebuildGroup(mktWrap, 'marketplace', 'marketplace');
+      rebuildGroup(storeWrap, 'store', 'storeName');
+      rebuildGroup(logWrap, 'logistics', 'courier');
     }
 
     function renderAll() {
@@ -3690,9 +3359,11 @@
     document.querySelectorAll('[data-side-action]').forEach(btn => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.sideAction;
-        if (act === 'simulate-order') simulateIncomingOrder();
-        else if (act === 'manual-order') {
-          document.getElementById('manualSkuSel').innerHTML = SKU_CATALOG.map(p => `<option value="${p.sku}">${p.sku} (${formatIDR(p.price)})</option>`).join('');
+        if (act === 'manual-order') {
+          const prods = Array.isArray(state.products) ? state.products : [];
+          document.getElementById('manualSkuSel').innerHTML = prods.length
+            ? prods.map(p => `<option value="${escHtml(p.sku)}">${escHtml(p.sku)} · ${escHtml(p.name)} (${formatIDR(p.price)})</option>`).join('')
+            : '<option value="">Belum ada SKU Shopee — sync produk dulu</option>';
           openModal('manualOrderModal');
         }
         else if (act === 'goto-cancel') { activeStatus = 'cancel'; switchModule('orders'); renderAll(); }
@@ -3758,7 +3429,9 @@
     document.getElementById('orderSearchInput').addEventListener('input', (e) => { filters.searchQuery = e.target.value; renderOrdersTable(); });
 
     document.getElementById('saveFiltersBtn').addEventListener('click', () => {
-      localStorage.setItem('sellerhub_saved_filter', JSON.stringify(filters));
+      if (currentUser?.uid) {
+        localStorage.setItem(`sellerhub_saved_filter_${currentUser.uid}`, JSON.stringify(filters));
+      }
       showToast('Filter aktif berhasil disimpan.');
     });
     document.getElementById('resetFiltersBtn').addEventListener('click', () => {
@@ -3934,25 +3607,27 @@
 
     document.getElementById('saveManualOrderBtn').addEventListener('click', async () => {
       const skuId = document.getElementById('manualSkuSel').value;
-      const sku = SKU_CATALOG.find(p => p.sku === skuId) || SKU_CATALOG[0];
+      const sku = (state.products || []).find(p => p.sku === skuId);
+      if (!sku) return showToast('Sync produk Shopee dulu sebelum membuat pesanan manual.');
       const qty = Math.max(1, Number(document.getElementById('manualQtyInput').value || 1));
-      const buyer = document.getElementById('manualBuyerInput').value.trim() || 'Manual Buyer';
+      const buyer = document.getElementById('manualBuyerInput').value.trim();
+      if (!buyer) return showToast('Masukkan nama pembeli.');
       const ord = {
         id: `ord_${Date.now()}`,
         userId: currentUser ? currentUser.uid : 'local',
-        internalNo: `#BS2W${Math.floor(899000 + Math.random() * 999)}`,
+        internalNo: `#MAN${Math.floor(100000 + Math.random() * 899999)}`,
         orderSn: `MAN${Date.now().toString().slice(-9)}`,
         marketplace: 'Manual Orders',
-        storeName: 'POS Retail Store',
+        storeName: 'Manual Store',
         status: 'in_process',
         buyerUsername: buyer.toLowerCase().replace(/\s+/g, '_'),
         recipientMasked: buyer,
-        province: 'DKI Jakarta',
+        province: 'Indonesia',
         country: 'Indonesia',
-        address: 'Manual / Retail Order Address',
+        address: 'Manual Order',
         courier: document.getElementById('manualCourierSel').value,
         shippingMethod: document.getElementById('manualMethodSel').value,
-        trackingNumber: `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`,
+        trackingNumber: '',
         paymentMethod: document.getElementById('manualPaySel').value,
         warehouse: 'Default Warehouse',
         labelPrinted: false,
@@ -3963,10 +3638,10 @@
         riskBuyer: 'low',
         priorityDelivery: false,
         createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        expireNote: 'Expire in 24 hours',
+        expireNote: '',
         paidAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
         createdTs: Date.now(),
-        items: [{ sku: sku.sku, name: sku.name, variation: sku.variation, qty, unitPrice: sku.price }]
+        items: [{ sku: sku.sku, name: sku.name, variation: sku.variation || '-', qty, unitPrice: Number(sku.price || 0) }]
       };
       state.orders.unshift(ord);
       await persistOrderToFirestore(ord);
@@ -3982,34 +3657,23 @@
 
     document.getElementById('bannerSyncWorkerBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
     document.getElementById('syncOrdersFromServiceBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
-    document.getElementById('bannerSimOrderBtn').addEventListener('click', simulateIncomingOrder);
-    document.getElementById('notifSimulateBtn').addEventListener('click', () => { closeAllDropdowns(); simulateIncomingOrder(); });
     document.getElementById('printAllSkuSummaryBtn').addEventListener('click', () => printOrders(state.orders, 'picklist'));
 
     // Service: AI Chat + Shopee Config
     document.getElementById('saveAiChatSettingsBtn').addEventListener('click', async () => {
+      const delayRaw = document.getElementById('aiReplyDelay').value;
       state.aiChat = {
         enabled: document.getElementById('aiChatEnabled').value === 'true',
         autoSendMode: document.getElementById('aiAutoSendMode').value,
         tone: document.getElementById('aiTone').value,
-        replyDelaySeconds: Number(document.getElementById('aiReplyDelay').value || 3),
-        shopPersona: document.getElementById('aiShopPersona').value.trim() || 'Admin SellerHub Official',
+        replyDelaySeconds: delayRaw === '' ? '' : Number(delayRaw),
+        shopPersona: document.getElementById('aiShopPersona').value.trim(),
         handoffKeywords: document.getElementById('aiHandoffKeywords').value.trim(),
         storeKnowledge: document.getElementById('aiStoreKnowledge').value.trim()
       };
       await persistAiSettingsToFirestore();
       saveLocalState();
       showToast('Pengaturan AI Balas Chat Shopee disimpan.');
-    });
-
-    document.querySelectorAll('.sample-chat-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const s = btn.dataset.sample;
-        const msg = document.getElementById('testBuyerMessage');
-        if (s === 'stock') msg.value = 'Kak parfum Cookies Vanilla 30ml ready gak? Bisa kirim hari ini?';
-        else if (s === 'shipping') msg.value = 'Min pesanan aku pakai SPX statusnya sudah diproses atau belum ya?';
-        else msg.value = 'Kak paket baru sampai tapi botol parfumnya pecah di dalam, bisa minta refund atau kirim ulang?';
-      });
     });
 
     document.getElementById('generateAiReplyBtn').addEventListener('click', async () => {
@@ -4022,11 +3686,12 @@
 
       const ordId = document.getElementById('testOrderContext').value;
       const ord = ordId ? state.orders.find(o => o.id === ordId) : null;
+      const delayRaw = document.getElementById('aiReplyDelay').value;
       const aiSettings = {
         enabled: document.getElementById('aiChatEnabled').value === 'true',
         autoSendMode: document.getElementById('aiAutoSendMode').value,
         tone: document.getElementById('aiTone').value,
-        replyDelaySeconds: Number(document.getElementById('aiReplyDelay').value || 3),
+        replyDelaySeconds: delayRaw === '' ? 0 : Number(delayRaw),
         shopPersona: document.getElementById('aiShopPersona').value.trim(),
         handoffKeywords: document.getElementById('aiHandoffKeywords').value.trim(),
         storeKnowledge: document.getElementById('aiStoreKnowledge').value.trim()
@@ -4043,7 +3708,7 @@
             buyerName,
             buyerMessage,
             orderContext: ord ? { orderSn: ord.orderSn, status: ord.status, courier: ord.courier, trackingNumber: ord.trackingNumber } : null,
-            catalogSummary: SKU_CATALOG.map(p => `${p.sku}: ${p.variation} (${formatIDR(p.price)}, stok ${p.stock})`).join('\n'),
+            catalogSummary: (state.products || []).map(p => `${p.sku}: ${p.variation || '-'} (${formatIDR(p.price)}, stok ${p.stock})`).join('\n'),
             aiSettings
           })
         });
@@ -4064,17 +3729,21 @@
     });
 
     document.getElementById('saveShopeeConfigBtn').addEventListener('click', async () => {
+      const uid = currentUser?.uid;
+      if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
       const cfUrl = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
       const partnerId = document.getElementById('apiPartnerId').value.trim();
       const partnerKey = document.getElementById('apiPartnerKey').value.trim();
       const shopId = document.getElementById('apiShopId').value.trim();
       state.shopeeConfig = { cfWorkerUrl: cfUrl, partnerId, shopId };
-      localStorage.setItem('sellerhub_cf_worker_url', cfUrl);
-      localStorage.setItem('sellerhub_shopee_partner_id', partnerId);
-      localStorage.setItem('sellerhub_shopee_shop_id', shopId);
-      if (partnerKey) localStorage.setItem('sellerhub_shopee_partner_key', partnerKey);
+      localStorage.setItem(`sellerhub_cf_worker_url_${uid}`, cfUrl);
+      localStorage.setItem(`sellerhub_shopee_partner_id_${uid}`, partnerId);
+      localStorage.setItem(`sellerhub_shopee_shop_id_${uid}`, shopId);
+      if (partnerKey) localStorage.setItem(`sellerhub_shopee_partner_key_${uid}`, partnerKey);
+      else localStorage.removeItem(`sellerhub_shopee_partner_key_${uid}`);
+      saveLocalState();
       await persistAutomationToFirestore();
-      showToast('Konfigurasi Shopee & Cloudflare Worker disimpan.');
+      showToast('Konfigurasi Shopee & Cloudflare Worker disimpan untuk akun ini.');
       if (cfUrl) {
         startWorkerAutoSync();
         syncFromCloudflareWorker(false);
@@ -4122,9 +3791,9 @@
       document.getElementById('erpSidebar').classList.toggle('mobile-open');
     });
 
-    function restoreSavedFilters() {
+    function restoreSavedFilters(uid = currentUser?.uid) {
       try {
-        const raw = localStorage.getItem('sellerhub_saved_filter');
+        const raw = uid ? localStorage.getItem(`sellerhub_saved_filter_${uid}`) : null;
         if (!raw) return;
         const saved = JSON.parse(raw);
         if (!saved || typeof saved !== 'object') return;
@@ -4150,7 +3819,6 @@
     }
 
     // Boot
-    restoreSavedFilters();
     updateAuthGateUI();
     initFirebase();
   </script>

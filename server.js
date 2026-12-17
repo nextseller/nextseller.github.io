@@ -90,7 +90,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
   }[aiSettings.tone] || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
 
   const systemInstruction = [
-    `Anda adalah ${aiSettings.shopPersona || 'Admin SellerHub Official'}, asisten layanan pelanggan toko marketplace Shopee.`,
+    `Anda adalah ${aiSettings.shopPersona || 'Admin Toko'}, asisten layanan pelanggan toko marketplace Shopee.`,
     toneInstruction,
     'Jawab berdasarkan info toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar info toko.',
     aiSettings.storeKnowledge ? `Info Toko & FAQ:\n${String(aiSettings.storeKnowledge).slice(0, 2000)}` : '',
