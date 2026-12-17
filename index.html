@@ -1499,8 +1499,9 @@
                 <input type="text" id="apiShopId" class="erp-input" placeholder="Masukkan Shop ID" />
               </div>
             </div>
-            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan Konfigurasi</button>
+              <a id="authorizeShopeeShopLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">Otorisasi Toko Shopee (OAuth)</a>
               <button type="button" class="btn btn-secondary" id="syncOrdersFromServiceBtn">Sync Order Shopee Sekarang</button>
               <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
               <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
@@ -3270,9 +3271,18 @@
         state.orders.slice(0, 8).map(o => `<option value="${escHtml(o.id)}">${escHtml(o.internalNo)} · ${escHtml(o.orderSn)} (${escHtml(o.status)})</option>`).join('');
     }
 
+    function updateShopeeAuthHref(baseUrl) {
+      const link = document.getElementById('authorizeShopeeShopLink');
+      if (!link) return;
+      const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+      link.href = clean ? `${clean}/api/shopee/auth-url?open=1` : '#';
+    }
+
     function fillShopeeConfigForm() {
       const uid = currentUser?.uid;
-      document.getElementById('cfWorkerBaseUrl').value = state.shopeeConfig?.cfWorkerUrl || '';
+      const cfVal = state.shopeeConfig?.cfWorkerUrl || '';
+      document.getElementById('cfWorkerBaseUrl').value = cfVal;
+      updateShopeeAuthHref(cfVal);
       document.getElementById('apiPartnerId').value = state.shopeeConfig?.partnerId || '';
       document.getElementById('apiPartnerKey').value = uid ? (localStorage.getItem(`sellerhub_shopee_partner_key_${uid}`) || '') : '';
       document.getElementById('apiShopId').value = state.shopeeConfig?.shopId || '';
@@ -3735,6 +3745,20 @@
       }
     });
 
+    document.getElementById('cfWorkerBaseUrl').addEventListener('input', (e) => {
+      updateShopeeAuthHref(e.target.value);
+    });
+
+    document.getElementById('authorizeShopeeShopLink').addEventListener('click', (e) => {
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      if (!base) {
+        e.preventDefault();
+        showToast('Masukkan URL Cloudflare Worker dulu.');
+        return;
+      }
+      updateShopeeAuthHref(base);
+    });
+
     document.getElementById('saveShopeeConfigBtn').addEventListener('click', async () => {
       const uid = currentUser?.uid;
       if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
@@ -3742,6 +3766,7 @@
       const partnerId = document.getElementById('apiPartnerId').value.trim();
       const partnerKey = document.getElementById('apiPartnerKey').value.trim();
       const shopId = document.getElementById('apiShopId').value.trim();
+      updateShopeeAuthHref(cfUrl);
       state.shopeeConfig = { cfWorkerUrl: cfUrl, partnerId, shopId };
       localStorage.setItem(`sellerhub_cf_worker_url_${uid}`, cfUrl);
       localStorage.setItem(`sellerhub_shopee_partner_id_${uid}`, partnerId);

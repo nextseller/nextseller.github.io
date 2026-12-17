@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-SHOPEE_ENV = "sandbox"
+SHOPEE_ENV = "production"
 AUTO_ARRANGE_ENABLED = "true"
 DEFAULT_SHIPPING_METHOD = "pickup"
 

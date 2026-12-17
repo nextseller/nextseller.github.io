@@ -60,22 +60,38 @@ function safeJsonParse(raw, fallback = null) {
   }
 }
 
+function getTokenPrefix(env) {
+  return env.SHOPEE_ENV === 'production' ? 'token:prod:' : 'token:';
+}
+
+function getTokenKey(env, shopId) {
+  return `${getTokenPrefix(env)}${String(shopId).trim()}`;
+}
+
+function getShopsIndexKey(env) {
+  return env.SHOPEE_ENV === 'production' ? 'connected_shops_prod' : 'connected_shops';
+}
+
 async function getConnectedShopIds(env, preferredShopId = '') {
   const cleanPreferred = String(preferredShopId || '').trim();
   if (cleanPreferred) return [cleanPreferred];
   if (!env.SHOPEE_KV) return [];
 
-  const cachedRaw = await env.SHOPEE_KV.get('connected_shops').catch(() => null);
+  const idxKey = getShopsIndexKey(env);
+  const cachedRaw = await env.SHOPEE_KV.get(idxKey).catch(() => null);
   const cached = safeJsonParse(cachedRaw, null);
   if (Array.isArray(cached) && cached.length > 0) {
     return cached.map((id) => String(id).trim()).filter(Boolean);
   }
 
   try {
-    const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
-    const ids = (tokenKeys.keys || []).map((k) => k.name.replace(/^token:/, '')).filter(Boolean);
+    const prefix = getTokenPrefix(env);
+    const tokenKeys = await env.SHOPEE_KV.list({ prefix });
+    const ids = (tokenKeys.keys || [])
+      .map((k) => k.name.slice(prefix.length))
+      .filter((id) => id && !id.includes(':'));
     if (ids.length > 0) {
-      await env.SHOPEE_KV.put('connected_shops', JSON.stringify(ids)).catch(() => null);
+      await env.SHOPEE_KV.put(idxKey, JSON.stringify(ids)).catch(() => null);
     }
     return ids;
   } catch {
@@ -86,12 +102,13 @@ async function getConnectedShopIds(env, preferredShopId = '') {
 async function registerConnectedShopId(env, shopId) {
   const cleanId = String(shopId || '').trim();
   if (!cleanId || !env.SHOPEE_KV) return;
-  const cachedRaw = await env.SHOPEE_KV.get('connected_shops').catch(() => null);
+  const idxKey = getShopsIndexKey(env);
+  const cachedRaw = await env.SHOPEE_KV.get(idxKey).catch(() => null);
   const existing = safeJsonParse(cachedRaw, []);
   const list = Array.isArray(existing) ? existing.map((id) => String(id).trim()).filter(Boolean) : [];
   if (!list.includes(cleanId)) {
     list.push(cleanId);
-    await env.SHOPEE_KV.put('connected_shops', JSON.stringify(list)).catch(() => null);
+    await env.SHOPEE_KV.put(idxKey, JSON.stringify(list)).catch(() => null);
   }
 }
 
@@ -143,7 +160,7 @@ async function refreshShopToken(env, shopId, saved) {
       shop_id: Number(shopId),
       saved_at: new Date().toISOString(),
     };
-    await env.SHOPEE_KV.put(`token:${shopId}`, JSON.stringify(nextData));
+    await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify(nextData));
     await registerConnectedShopId(env, shopId);
     return nextData;
   }
@@ -154,9 +171,9 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, 
   if (!env.SHOPEE_KV) {
     return { arranged: false, skipped: true, reason: 'SHOPEE_KV binding not configured yet' };
   }
-  const tokenRaw = await env.SHOPEE_KV.get(`token:${shopId}`);
+  const tokenRaw = await env.SHOPEE_KV.get(getTokenKey(env, shopId));
   if (!tokenRaw) {
-    return { arranged: false, skipped: true, reason: `No OAuth token stored for shop ${shopId}` };
+    return { arranged: false, skipped: true, reason: `No OAuth token stored for shop ${shopId} (${env.SHOPEE_ENV || 'sandbox'})` };
   }
   let tokenData = safeJsonParse(tokenRaw, null);
   if (!tokenData?.access_token) {
@@ -305,14 +322,22 @@ export default {
         },
       });
       if (env.SHOPEE_KV && tokenRes.access_token) {
-        await env.SHOPEE_KV.put(`token:${shopId}`, JSON.stringify({
+        await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
           ...tokenRes,
           shop_id: Number(shopId),
+          shopee_env: env.SHOPEE_ENV || 'sandbox',
           saved_at: new Date().toISOString(),
         }));
         await registerConnectedShopId(env, shopId);
       }
-      return jsonResponse({ ok: true, shop_id: shopId, token_saved: Boolean(tokenRes.access_token) });
+      return jsonResponse({
+        ok: Boolean(tokenRes.access_token),
+        env: env.SHOPEE_ENV || 'sandbox',
+        shop_id: shopId,
+        token_saved: Boolean(tokenRes.access_token),
+        error: tokenRes.error || '',
+        message: tokenRes.message || '',
+      }, tokenRes.access_token ? 200 : 400);
     }
 
     // 3. Shopee Push Webhook Receiver (24/7 Sub-Second Auto-Arrange)
@@ -483,13 +508,13 @@ export default {
       const errors = [];
 
       for (const shopId of shopIds) {
-        const rawTok = await env.SHOPEE_KV.get(`token:${shopId}`).catch(() => null);
+        const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!rawTok) continue;
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
         if (targetShop) {
-          const cachedRaw = await env.SHOPEE_KV.get('connected_shops').catch(() => null);
+          const cachedRaw = await env.SHOPEE_KV.get(getShopsIndexKey(env)).catch(() => null);
           const cachedList = safeJsonParse(cachedRaw, []);
           if (!Array.isArray(cachedList) || !cachedList.includes(shopId)) {
             await registerConnectedShopId(env, shopId);
@@ -653,7 +678,7 @@ export default {
       const errors = [];
 
       for (const shopId of shopIds) {
-        const rawTok = await env.SHOPEE_KV.get(`token:${shopId}`).catch(() => null);
+        const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!rawTok) continue;
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
@@ -852,7 +877,7 @@ export default {
 
     for (const shopId of shopIds) {
       try {
-        const raw = await env.SHOPEE_KV.get(`token:${shopId}`).catch(() => null);
+        const raw = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!raw) continue;
         let saved = safeJsonParse(raw, null);
         if (!saved?.refresh_token || !saved?.shop_id) continue;
