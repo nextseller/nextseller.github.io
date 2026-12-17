@@ -262,7 +262,7 @@ export default {
       const rawBody = await request.text();
       const authHeader = request.headers.get('Authorization') || '';
 
-      const pushSigningKey = env.SHOPEE_PUSH_PARTNER_KEY || env.SHOPEE_PARTNER_KEY;
+      const pushSigningKey = String(env.SHOPEE_PUSH_PARTNER_KEY || env.SHOPEE_PARTNER_KEY || '').trim();
       if (pushSigningKey && authHeader) {
         const expected = await hmacSha256Hex(pushSigningKey, `${url.href}|${rawBody}`);
         if (authHeader !== expected) {
@@ -389,7 +389,7 @@ export default {
           shopId,
           query: {
             order_sn_list: snList.slice(0, 50).join(','),
-            response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount',
+            response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
           },
         });
 
@@ -399,9 +399,14 @@ export default {
         }
 
         const orderDetails = detailRes.response?.order_list || [];
+        let trackingCalls = 0;
         for (const ord of orderDetails) {
           let trackingNumber = '';
-          if (ord.order_status === 'PROCESSED' || ord.order_status === 'SHIPPED' || ord.order_status === 'READY_TO_SHIP') {
+          if (
+            trackingCalls < 25 &&
+            (ord.order_status === 'PROCESSED' || ord.order_status === 'SHIPPED' || ord.order_status === 'READY_TO_SHIP')
+          ) {
+            trackingCalls++;
             const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
               method: 'GET',
               accessToken: tok.access_token,

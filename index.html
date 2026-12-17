@@ -1687,7 +1687,7 @@
   <script type="module">
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
     import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
-    import { getFirestore, collection, doc, getDoc, getDocFromServer, onSnapshot, setDoc, writeBatch } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+    import { getFirestore, collection, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
     const SKU_CATALOG = [
       { sku: 'LL_COOKIES_VANILLA', name: '[TERMURAH] Parfum Vanilla Cake EDP 30ml Cookies Vanilla Eau de Parfume by Lolaloli', variation: '30ML Cookies', price: 118000, stock: 145 },
@@ -2161,6 +2161,24 @@
       toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
     }
 
+    function escHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function safeJson(resp) {
+      const text = await resp.text();
+      try {
+        return JSON.parse(text || '{}');
+      } catch {
+        return { error: `Server mengembalikan respons non-JSON (HTTP ${resp.status}). Pastikan URL Worker benar.` };
+      }
+    }
+
     async function copyText(val, label = 'Teks') {
       try {
         await navigator.clipboard.writeText(val);
@@ -2266,43 +2284,104 @@
       }
     }
 
-    async function persistOrderToFirestore(order) {
-      if (!currentUser || !db) return;
+    const firestoreDocsCache = new Map();
+
+    function buildFirestoreCreateOrder(order, uid) {
+      const cleanSn = String(order.orderSn || order.id || 'ORD001').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      const validSn = cleanSn.length >= 3 ? cleanSn : `${cleanSn}000`.slice(0, 3);
+      const channel = ['Shopee', 'TikTok Shop', 'Lazada'].includes(order.marketplace) ? order.marketplace : 'Shopee';
+      const items = (Array.isArray(order.items) && order.items.length ? order.items : [{ sku: 'SKU-ITEM', name: 'Produk', variation: '-', qty: 1, unitPrice: 0 }])
+        .slice(0, 20)
+        .map(it => ({
+          sku: String(it.sku || 'SKU').slice(0, 80),
+          name: String(it.name || 'Produk').slice(0, 200),
+          variation: String(it.variation || '-').slice(0, 100),
+          qty: Math.max(1, Math.floor(Number(it.qty || 1))),
+          unitPrice: Math.max(0, Number(it.unitPrice || 0))
+        }));
+
+      return {
+        ownerId: uid,
+        orderSn: validSn,
+        channel,
+        store: (String(order.storeName || 'Shopee: SellerHub Official').slice(0, 100)) || 'Shopee',
+        status: ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'completed', 'voided', 'cancel', 'unpaid'].includes(order.status) ? order.status : 'in_process',
+        cancelPending: Boolean(order.cancelPending),
+        cancelReason: String(order.note || '').slice(0, 300),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        orderTime: String(order.createdAt || '').slice(0, 40),
+        shipBy: String(order.expireNote || '').slice(0, 40),
+        buyerName: (String(order.buyerUsername || order.recipientMasked || 'Buyer').slice(0, 120)) || 'Buyer',
+        buyerPhone: '0812-0000-0000',
+        buyerAddress: String(order.address || 'Indonesia').slice(0, 300),
+        courier: (String(order.courier || 'Shopee-ID-SPX').slice(0, 60)) || 'Shopee-ID-SPX',
+        paymentMethod: String(order.paymentMethod || 'Prepaid').slice(0, 80),
+        isCod: String(order.paymentMethod || '').toUpperCase() === 'COD',
+        shippingMethod: ['', 'pickup', 'dropoff'].includes(order.shippingMethod) ? order.shippingMethod : 'pickup',
+        pickupSlot: '',
+        pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
+        dropoffNote: String(order.note || '').slice(0, 160),
+        trackingNumber: String(order.trackingNumber || '').slice(0, 80),
+        printed: Boolean(order.labelPrinted || order.pickListPrinted),
+        printedAt: String(order.printedAt || '').slice(0, 40),
+        autoArranged: Boolean(order.shippingMethod),
+        items,
+        total: Math.max(0, Number(getOrderTotal(order) || 0))
+      };
+    }
+
+    async function persistOrderToFirestore(order, updateMode = 'shipping') {
+      if (!currentUser || !db || !order?.id) return;
+      const safeId = String(order.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
       try {
-        const clean = {
-          userId: currentUser.uid,
-          shopId: order.shopId ? String(order.shopId) : '',
-          orderSn: String(order.orderSn),
-          internalNo: String(order.internalNo || ''),
-          marketplace: String(order.marketplace || 'Shopee'),
-          storeName: String(order.storeName || 'Shopee: Lolaloli Perfume'),
-          status: String(order.status || 'in_process'),
-          buyerName: String(order.buyerUsername || order.recipientMasked || 'Buyer'),
-          buyerUsername: String(order.buyerUsername || ''),
-          recipientMasked: String(order.recipientMasked || ''),
-          province: String(order.province || 'DKI Jakarta'),
-          country: String(order.country || 'Indonesia'),
-          buyerPhone: '0812-0000-0000',
-          buyerAddress: String(order.address || 'Indonesia'),
-          courier: String(order.courier || 'Shopee-ID-SPX'),
-          shippingMethod: order.shippingMethod || 'pickup',
-          trackingNumber: String(order.trackingNumber || ''),
-          paymentMethod: String(order.paymentMethod || 'Prepaid'),
-          warehouse: String(order.warehouse || 'Default Warehouse'),
-          labelPrinted: Boolean(order.labelPrinted),
-          pickListPrinted: Boolean(order.pickListPrinted),
-          marked: Boolean(order.marked),
-          preOrder: Boolean(order.preOrder),
-          note: String(order.note || ''),
-          riskBuyer: String(order.riskBuyer || 'low'),
-          priorityDelivery: Boolean(order.priorityDelivery),
-          createdAt: String(order.createdAt || ''),
-          paidAt: String(order.paidAt || ''),
-          expireNote: String(order.expireNote || ''),
-          createdTs: Number(order.createdTs || Date.now()),
-          items: Array.isArray(order.items) ? order.items : []
-        };
-        await setDoc(doc(db, 'orders', order.id), clean, { merge: true });
+        const docRef = doc(db, 'orders', safeId);
+        let cached = firestoreDocsCache.get(safeId);
+        if (!cached) {
+          const snap = await getDoc(docRef);
+          if (snap.exists()) {
+            const d = snap.data();
+            cached = { exists: true, status: d.status, cancelPending: Boolean(d.cancelPending) };
+            firestoreDocsCache.set(safeId, cached);
+          }
+        }
+
+        if (!cached?.exists) {
+          await setDoc(docRef, buildFirestoreCreateOrder(order, currentUser.uid));
+          firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
+          return;
+        }
+
+        if (cached.status === 'completed' || cached.status === 'voided' || (cached.status === 'cancel' && !cached.cancelPending)) {
+          return;
+        }
+
+        if (updateMode === 'print') {
+          await updateDoc(docRef, {
+            printed: Boolean(order.labelPrinted || order.pickListPrinted),
+            printedAt: String(order.printedAt || new Date().toISOString().slice(0, 19)).slice(0, 40),
+            status: order.status,
+            updatedAt: serverTimestamp()
+          });
+        } else if (updateMode === 'cancel' && cached.status === 'cancel' && cached.cancelPending) {
+          await updateDoc(docRef, {
+            cancelPending: Boolean(order.cancelPending),
+            status: order.status,
+            updatedAt: serverTimestamp()
+          });
+        } else {
+          await updateDoc(docRef, {
+            status: order.status,
+            shippingMethod: ['', 'pickup', 'dropoff'].includes(order.shippingMethod) ? order.shippingMethod : '',
+            pickupSlot: '',
+            pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
+            dropoffNote: String(order.note || '').slice(0, 160),
+            trackingNumber: String(order.trackingNumber || '').slice(0, 80),
+            autoArranged: Boolean(order.shippingMethod),
+            updatedAt: serverTimestamp()
+          });
+        }
+        firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
       } catch (err) {
         console.warn('Firestore order write warning:', err.message);
       }
@@ -2311,11 +2390,23 @@
     async function persistAiSettingsToFirestore() {
       if (!currentUser || !db) return;
       try {
-        await setDoc(doc(db, 'aiChatSettings', currentUser.uid), {
-          userId: currentUser.uid,
-          ...state.aiChat,
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
+        const ref = doc(db, 'aiChatSettings', currentUser.uid);
+        const snap = await getDoc(ref);
+        const payload = {
+          enabled: Boolean(state.aiChat.enabled),
+          autoSendMode: ['auto_send', 'draft_only'].includes(state.aiChat.autoSendMode) ? state.aiChat.autoSendMode : 'auto_send',
+          tone: ['ramah_sopan', 'cepat_ringkas', 'persuasif_promo'].includes(state.aiChat.tone) ? state.aiChat.tone : 'ramah_sopan',
+          shopPersona: (String(state.aiChat.shopPersona || 'Admin SellerHub Official').slice(0, 200)) || 'Admin SellerHub Official',
+          storeKnowledge: String(state.aiChat.storeKnowledge || '').slice(0, 2000),
+          handoffKeywords: String(state.aiChat.handoffKeywords || '').slice(0, 300),
+          replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 3)))),
+          updatedAt: serverTimestamp()
+        };
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+        }
       } catch (err) {
         console.warn('AI settings Firestore save warning:', err.message);
       }
@@ -2324,13 +2415,26 @@
     async function persistAutomationToFirestore() {
       if (!currentUser || !db) return;
       try {
-        await setDoc(doc(db, 'automationSettings', currentUser.uid), {
-          userId: currentUser.uid,
-          autoArrangeEnabled: Boolean(state.automation.autoArrangeEnabled),
-          defaultMethod: state.automation.defaultMethod,
-          defaultPickupAddress: state.automation.defaultPickupAddress,
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
+        const ref = doc(db, 'automationSettings', currentUser.uid);
+        const snap = await getDoc(ref);
+        const payload = {
+          enabled: Boolean(state.automation.autoArrangeEnabled),
+          defaultMode: ['pickup', 'dropoff', 'rule'].includes(state.automation.defaultMethod) ? state.automation.defaultMethod : 'pickup',
+          targetStatus: 'in_process',
+          pickupSlot: '',
+          pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
+          dropoffBranch: '',
+          courierRules: {},
+          shopeeEnv: 'sandbox',
+          shopeePartnerId: String(state.shopeeConfig?.partnerId || '1259254').slice(0, 40),
+          shopeeShopId: String(state.shopeeConfig?.shopId || '').slice(0, 40),
+          updatedAt: serverTimestamp()
+        };
+        if (snap.exists()) {
+          await updateDoc(ref, payload);
+        } else {
+          await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+        }
       } catch (err) {
         console.warn('Automation settings Firestore save warning:', err.message);
       }
@@ -2346,13 +2450,18 @@
         }
         const autoSnap = await getDoc(doc(db, 'automationSettings', user.uid));
         if (autoSnap.exists()) {
-          state.automation = { ...state.automation, ...autoSnap.data() };
+          const d = autoSnap.data();
+          state.automation = {
+            ...state.automation,
+            autoArrangeEnabled: d.enabled !== undefined ? Boolean(d.enabled) : state.automation.autoArrangeEnabled,
+            defaultMethod: d.defaultMode || state.automation.defaultMethod,
+            defaultPickupAddress: d.pickupAddress || state.automation.defaultPickupAddress
+          };
         }
       } catch {}
 
       if (unsubOrders) unsubOrders();
-      const { query, where } = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js');
-      const q = query(collection(db, 'orders'), where('userId', '==', user.uid));
+      const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid));
       unsubOrders = onSnapshot(q, async (snap) => {
         if (snap.empty && !localStorage.getItem(`sellerhub_seeded_${user.uid}`)) {
           localStorage.setItem(`sellerhub_seeded_${user.uid}`, '1');
@@ -2362,12 +2471,8 @@
           try {
             const batch = writeBatch(db);
             for (const ord of seed) {
-              batch.set(doc(db, 'orders', ord.id), {
-                ...ord,
-                buyerName: ord.buyerUsername,
-                buyerPhone: '0812-0000-0000',
-                buyerAddress: ord.address
-              });
+              batch.set(doc(db, 'orders', ord.id), buildFirestoreCreateOrder(ord, user.uid));
+              firestoreDocsCache.set(ord.id, { exists: true, status: ord.status, cancelPending: Boolean(ord.cancelPending) });
             }
             await batch.commit();
           } catch {}
@@ -2375,16 +2480,67 @@
           return;
         }
         if (!snap.empty) {
-          state.orders = snap.docs.map((d) => {
+          const remoteOrders = snap.docs.map((d) => {
             const data = d.data();
+            firestoreDocsCache.set(d.id, { exists: true, status: data.status, cancelPending: Boolean(data.cancelPending) });
+            const tsMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : (Date.parse(data.orderTime || '') || Date.now());
+            const storeLabel = data.store || 'Shopee: SellerHub Official';
+            const shopIdMatch = storeLabel.match(/#(\d+)/)?.[1] || '';
             return {
-              ...data,
               id: d.id,
-              buyerUsername: data.buyerUsername || data.buyerName || 'buyer',
-              address: data.address || data.buyerAddress || 'Indonesia',
-              recipientMasked: data.recipientMasked || (data.buyerName ? `${data.buyerName.slice(0, 2)}***` : 'P***a')
+              userId: data.ownerId || user.uid,
+              shopId: shopIdMatch,
+              internalNo: d.id.startsWith('shopee_') ? `#SHP${String(data.orderSn || '').slice(-6)}` : `#BS2W${String(d.id).replace(/\D/g, '').slice(-6) || '898000'}`,
+              orderSn: data.orderSn || d.id,
+              marketplace: data.channel || 'Shopee',
+              storeName: storeLabel,
+              status: data.status || 'in_process',
+              cancelPending: Boolean(data.cancelPending),
+              buyerUsername: data.buyerName || 'buyer',
+              recipientMasked: data.buyerName || 'Buyer',
+              province: 'Indonesia',
+              country: 'Indonesia',
+              address: data.buyerAddress || 'Indonesia',
+              courier: data.courier || 'Shopee-ID-SPX',
+              shippingMethod: data.shippingMethod || '',
+              trackingNumber: data.trackingNumber || '',
+              paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
+              warehouse: 'Default Warehouse',
+              labelPrinted: Boolean(data.printed),
+              pickListPrinted: Boolean(data.printed),
+              printedAt: data.printedAt || '',
+              marked: false,
+              preOrder: false,
+              note: data.cancelReason || data.dropoffNote || '',
+              riskBuyer: 'low',
+              priorityDelivery: false,
+              createdAt: data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000)),
+              expireNote: data.shipBy || '',
+              paidAt: data.status === 'unpaid' ? 'Unpaid' : (data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000))),
+              createdTs: tsMs,
+              items: Array.isArray(data.items) ? data.items : []
             };
           }).sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
+
+          // Preserve local UI flags (marked, recipientMasked, province, etc.) if already loaded
+          const existingById = new Map(state.orders.map(o => [o.id, o]));
+          state.orders = remoteOrders.map(ro => {
+            const prev = existingById.get(ro.id);
+            return prev ? {
+              ...ro,
+              internalNo: prev.internalNo || ro.internalNo,
+              marked: prev.marked,
+              pickListPrinted: prev.pickListPrinted || ro.pickListPrinted,
+              recipientMasked: prev.recipientMasked || ro.recipientMasked,
+              province: prev.province || ro.province,
+              warehouse: prev.warehouse || ro.warehouse,
+              riskBuyer: prev.riskBuyer || ro.riskBuyer,
+              priorityDelivery: prev.priorityDelivery,
+              preOrder: prev.preOrder,
+              shopId: prev.shopId || ro.shopId,
+              createdTs: prev.createdTs || ro.createdTs
+            } : ro;
+          });
           saveLocalState();
           renderAll();
         }
@@ -2415,12 +2571,23 @@
         if (filters.orderMark === 'Unmarked' && ord.marked) return false;
 
         // Time filter
-        const ageMs = Date.now() - Number(ord.createdTs || Date.now());
+        const ordTs = Number(ord.createdTs || Date.now());
+        const ageMs = Date.now() - ordTs;
         if (filters.timeRange === 'Today' && ageMs > 86400 * 1000) return false;
         if (filters.timeRange === 'Yesterday' && (ageMs < 86400 * 1000 || ageMs > 2 * 86400 * 1000)) return false;
         if (filters.timeRange === '7 days' && ageMs > 7 * 86400 * 1000) return false;
         if (filters.timeRange === '30 days' && ageMs > 30 * 86400 * 1000) return false;
         if (filters.timeRange === '90 days' && ageMs > 90 * 86400 * 1000) return false;
+        if (filters.timeRange === 'Custom Dates') {
+          if (filters.customStart) {
+            const startMs = new Date(`${filters.customStart}T00:00:00`).getTime();
+            if (!Number.isNaN(startMs) && ordTs < startMs) return false;
+          }
+          if (filters.customEnd) {
+            const endMs = new Date(`${filters.customEnd}T23:59:59`).getTime();
+            if (!Number.isNaN(endMs) && ordTs > endMs) return false;
+          }
+        }
 
         // Advanced Other dropdowns
         if (filters.adv.cod && ord.paymentMethod !== filters.adv.cod) return false;
@@ -2786,10 +2953,14 @@
           ord.status = 'voided';
           ord.cancelPending = false;
           updatedCount++;
+          await persistOrderToFirestore(ord, 'cancel');
+          continue;
         } else if (action === 'refuse-cancel') {
           ord.status = 'in_process';
           ord.cancelPending = false;
           updatedCount++;
+          await persistOrderToFirestore(ord, 'cancel');
+          continue;
         } else if (action === 'mark-paid') {
           ord.status = 'in_process';
           ord.shippingMethod = state.automation.defaultMethod;
@@ -2803,7 +2974,7 @@
           showToast(`Pengingat pembayaran dikirim ke ${targets.length} pembeli Unpaid.`);
           return;
         }
-        await persistOrderToFirestore(ord);
+        await persistOrderToFirestore(ord, 'shipping');
       }
 
       saveLocalState();
@@ -2943,6 +3114,13 @@
       }
 
       root.innerHTML = html;
+      if (state.automation.autoUpdatePrinted) {
+        const nowStr = new Date().toISOString().slice(0, 19);
+        for (const ord of list) {
+          ord.printedAt = nowStr;
+          persistOrderToFirestore(ord, 'print');
+        }
+      }
       saveLocalState();
       renderOrdersTable();
       setTimeout(() => window.print(), 80);
@@ -3367,10 +3545,41 @@
       `).join('');
     }
 
+    function renderDynamicFilterChips() {
+      const storeWrap = document.querySelector('[data-filter-group="store"]');
+      const logWrap = document.querySelector('[data-filter-group="logistics"]');
+      const rebuildGroup = (wrap, key, baseList, field) => {
+        if (!wrap) return;
+        const vals = new Set(['All', ...baseList]);
+        for (const ord of state.orders) {
+          if (ord[field]) vals.add(ord[field]);
+        }
+        if (!vals.has(filters[key])) filters[key] = 'All';
+        wrap.innerHTML = '';
+        for (const val of vals) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `filter-chip${filters[key] === val ? ' active' : ''}`;
+          btn.dataset.val = val;
+          btn.textContent = val;
+          btn.addEventListener('click', () => {
+            wrap.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+            btn.classList.add('active');
+            filters[key] = val;
+            renderOrdersTable();
+          });
+          wrap.appendChild(btn);
+        }
+      };
+      rebuildGroup(storeWrap, 'store', ['Shopee: Lolaloli Perfume', 'Shopee: SellerHub Official', 'Shopee: Fragrance Lab', 'POS Retail Store'], 'storeName');
+      rebuildGroup(logWrap, 'logistics', ['Shopee-ID-SPX', 'Shopee-ID-Antareja', 'Shopee-ID-JNE', 'Shopee-ID-J&T'], 'courier');
+    }
+
     function renderAll() {
       document.getElementById('bannerAutoMode').textContent = state.automation.autoArrangeEnabled
         ? (state.automation.defaultMethod === 'dropoff' ? 'Drop Off' : 'Pickup')
         : 'Manual';
+      renderDynamicFilterChips();
       renderSidebar();
       renderDynamicToolbarActions();
       renderOrdersTable();
@@ -3467,6 +3676,8 @@
       document.getElementById('customEndDate').style.display = custom ? 'inline-block' : 'none';
       renderOrdersTable();
     });
+    document.getElementById('customStartDate').addEventListener('change', (e) => { filters.customStart = e.target.value; renderOrdersTable(); });
+    document.getElementById('customEndDate').addEventListener('change', (e) => { filters.customEnd = e.target.value; renderOrdersTable(); });
     document.getElementById('searchFieldSelect').addEventListener('change', (e) => { filters.searchField = e.target.value; renderOrdersTable(); });
     document.getElementById('searchMatchMode').addEventListener('change', (e) => { filters.searchMode = e.target.value; renderOrdersTable(); });
     document.getElementById('orderSearchInput').addEventListener('input', (e) => { filters.searchQuery = e.target.value; renderOrdersTable(); });
@@ -3476,13 +3687,17 @@
       showToast('Filter aktif berhasil disimpan.');
     });
     document.getElementById('resetFiltersBtn').addEventListener('click', () => {
-      Object.assign(filters, { marketplace: 'All', store: 'All', logistics: 'All', warehouse: 'All', printStatus: 'All', packageType: 'All', paymentQuick: 'All', orderMark: 'All', timeRange: 'Order Time', searchQuery: '', adv: {} });
+      Object.assign(filters, { marketplace: 'All', store: 'All', logistics: 'All', warehouse: 'All', printStatus: 'All', packageType: 'All', paymentQuick: 'All', orderMark: 'All', timeRange: 'Order Time', customStart: '', customEnd: '', searchQuery: '', adv: {} });
       document.querySelectorAll('[data-filter-group]').forEach(g => {
         g.querySelectorAll('.filter-chip').forEach((c, idx) => c.classList.toggle('active', idx === 0));
       });
       document.querySelectorAll('#otherFiltersGrid select').forEach(s => { s.value = ''; });
       document.getElementById('orderMarkSelect').value = 'All';
       document.getElementById('timeRangeSelect').value = 'Order Time';
+      document.getElementById('customStartDate').value = '';
+      document.getElementById('customEndDate').value = '';
+      document.getElementById('customStartDate').style.display = 'none';
+      document.getElementById('customEndDate').style.display = 'none';
       document.getElementById('orderSearchInput').value = '';
       renderOrdersTable();
       showToast('Semua filter direset.');
@@ -3574,20 +3789,27 @@
       setTimeout(() => document.getElementById('scanTrackingInput').focus(), 80);
     });
 
+    document.getElementById('scanTrackingInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('executeScanShipBtn').click();
+      }
+    });
+
     document.getElementById('executeScanShipBtn').addEventListener('click', async () => {
       const code = document.getElementById('scanTrackingInput').value.trim().toLowerCase();
       if (!code) return;
       const match = state.orders.find(o => (o.trackingNumber || '').toLowerCase() === code || o.orderSn.toLowerCase() === code || o.internalNo.toLowerCase() === code);
       const resBox = document.getElementById('scanResultBox');
       if (!match) {
-        resBox.innerHTML = `<span style="color:var(--danger);font-weight:600;">Pesanan/Resi tidak ditemukan: ${code}</span>`;
+        resBox.innerHTML = `<span style="color:var(--danger);font-weight:600;">Pesanan/Resi tidak ditemukan: ${escHtml(code)}</span>`;
         return;
       }
       match.status = 'shipped';
       await persistOrderToFirestore(match);
       saveLocalState();
       renderAll();
-      resBox.innerHTML = `<span style="color:var(--success);font-weight:600;">Berhasil! ${match.internalNo} (${match.orderSn}) dipindahkan ke Shipped.</span>`;
+      resBox.innerHTML = `<span style="color:var(--success);font-weight:600;">Berhasil! ${escHtml(match.internalNo)} (${escHtml(match.orderSn)}) dipindahkan ke Shipped.</span>`;
       document.getElementById('scanTrackingInput').value = '';
     });
 
@@ -3750,7 +3972,7 @@
             aiSettings
           })
         });
-        const data = await resp.json();
+        const data = await safeJson(resp);
         if (!resp.ok) throw new Error(data.error || 'Gagal menghubungi AI');
         previewEl.value = data.reply || '';
         statusEl.style.display = 'inline';
@@ -3766,7 +3988,7 @@
       }
     });
 
-    document.getElementById('saveShopeeConfigBtn').addEventListener('click', () => {
+    document.getElementById('saveShopeeConfigBtn').addEventListener('click', async () => {
       const cfUrl = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
       const partnerId = document.getElementById('apiPartnerId').value.trim();
       const partnerKey = document.getElementById('apiPartnerKey').value.trim();
@@ -3776,6 +3998,7 @@
       localStorage.setItem('sellerhub_shopee_partner_id', partnerId);
       localStorage.setItem('sellerhub_shopee_shop_id', shopId);
       if (partnerKey) localStorage.setItem('sellerhub_shopee_partner_key', partnerKey);
+      await persistAutomationToFirestore();
       showToast('Konfigurasi Shopee & Cloudflare Worker disimpan.');
       if (cfUrl) syncFromCloudflareWorker(false);
     });
@@ -3787,8 +4010,9 @@
       out.style.display = 'block';
       try {
         const resp = await fetch(`${base}/api/health`);
-        out.textContent = JSON.stringify(await resp.json(), null, 2);
-        showToast('Koneksi Worker berhasil.');
+        const data = await safeJson(resp);
+        out.textContent = JSON.stringify(data, null, 2);
+        if (resp.ok && !data.error) showToast('Koneksi Worker berhasil.');
       } catch (err) {
         out.textContent = JSON.stringify({ error: err.message }, null, 2);
       }
@@ -3808,7 +4032,7 @@
             apiPath: '/api/v2/logistics/ship_order'
           })
         });
-        out.textContent = JSON.stringify(await resp.json(), null, 2);
+        out.textContent = JSON.stringify(await safeJson(resp), null, 2);
       } catch (err) {
         out.textContent = JSON.stringify({ error: err.message }, null, 2);
       }
@@ -3818,7 +4042,35 @@
       document.getElementById('erpSidebar').classList.toggle('mobile-open');
     });
 
+    function restoreSavedFilters() {
+      try {
+        const raw = localStorage.getItem('sellerhub_saved_filter');
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved !== 'object') return;
+        Object.assign(filters, saved);
+        document.querySelectorAll('[data-filter-group]').forEach(group => {
+          const k = group.dataset.filterGroup;
+          if (!filters[k]) return;
+          group.querySelectorAll('.filter-chip').forEach(c => c.classList.toggle('active', c.dataset.val === filters[k]));
+        });
+        if (filters.orderMark) document.getElementById('orderMarkSelect').value = filters.orderMark;
+        if (filters.timeRange) {
+          document.getElementById('timeRangeSelect').value = filters.timeRange;
+          const isCustom = filters.timeRange === 'Custom Dates';
+          document.getElementById('customStartDate').style.display = isCustom ? 'inline-block' : 'none';
+          document.getElementById('customEndDate').style.display = isCustom ? 'inline-block' : 'none';
+        }
+        if (filters.customStart) document.getElementById('customStartDate').value = filters.customStart;
+        if (filters.customEnd) document.getElementById('customEndDate').value = filters.customEnd;
+        if (filters.searchField) document.getElementById('searchFieldSelect').value = filters.searchField;
+        if (filters.searchMode) document.getElementById('searchMatchMode').value = filters.searchMode;
+        if (filters.searchQuery) document.getElementById('orderSearchInput').value = filters.searchQuery;
+      } catch {}
+    }
+
     // Boot
+    restoreSavedFilters();
     updateAuthGateUI();
     initFirebase();
   </script>
