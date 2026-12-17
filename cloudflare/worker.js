@@ -7,7 +7,7 @@
  */
 
 const SHOPEE_HOSTS = {
-  sandbox: 'https://partner.test-stable.shopeemobile.com',
+  sandbox: 'https://openplatform.sandbox.test-stable.shopee.sg',
   production: 'https://partner.shopeemobile.com',
 };
 
@@ -44,17 +44,16 @@ function getShopeeHost(env) {
 
 async function signShopeeRequest(env, apiPath, accessToken = '', shopId = '') {
   const timestamp = Math.floor(Date.now() / 1000);
-  const partnerId = String(env.SHOPEE_PARTNER_ID || '');
-  const partnerKey = String(env.SHOPEE_PARTNER_KEY || '');
+  const partnerId = String(env.SHOPEE_PARTNER_ID || '').trim();
+  const partnerKey = String(env.SHOPEE_PARTNER_KEY || '').trim();
   const baseString = `${partnerId}${apiPath}${timestamp}${accessToken}${shopId}`;
   const sign = await hmacSha256Hex(partnerKey, baseString);
-  return { timestamp, sign, baseString };
+  return { timestamp, sign, baseString, partnerId };
 }
 
-async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', shopId = '', body = null } = {}) {
+async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', shopId = '', query = null, body = null } = {}) {
   const host = getShopeeHost(env);
-  const partnerId = String(env.SHOPEE_PARTNER_ID || '');
-  const { timestamp, sign } = await signShopeeRequest(env, apiPath, accessToken, shopId);
+  const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath, accessToken, shopId);
 
   const params = new URLSearchParams({
     partner_id: partnerId,
@@ -63,6 +62,11 @@ async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', sho
   });
   if (accessToken) params.set('access_token', accessToken);
   if (shopId) params.set('shop_id', String(shopId));
+  if (query && typeof query === 'object') {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+    }
+  }
 
   const url = `${host}${apiPath}?${params.toString()}`;
   const resp = await fetch(url, {
@@ -71,6 +75,28 @@ async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', sho
     body: body ? JSON.stringify(body) : undefined,
   });
   return resp.json();
+}
+
+async function refreshShopToken(env, shopId, saved) {
+  if (!saved?.refresh_token || !env.SHOPEE_KV) return null;
+  const refreshed = await shopeeFetch(env, '/api/v2/auth/access_token/get', {
+    method: 'POST',
+    body: {
+      refresh_token: saved.refresh_token,
+      shop_id: Number(shopId),
+      partner_id: Number(String(env.SHOPEE_PARTNER_ID || '').trim()),
+    },
+  });
+  if (refreshed?.access_token) {
+    const nextData = {
+      ...refreshed,
+      shop_id: Number(shopId),
+      saved_at: new Date().toISOString(),
+    };
+    await env.SHOPEE_KV.put(`token:${shopId}`, JSON.stringify(nextData));
+    return nextData;
+  }
+  return { error: refreshed?.error || 'refresh_failed', message: refreshed?.message || 'Gagal refresh token' };
 }
 
 async function autoArrangeOrder(env, shopId, orderSn) {
@@ -94,9 +120,9 @@ async function autoArrangeOrder(env, shopId, orderSn) {
   // Note: get_shipping_parameter requires order_sn query param in v2
   const host = getShopeeHost(env);
   const apiPath = '/api/v2/logistics/get_shipping_parameter';
-  const { timestamp, sign } = await signShopeeRequest(env, apiPath, accessToken, shopId);
+  const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath, accessToken, shopId);
   const q = new URLSearchParams({
-    partner_id: String(env.SHOPEE_PARTNER_ID),
+    partner_id: partnerId,
     timestamp: String(timestamp),
     sign,
     access_token: accessToken,
@@ -161,13 +187,16 @@ export default {
       });
     }
 
-    // 1. Shopee OAuth Authorization URL generator
+    // 1. Shopee OAuth Authorization URL generator (add ?open=1 to redirect immediately)
     if (url.pathname === '/api/shopee/auth-url' && request.method === 'GET') {
       const apiPath = '/api/v2/shop/auth_partner';
       const redirectUrl = `${url.origin}/api/shopee/callback`;
-      const { timestamp, sign } = await signShopeeRequest(env, apiPath);
-      const authUrl = `${getShopeeHost(env)}${apiPath}?partner_id=${env.SHOPEE_PARTNER_ID}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectUrl)}`;
-      return jsonResponse({ authUrl, redirectUrl });
+      const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath);
+      const authUrl = `${getShopeeHost(env)}${apiPath}?partner_id=${partnerId}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectUrl)}`;
+      if (url.searchParams.get('open') === '1') {
+        return Response.redirect(authUrl, 302);
+      }
+      return jsonResponse({ authUrl, redirectUrl, timestamp });
     }
 
     // 2. Shopee OAuth Callback -> Exchange code for access_token & save to KV
@@ -182,7 +211,7 @@ export default {
         body: {
           code,
           shop_id: Number(shopId),
-          partner_id: Number(env.SHOPEE_PARTNER_ID),
+          partner_id: Number(String(env.SHOPEE_PARTNER_ID || '').trim()),
         },
       });
       if (env.SHOPEE_KV && tokenRes.access_token) {
@@ -253,6 +282,118 @@ export default {
     if (url.pathname === '/api/shopee/events' && request.method === 'GET') {
       const raw = env.SHOPEE_KV ? await env.SHOPEE_KV.get('recent_events') : null;
       return jsonResponse({ events: raw ? JSON.parse(raw) : [] });
+    }
+
+    // 4b. Fetch orders from connected Shopee shops in KV (for SellerHub OMS sync)
+    if (url.pathname === '/api/shopee/orders' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', orders: [], events: [] }, 200);
+      }
+      const targetShop = url.searchParams.get('shop_id');
+      const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
+      const nowSec = Math.floor(Date.now() / 1000);
+      const fromSec = nowSec - 14 * 86400;
+      const fetchedOrders = [];
+      const errors = [];
+
+      for (const key of tokenKeys.keys) {
+        const shopId = key.name.replace(/^token:/, '');
+        if (targetShop && shopId !== targetShop) continue;
+        const rawTok = await env.SHOPEE_KV.get(key.name);
+        if (!rawTok) continue;
+        let tok = JSON.parse(rawTok);
+        if (!tok.access_token) continue;
+
+        let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: {
+            time_range_field: 'create_time',
+            time_from: fromSec,
+            time_to: nowSec,
+            page_size: 50,
+          },
+        });
+
+        if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token) {
+          const refreshed = await refreshShopToken(env, shopId, tok);
+          if (refreshed?.access_token) {
+            tok = refreshed;
+            listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: {
+                time_range_field: 'create_time',
+                time_from: fromSec,
+                time_to: nowSec,
+                page_size: 50,
+              },
+            });
+          } else {
+            errors.push({
+              shop_id: shopId,
+              step: 'refresh_token',
+              error: refreshed?.error || listRes.error,
+              message: `${refreshed?.message || listRes.message} — Silakan otorisasi ulang lewat /api/shopee/auth-url?open=1`,
+            });
+            continue;
+          }
+        }
+
+        if (listRes.error) {
+          errors.push({ shop_id: shopId, step: 'get_order_list', error: listRes.error, message: listRes.message });
+          continue;
+        }
+
+        const snList = (listRes.response?.order_list || []).map((o) => o.order_sn).filter(Boolean);
+        if (snList.length === 0) continue;
+
+        const detailRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: {
+            order_sn_list: snList.slice(0, 50).join(','),
+            response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount',
+          },
+        });
+
+        if (detailRes.error) {
+          errors.push({ shop_id: shopId, step: 'get_order_detail', error: detailRes.error, message: detailRes.message });
+          continue;
+        }
+
+        const orderDetails = detailRes.response?.order_list || [];
+        for (const ord of orderDetails) {
+          let trackingNumber = '';
+          if (ord.order_status === 'PROCESSED' || ord.order_status === 'SHIPPED' || ord.order_status === 'READY_TO_SHIP') {
+            const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: { order_sn: ord.order_sn },
+            }).catch(() => null);
+            trackingNumber = trRes?.response?.tracking_number || '';
+          }
+          fetchedOrders.push({
+            shop_id: shopId,
+            tracking_number: trackingNumber,
+            ...ord,
+          });
+        }
+      }
+
+      const eventsRaw = await env.SHOPEE_KV.get('recent_events');
+      const events = eventsRaw ? JSON.parse(eventsRaw) : [];
+      return jsonResponse({
+        ok: true,
+        connected_shops: tokenKeys.keys.map((k) => k.name.replace(/^token:/, '')),
+        orders: fetchedOrders,
+        events,
+        errors,
+      });
     }
 
     // 5. Signature Preview
@@ -326,22 +467,7 @@ export default {
       if (!raw) continue;
       const saved = JSON.parse(raw);
       if (!saved.refresh_token || !saved.shop_id) continue;
-
-      const refreshed = await shopeeFetch(env, '/api/v2/auth/access_token/get', {
-        method: 'POST',
-        body: {
-          refresh_token: saved.refresh_token,
-          shop_id: Number(saved.shop_id),
-          partner_id: Number(env.SHOPEE_PARTNER_ID),
-        },
-      });
-      if (refreshed.access_token) {
-        await env.SHOPEE_KV.put(key.name, JSON.stringify({
-          ...refreshed,
-          shop_id: Number(saved.shop_id),
-          saved_at: new Date().toISOString(),
-        }));
-      }
+      await refreshShopToken(env, saved.shop_id, saved);
     }
   },
 };

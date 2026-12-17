@@ -1127,7 +1127,8 @@
                 <strong>Kuota &amp; Status Akun:</strong> Paket Enterprise Aktif · Sinkronisasi Shopee Open Platform (Sandbox) &amp; Cloudflare Worker siap · Auto-Arrange (<span id="bannerAutoMode">Pickup</span>) aktif saat order masuk.
               </span>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="bannerSyncWorkerBtn">Sync Shopee (Worker)</button>
               <button type="button" class="btn btn-secondary btn-sm" id="bannerAutoRulesBtn">Aturan Drop Off / Pickup</button>
               <button type="button" class="btn btn-primary btn-sm" id="bannerSimOrderBtn">+ Simulasi Order Shopee</button>
             </div>
@@ -1521,6 +1522,7 @@
             </div>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan Konfigurasi</button>
+              <button type="button" class="btn btn-secondary" id="syncOrdersFromServiceBtn">Sync Order Shopee Sekarang</button>
               <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
               <button type="button" class="btn btn-secondary" id="testSignPreviewBtn">Uji HMAC-SHA256 Sign</button>
             </div>
@@ -2191,6 +2193,9 @@
           if (user) {
             await attachFirestoreSync(user);
             renderAll();
+            if (state.shopeeConfig?.cfWorkerUrl) {
+              syncFromCloudflareWorker(true);
+            }
           } else {
             if (unsubOrders) { unsubOrders(); unsubOrders = null; }
           }
@@ -2960,6 +2965,244 @@
       showToast(`Order baru ${ord.internalNo} masuk (${auto ? 'Otomatis diatur ' + ord.shippingMethod : 'Menunggu di New Orders'}).`);
     }
 
+    const SHOPEE_STATUS_MAP = {
+      UNPAID: 'unpaid',
+      READY_TO_SHIP: 'new',
+      PROCESSED: 'in_process',
+      RETRY_SHIP: 'to_pickup',
+      SHIPPED: 'shipped',
+      TO_CONFIRM_RECEIVE: 'completed',
+      COMPLETED: 'completed',
+      IN_CANCEL: 'cancel',
+      CANCELLED: 'cancel'
+    };
+
+    function cleanText(val, fallback = '') {
+      const s = val === undefined || val === null ? fallback : String(val);
+      return s.replace(/[<>]/g, '').trim();
+    }
+
+    function fmtShopeeTs(sec) {
+      const ms = sec ? Number(sec) * 1000 : Date.now();
+      return new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+    }
+
+    async function syncFromCloudflareWorker(silent = false) {
+      const cfBase = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+      if (!cfBase) {
+        if (!silent) {
+          showToast('Masukkan URL Cloudflare Worker dulu di menu Service.');
+          switchModule('service');
+          setTimeout(() => document.getElementById('cfWorkerBaseUrl')?.focus(), 80);
+        }
+        return;
+      }
+
+      const bannerBtn = document.getElementById('bannerSyncWorkerBtn');
+      const serviceBtn = document.getElementById('syncOrdersFromServiceBtn');
+      if (bannerBtn) { bannerBtn.disabled = true; bannerBtn.textContent = 'Menyinkronkan...'; }
+      if (serviceBtn) { serviceBtn.disabled = true; serviceBtn.textContent = 'Menyinkronkan...'; }
+
+      try {
+        let resp = await fetch(`${cfBase}/api/shopee/orders`);
+        let data = await resp.json().catch(() => ({}));
+        let workerNeedsRedeploy = false;
+
+        if (!Array.isArray(data.orders) && data.service === 'SellerHub Shopee Worker') {
+          workerNeedsRedeploy = true;
+          const evResp = await fetch(`${cfBase}/api/shopee/events`);
+          const evJson = await evResp.json().catch(() => ({}));
+          data = { ok: true, connected_shops: [], orders: [], events: evJson.events || [], errors: [] };
+        } else if (!resp.ok || data.error) {
+          throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+
+        const uid = currentUser ? currentUser.uid : 'local';
+        const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
+        if (connectedShops.length && (!state.shopeeConfig.shopId || state.shopeeConfig.shopId === '882910412')) {
+          state.shopeeConfig.shopId = String(connectedShops[0]);
+          localStorage.setItem('sellerhub_shopee_shop_id', state.shopeeConfig.shopId);
+        }
+
+        const realOrders = Array.isArray(data.orders) ? data.orders : [];
+        const events = Array.isArray(data.events) ? data.events : [];
+        const seenOrderSn = new Set();
+        const mappedList = [];
+
+        for (const ord of realOrders) {
+          const orderSn = cleanText(ord.order_sn);
+          if (!orderSn) continue;
+          seenOrderSn.add(orderSn);
+          const status = SHOPEE_STATUS_MAP[ord.order_status] || 'in_process';
+          const addr = ord.recipient_address || {};
+          const fullAddr = [addr.full_address, addr.district, addr.city, addr.state, addr.zipcode]
+            .map(v => cleanText(v))
+            .filter(Boolean)
+            .join(', ') || 'Alamat Shopee Sandbox';
+          const rawCarrier = cleanText(ord.shipping_carrier);
+          const courier = rawCarrier
+            ? (rawCarrier.startsWith('Shopee') ? rawCarrier : `Shopee-ID-${rawCarrier}`)
+            : 'Shopee-ID-SPX';
+          const items = Array.isArray(ord.item_list) && ord.item_list.length
+            ? ord.item_list.map(it => ({
+                sku: cleanText(it.item_sku || it.model_sku || it.item_id || 'SHOPEE-SKU'),
+                name: cleanText(it.item_name || 'Produk Shopee Sandbox'),
+                variation: cleanText(it.model_name || '-'),
+                qty: Math.max(1, Number(it.model_quantity_purchased || 1)),
+                unitPrice: Number(it.model_discounted_price || it.model_original_price || 0)
+              }))
+            : [{
+                sku: 'SHOPEE-ORDER',
+                name: `Pesanan Shopee #${orderSn}`,
+                variation: '-',
+                qty: 1,
+                unitPrice: Number(ord.total_amount || 0)
+              }];
+          const isCod = Boolean(ord.cod) || String(ord.payment_method || '').toUpperCase().includes('COD');
+          const createTs = (Number(ord.create_time) || Math.floor(Date.now() / 1000)) * 1000;
+
+          mappedList.push({
+            id: `shopee_${orderSn.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+            userId: uid,
+            internalNo: `#SHP${orderSn.slice(-6)}`,
+            orderSn,
+            marketplace: 'Shopee',
+            storeName: `Shopee: Shop #${cleanText(ord.shop_id || state.shopeeConfig.shopId || 'Sandbox')}`,
+            status,
+            buyerUsername: cleanText(ord.buyer_username || 'shopee_buyer'),
+            recipientMasked: cleanText(addr.name || ord.buyer_username || 'Shopee Buyer'),
+            province: cleanText(addr.state || addr.city || 'Indonesia'),
+            country: 'Indonesia',
+            address: fullAddr,
+            courier,
+            shippingMethod: ord.tracking_number || status === 'in_process' || status === 'shipped' ? 'pickup' : '',
+            trackingNumber: cleanText(ord.tracking_number || ''),
+            paymentMethod: isCod ? 'COD' : 'Prepaid',
+            warehouse: 'Default Warehouse',
+            labelPrinted: false,
+            pickListPrinted: false,
+            marked: false,
+            preOrder: false,
+            note: cleanText(ord.note || ''),
+            riskBuyer: 'low',
+            priorityDelivery: false,
+            createdAt: fmtShopeeTs(ord.create_time),
+            expireNote: status === 'new' ? 'Menunggu atur pengiriman' : '',
+            paidAt: ord.pay_time ? fmtShopeeTs(ord.pay_time) : (status === 'unpaid' ? 'Unpaid' : fmtShopeeTs(ord.create_time)),
+            createdTs: createTs,
+            items
+          });
+        }
+
+        let webhookOnlyCount = 0;
+        for (const ev of events) {
+          if (ev.code !== 3 || !ev.data?.ordersn) continue;
+          const orderSn = cleanText(ev.data.ordersn);
+          if (!orderSn || seenOrderSn.has(orderSn)) continue;
+          seenOrderSn.add(orderSn);
+          webhookOnlyCount++;
+          const status = SHOPEE_STATUS_MAP[ev.data.status] || 'new';
+          const isPushTest = orderSn === '2501080NKAMXA8';
+          const evTs = ev.data.update_time ? Number(ev.data.update_time) * 1000 : Date.parse(ev.receivedAt || '') || Date.now();
+          mappedList.push({
+            id: `shopee_${orderSn.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+            userId: uid,
+            internalNo: `#SHP${orderSn.slice(-6)}`,
+            orderSn,
+            marketplace: 'Shopee',
+            storeName: `Shopee: Shop #${cleanText(ev.shop_id || 'Webhook')}`,
+            status,
+            buyerUsername: isPushTest ? 'shopee_push_test' : 'shopee_webhook_buyer',
+            recipientMasked: isPushTest ? 'Push Test Data' : 'Webhook Order',
+            province: 'Indonesia',
+            country: 'Indonesia',
+            address: isPushTest ? 'Data uji coba dari Shopee Push Mechanism' : 'Sinkron dari Shopee Webhook Event',
+            courier: 'Shopee-ID-SPX',
+            shippingMethod: ev.autoArrangeResult?.arranged ? (ev.autoArrangeResult.method || 'pickup') : '',
+            trackingNumber: '',
+            paymentMethod: 'Prepaid',
+            warehouse: 'Default Warehouse',
+            labelPrinted: false,
+            pickListPrinted: false,
+            marked: false,
+            preOrder: false,
+            note: isPushTest ? 'Push Test Data (Shopee Console)' : `Webhook status: ${cleanText(ev.data.status || '')}`,
+            riskBuyer: 'low',
+            priorityDelivery: false,
+            createdAt: fmtShopeeTs(Math.floor(evTs / 1000)),
+            expireNote: 'Dari Webhook Worker',
+            paidAt: status === 'unpaid' ? 'Unpaid' : fmtShopeeTs(Math.floor(evTs / 1000)),
+            createdTs: evTs,
+            items: [{
+              sku: isPushTest ? 'PUSH-TEST' : 'SHOPEE-WH',
+              name: isPushTest ? 'Shopee Webhook Test Event' : `Order Webhook #${orderSn}`,
+              variation: cleanText(ev.data.status || '-'),
+              qty: 1,
+              unitPrice: 0
+            }]
+          });
+        }
+
+        let addedCount = 0;
+        let updatedCount = 0;
+        for (const mapped of mappedList) {
+          const idx = state.orders.findIndex(o => o.orderSn === mapped.orderSn || o.id === mapped.id);
+          let target = mapped;
+          if (idx >= 0) {
+            target = {
+              ...state.orders[idx],
+              ...mapped,
+              labelPrinted: state.orders[idx].labelPrinted,
+              pickListPrinted: state.orders[idx].pickListPrinted,
+              marked: state.orders[idx].marked
+            };
+            state.orders[idx] = target;
+            updatedCount++;
+          } else {
+            state.orders.unshift(mapped);
+            addedCount++;
+          }
+          await persistOrderToFirestore(target);
+        }
+
+        if (mappedList.length > 0) {
+          saveLocalState();
+          renderAll();
+        }
+
+        const outEl = document.getElementById('apiConsoleOutput');
+        if (outEl && activeModule === 'service') {
+          outEl.style.display = 'block';
+          outEl.textContent = JSON.stringify({
+            workerNeedsRedeploy,
+            connected_shops: connectedShops,
+            real_orders_count: realOrders.length,
+            webhook_events_count: events.length,
+            errors: data.errors || []
+          }, null, 2);
+        }
+
+        if (!silent) {
+          if (workerNeedsRedeploy) {
+            showToast(`Worker masih versi lama (${webhookOnlyCount} webhook event disinkron). Deploy ulang cloudflare/worker.js untuk menarik daftar order penuh.`);
+          } else if (realOrders.length > 0) {
+            showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui).`);
+          } else if (webhookOnlyCount > 0) {
+            showToast(`Sinkron ${webhookOnlyCount} webhook event. Order Sandbox toko #${connectedShops.join(', ') || state.shopeeConfig.shopId} masih kosong.`);
+          } else if (Array.isArray(data.errors) && data.errors.length) {
+            showToast(`Worker merespons error Shopee: ${data.errors[0].error || data.errors[0].message}`);
+          } else {
+            showToast(`Worker terhubung (Toko: ${connectedShops.join(', ') || '-'}). Belum ada order baru di Shopee Sandbox.`);
+          }
+        }
+      } catch (err) {
+        if (!silent) showToast(`Gagal sinkron Worker: ${err.message}`);
+      } finally {
+        if (bannerBtn) { bannerBtn.disabled = false; bannerBtn.textContent = 'Sync Shopee (Worker)'; }
+        if (serviceBtn) { serviceBtn.disabled = false; serviceBtn.textContent = 'Sync Order Shopee Sekarang'; }
+      }
+    }
+
     function switchModule(mod) {
       activeModule = mod;
       document.querySelectorAll('.top-menu-btn').forEach(b => b.classList.toggle('active', b.dataset.module === mod));
@@ -3382,6 +3625,8 @@
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
 
+    document.getElementById('bannerSyncWorkerBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
+    document.getElementById('syncOrdersFromServiceBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
     document.getElementById('bannerSimOrderBtn').addEventListener('click', simulateIncomingOrder);
     document.getElementById('notifSimulateBtn').addEventListener('click', () => { closeAllDropdowns(); simulateIncomingOrder(); });
     document.getElementById('printAllSkuSummaryBtn').addEventListener('click', () => printOrders(state.orders, 'picklist'));
@@ -3474,6 +3719,7 @@
       localStorage.setItem('sellerhub_shopee_shop_id', shopId);
       if (partnerKey) localStorage.setItem('sellerhub_shopee_partner_key', partnerKey);
       showToast('Konfigurasi Shopee & Cloudflare Worker disimpan.');
+      if (cfUrl) syncFromCloudflareWorker(false);
     });
 
     document.getElementById('testCfWorkerBtn').addEventListener('click', async () => {
