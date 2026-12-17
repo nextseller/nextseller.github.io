@@ -2271,6 +2271,7 @@
       try {
         const clean = {
           userId: currentUser.uid,
+          shopId: order.shopId ? String(order.shopId) : '',
           orderSn: String(order.orderSn),
           internalNo: String(order.internalNo || ''),
           marketplace: String(order.marketplace || 'Shopee'),
@@ -2704,7 +2705,7 @@
       });
 
       tbody.querySelectorAll('[data-row-act]').forEach((btn) => {
-        btn.addEventListener('click', () => handleSingleRowAction(btn.dataset.act, btn.dataset.id));
+        btn.addEventListener('click', () => handleSingleRowAction(btn.dataset.rowAct, btn.dataset.id));
       });
     }
 
@@ -2725,29 +2726,79 @@
       if (action === 'print-label') return printOrders(targets, 'label');
       if (action === 'print-invoice') return printOrders(targets, 'invoice');
 
+      const cfBase = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+      let updatedCount = 0;
+      let failedErrors = [];
+
       for (const ord of targets) {
         if (action === 'pack') {
-          ord.status = 'in_process';
-          ord.shippingMethod = ord.shippingMethod || state.automation.defaultMethod;
-          if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+          const isRealShopee = String(ord.id || '').startsWith('shopee_') || Boolean(ord.shopId);
+          if (isRealShopee) {
+            if (!cfBase) {
+              failedErrors.push(`${ord.orderSn}: URL Cloudflare Worker belum diisi di menu Service.`);
+              continue;
+            }
+            const inferredShop = ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig.shopId;
+            try {
+              showToast(`Mengatur pengiriman Shopee untuk ${ord.orderSn}...`);
+              const shipResp = await fetch(`${cfBase}/api/shopee/ship-order`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  shopId: inferredShop,
+                  orderSn: ord.orderSn,
+                  shippingMethod: state.automation.defaultMethod || 'pickup'
+                })
+              });
+              const shipData = await shipResp.json().catch(() => ({}));
+              if (shipData.service === 'SellerHub Shopee Worker' && shipData.ok === undefined) {
+                failedErrors.push('Worker belum di-deploy ulang dengan versi terbaru (/api/shopee/ship-order belum ada).');
+                continue;
+              }
+              if (!shipResp.ok || !shipData.arranged) {
+                const reason = shipData.shopee_response?.message || shipData.shopee_response?.error || shipData.reason || shipData.error || 'Gagal ship_order';
+                failedErrors.push(`${ord.orderSn}: ${reason}`);
+                continue;
+              }
+              ord.status = 'in_process';
+              ord.shippingMethod = shipData.method || state.automation.defaultMethod || 'pickup';
+              if (shipData.tracking_number) ord.trackingNumber = shipData.tracking_number;
+              ord.expireNote = '';
+              updatedCount++;
+            } catch (err) {
+              failedErrors.push(`${ord.orderSn}: ${err.message}`);
+              continue;
+            }
+          } else {
+            ord.status = 'in_process';
+            ord.shippingMethod = ord.shippingMethod || state.automation.defaultMethod;
+            if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+            updatedCount++;
+          }
         } else if (action === 'ship') {
           ord.status = 'shipped';
           if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+          updatedCount++;
         } else if (action === 'complete') {
           ord.status = 'completed';
+          updatedCount++;
         } else if (action === 'accept-cancel') {
           ord.status = 'voided';
           ord.cancelPending = false;
+          updatedCount++;
         } else if (action === 'refuse-cancel') {
           ord.status = 'in_process';
           ord.cancelPending = false;
+          updatedCount++;
         } else if (action === 'mark-paid') {
           ord.status = 'in_process';
           ord.shippingMethod = state.automation.defaultMethod;
           ord.paidAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
           if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+          updatedCount++;
         } else if (action === 'restore') {
           ord.status = 'in_process';
+          updatedCount++;
         } else if (action === 'remind-unpaid') {
           showToast(`Pengingat pembayaran dikirim ke ${targets.length} pembeli Unpaid.`);
           return;
@@ -2758,7 +2809,13 @@
       saveLocalState();
       selectedOrderIds.clear();
       renderAll();
-      showToast(`${targets.length} pesanan berhasil diperbarui (${action}).`);
+      if (failedErrors.length > 0 && updatedCount === 0) {
+        showToast(`Gagal atur pengiriman Shopee: ${failedErrors[0]}`);
+      } else if (failedErrors.length > 0) {
+        showToast(`${updatedCount} berhasil, ${failedErrors.length} gagal (${failedErrors[0]})`);
+      } else {
+        showToast(`${updatedCount} pesanan berhasil diperbarui (${action}).`);
+      }
     }
 
     async function handleSingleRowAction(act, id) {
@@ -3064,6 +3121,7 @@
           mappedList.push({
             id: `shopee_${orderSn.replace(/[^a-zA-Z0-9_-]/g, '')}`,
             userId: uid,
+            shopId: cleanText(ord.shop_id || state.shopeeConfig.shopId || ''),
             internalNo: `#SHP${orderSn.slice(-6)}`,
             orderSn,
             marketplace: 'Shopee',

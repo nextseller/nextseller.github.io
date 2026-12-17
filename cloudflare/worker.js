@@ -99,41 +99,56 @@ async function refreshShopToken(env, shopId, saved) {
   return { error: refreshed?.error || 'refresh_failed', message: refreshed?.message || 'Gagal refresh token' };
 }
 
-async function autoArrangeOrder(env, shopId, orderSn) {
+async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null) {
   if (!env.SHOPEE_KV) {
-    return { skipped: true, reason: 'SHOPEE_KV binding not configured yet' };
+    return { arranged: false, skipped: true, reason: 'SHOPEE_KV binding not configured yet' };
   }
   const tokenRaw = await env.SHOPEE_KV.get(`token:${shopId}`);
   if (!tokenRaw) {
-    return { skipped: true, reason: `No OAuth token stored for shop ${shopId}` };
+    return { arranged: false, skipped: true, reason: `No OAuth token stored for shop ${shopId}` };
   }
-  const tokenData = JSON.parse(tokenRaw);
-  const accessToken = tokenData.access_token;
+  let tokenData = JSON.parse(tokenRaw);
+  let accessToken = tokenData.access_token;
 
   // 1. Fetch shipping parameter (valid pickup addresses & time slots, or dropoff support)
-  const paramRes = await shopeeFetch(
-    env,
-    '/api/v2/logistics/get_shipping_parameter',
-    { method: 'GET', accessToken, shopId }
-  );
-
-  // Note: get_shipping_parameter requires order_sn query param in v2
-  const host = getShopeeHost(env);
-  const apiPath = '/api/v2/logistics/get_shipping_parameter';
-  const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath, accessToken, shopId);
-  const q = new URLSearchParams({
-    partner_id: partnerId,
-    timestamp: String(timestamp),
-    sign,
-    access_token: accessToken,
-    shop_id: String(shopId),
-    order_sn: orderSn,
+  let paramResp = await shopeeFetch(env, '/api/v2/logistics/get_shipping_parameter', {
+    method: 'GET',
+    accessToken,
+    shopId,
+    query: { order_sn: orderSn },
   });
-  const paramResp = await fetch(`${host}${apiPath}?${q.toString()}`).then((r) => r.json()).catch(() => paramRes);
 
-  const preferredMethod = env.DEFAULT_SHIPPING_METHOD === 'dropoff' ? 'dropoff' : 'pickup';
+  if (paramResp?.error && /token|auth/i.test(String(paramResp.error)) && tokenData.refresh_token) {
+    const refreshed = await refreshShopToken(env, shopId, tokenData);
+    if (refreshed?.access_token) {
+      tokenData = refreshed;
+      accessToken = refreshed.access_token;
+      paramResp = await shopeeFetch(env, '/api/v2/logistics/get_shipping_parameter', {
+        method: 'GET',
+        accessToken,
+        shopId,
+        query: { order_sn: orderSn },
+      });
+    }
+  }
+
+  if (paramResp?.error) {
+    return {
+      arranged: false,
+      step: 'get_shipping_parameter',
+      reason: paramResp.message || paramResp.error,
+      shopee_response: paramResp,
+    };
+  }
+
+  const preferredMethod = preferredOverride === 'dropoff'
+    ? 'dropoff'
+    : preferredOverride === 'pickup'
+      ? 'pickup'
+      : (env.DEFAULT_SHIPPING_METHOD === 'dropoff' ? 'dropoff' : 'pickup');
+
   const info = paramResp?.response || {};
-  let shipBody = { order_sn: orderSn };
+  const shipBody = { order_sn: orderSn };
 
   if (preferredMethod === 'pickup' && info.pickup?.address_list?.length) {
     const addr = info.pickup.address_list[0];
@@ -142,8 +157,9 @@ async function autoArrangeOrder(env, shopId, orderSn) {
       address_id: addr.address_id,
       ...(slot?.pickup_time_id ? { pickup_time_id: slot.pickup_time_id } : {}),
     };
-  } else if (info.dropoff) {
-    shipBody.dropoff = {};
+  } else if (preferredMethod === 'dropoff' && info.dropoff) {
+    const branchId = info.dropoff?.branch_list?.[0]?.branch_id;
+    shipBody.dropoff = branchId ? { branch_id: branchId } : {};
   } else if (info.pickup?.address_list?.length) {
     const addr = info.pickup.address_list[0];
     const slot = addr.time_slot_list?.[0];
@@ -151,6 +167,11 @@ async function autoArrangeOrder(env, shopId, orderSn) {
       address_id: addr.address_id,
       ...(slot?.pickup_time_id ? { pickup_time_id: slot.pickup_time_id } : {}),
     };
+  } else if (info.dropoff) {
+    const branchId = info.dropoff?.branch_list?.[0]?.branch_id;
+    shipBody.dropoff = branchId ? { branch_id: branchId } : {};
+  } else {
+    shipBody.dropoff = {};
   }
 
   // 2. Call ship_order immediately
@@ -161,9 +182,21 @@ async function autoArrangeOrder(env, shopId, orderSn) {
     body: shipBody,
   });
 
+  let trackingNumber = '';
+  if (!shipRes.error) {
+    const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+      method: 'GET',
+      accessToken,
+      shopId,
+      query: { order_sn: orderSn },
+    }).catch(() => null);
+    trackingNumber = trRes?.response?.tracking_number || '';
+  }
+
   return {
     arranged: !shipRes.error,
     method: shipBody.pickup ? 'pickup' : 'dropoff',
+    tracking_number: trackingNumber,
     request: shipBody,
     shopee_response: shipRes,
   };
@@ -394,6 +427,31 @@ export default {
         events,
         errors,
       });
+    }
+
+    // 4c. Arrange Shopee Shipment (Pack -> ship_order)
+    if (url.pathname === '/api/shopee/ship-order' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const orderSn = String(body.orderSn || body.order_sn || '').trim();
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      const shippingMethod = body.shippingMethod === 'dropoff' ? 'dropoff' : body.shippingMethod === 'pickup' ? 'pickup' : null;
+      if (!orderSn) {
+        return jsonResponse({ ok: false, error: 'orderSn wajib diisi.' }, 400);
+      }
+      if (!shopId) {
+        const tokenKeys = await env.SHOPEE_KV.list({ prefix: 'token:' });
+        if (tokenKeys.keys.length > 0) {
+          shopId = tokenKeys.keys[0].name.replace(/^token:/, '');
+        }
+      }
+      if (!shopId) {
+        return jsonResponse({ ok: false, error: 'shopId tidak ditemukan di KV.' }, 400);
+      }
+      const result = await autoArrangeOrder(env, shopId, orderSn, shippingMethod);
+      return jsonResponse({ ok: Boolean(result.arranged), shop_id: shopId, order_sn: orderSn, ...result });
     }
 
     // 5. Signature Preview
