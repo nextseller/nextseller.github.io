@@ -367,7 +367,250 @@ async function runRecurringFlashSalesForShop(env, shopId) {
   return { ok: true, created };
 }
 
+// --- Native Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256) on Cloudflare Workers ---
+// Zero npm dependencies: runs 24/7 using Web Crypto API & SHOPEE_KV.
+const PUSH_VAPID_KV_KEY = 'push:vapid_keys:v1';
+const PUSH_SUBS_KV_KEY = 'push:subs:v1';
+
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) binary += String.fromCharCode(arr[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(str) {
+  const clean = String(str || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+  const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function concatBytes(...arrays) {
+  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+function uint32Be(n) {
+  return new Uint8Array([
+    (n >>> 24) & 0xff,
+    (n >>> 16) & 0xff,
+    (n >>> 8) & 0xff,
+    n & 0xff,
+  ]);
+}
+
+async function hkdfSha256(ikmBytes, saltBytes, infoBytes, lengthBits) {
+  const key = await crypto.subtle.importKey('raw', ikmBytes, { name: 'HKDF' }, false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: infoBytes },
+    key,
+    lengthBits
+  );
+  return new Uint8Array(bits);
+}
+
+async function getOrCreateVapidKeys(env) {
+  const subject = String(env.VAPID_SUBJECT || 'mailto:admin@nextseller.app').trim();
+  const envPub = String(env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = String(env.VAPID_PRIVATE_KEY || '').trim();
+
+  if (envPub && envPriv) {
+    const pubBytes = base64UrlToBytes(envPub);
+    if (pubBytes.length === 65 && pubBytes[0] === 0x04) {
+      const x = bytesToBase64Url(pubBytes.slice(1, 33));
+      const y = bytesToBase64Url(pubBytes.slice(33, 65));
+      const privateJwk = { kty: 'EC', crv: 'P-256', x, y, d: envPriv, ext: true };
+      // Quick validation that the JWK imports cleanly for ECDSA P-256 signing
+      await crypto.subtle.importKey('jwk', privateJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+      return { publicKeyB64: envPub, privateJwk, subject, source: 'env' };
+    }
+  }
+
+  if (!env.SHOPEE_KV) {
+    throw new Error('SHOPEE_KV belum terpasang di Cloudflare Worker.');
+  }
+
+  const stored = safeJsonParse(await env.SHOPEE_KV.get(PUSH_VAPID_KV_KEY).catch(() => null), null);
+  if (stored?.publicKeyB64 && stored?.privateJwk?.d) {
+    return {
+      publicKeyB64: String(stored.publicKeyB64),
+      privateJwk: stored.privateJwk,
+      subject,
+      source: 'kv',
+    };
+  }
+
+  const pair = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const publicKeyB64 = bytesToBase64Url(rawPub);
+  const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  await env.SHOPEE_KV.put(
+    PUSH_VAPID_KV_KEY,
+    JSON.stringify({ publicKeyB64, privateJwk, createdAt: new Date().toISOString() })
+  );
+  return { publicKeyB64, privateJwk, subject, source: 'kv' };
+}
+
+async function buildVapidAuthHeader(endpoint, vapidKeys) {
+  const enc = new TextEncoder();
+  const origin = new URL(endpoint).origin;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const headerB64 = bytesToBase64Url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify({ aud: origin, exp, sub: vapidKeys.subject })));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    vapidKeys.privateJwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(signingInput));
+  const jwt = `${signingInput}.${bytesToBase64Url(new Uint8Array(sig))}`;
+  return `vapid t=${jwt}, k=${vapidKeys.publicKeyB64}`;
+}
+
+async function encryptWebPushPayload(payloadString, subscription) {
+  const enc = new TextEncoder();
+  const uaPubBytes = base64UrlToBytes(subscription?.keys?.p256dh || '');
+  const authSecret = base64UrlToBytes(subscription?.keys?.auth || '');
+  if (uaPubBytes.length !== 65 || uaPubBytes[0] !== 0x04) {
+    throw new Error('Subscription p256dh key tidak valid.');
+  }
+  if (authSecret.length !== 16) {
+    throw new Error('Subscription auth secret tidak valid.');
+  }
+
+  const uaPubKey = await crypto.subtle.importKey(
+    'raw',
+    uaPubBytes,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+  const asKeyPair = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits']
+  );
+  const asPubBytes = new Uint8Array(await crypto.subtle.exportKey('raw', asKeyPair.publicKey));
+  const sharedSecret = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: 'ECDH', public: uaPubKey }, asKeyPair.privateKey, 256)
+  );
+
+  // RFC 8291 §3.3 & §3.4
+  const keyInfo = concatBytes(enc.encode('WebPush: info\0'), uaPubBytes, asPubBytes);
+  const ikm = await hkdfSha256(sharedSecret, authSecret, keyInfo, 256);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cekBytes = await hkdfSha256(ikm, salt, enc.encode('Content-Encoding: aes128gcm\0'), 128);
+  const nonceBytes = await hkdfSha256(ikm, salt, enc.encode('Content-Encoding: nonce\0'), 96);
+
+  const plainBytes = enc.encode(payloadString);
+  const paddedPlain = concatBytes(plainBytes, new Uint8Array([0x02]));
+  const cekKey = await crypto.subtle.importKey('raw', cekBytes, { name: 'AES-GCM' }, false, ['encrypt']);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonceBytes, tagLength: 128 }, cekKey, paddedPlain)
+  );
+
+  // RFC 8188 §2.1 header: salt(16) || rs(4) || idlen(1) || keyid(65) || ciphertext
+  return concatBytes(salt, uint32Be(4096), new Uint8Array([asPubBytes.length]), asPubBytes, ciphertext);
+}
+
+async function loadPushSubs(env) {
+  if (!env.SHOPEE_KV) return [];
+  const raw = await env.SHOPEE_KV.get(PUSH_SUBS_KV_KEY).catch(() => null);
+  const list = safeJsonParse(raw, []);
+  return Array.isArray(list) ? list : [];
+}
+
+async function savePushSubs(env, list) {
+  if (!env.SHOPEE_KV) return;
+  await env.SHOPEE_KV.put(PUSH_SUBS_KV_KEY, JSON.stringify(list.slice(0, 50)));
+}
+
+async function sendPushViaWorker(env, payloadObj, uidFilter = '') {
+  if (!env.SHOPEE_KV) return { sent: 0, total: 0, removed: 0, failures: [], error: 'SHOPEE_KV belum terpasang.' };
+  const allSubs = await loadPushSubs(env);
+  if (allSubs.length === 0) return { sent: 0, total: 0, removed: 0, failures: [] };
+
+  const cleanUid = String(uidFilter || '').trim();
+  const matched = cleanUid ? allSubs.filter((s) => s.uid === cleanUid) : [];
+  const targets = matched.length > 0 ? matched : allSubs;
+
+  const vapidKeys = await getOrCreateVapidKeys(env);
+  const safePayload = JSON.stringify({
+    title: String(payloadObj?.title || 'NextSeller OMS').slice(0, 120),
+    body: String(payloadObj?.body || '').slice(0, 600),
+    url: String(payloadObj?.url || '/m/orders').slice(0, 300),
+    tag: String(payloadObj?.tag || 'nextseller-event').slice(0, 80),
+  });
+
+  let sent = 0;
+  const expiredEndpoints = new Set();
+  const failures = [];
+
+  await Promise.allSettled(
+    targets.map(async (item) => {
+      const sub = item?.subscription;
+      if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+        if (sub?.endpoint) expiredEndpoints.add(sub.endpoint);
+        return;
+      }
+      try {
+        const bodyBytes = await encryptWebPushPayload(safePayload, sub);
+        const authHeader = await buildVapidAuthHeader(sub.endpoint, vapidKeys);
+        const resp = await fetch(sub.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Encoding': 'aes128gcm',
+            'TTL': '86400',
+            'Urgency': 'high',
+            'Authorization': authHeader,
+          },
+          body: bodyBytes,
+        });
+        if (resp.status >= 200 && resp.status < 300) {
+          sent++;
+        } else if (resp.status === 404 || resp.status === 410) {
+          expiredEndpoints.add(sub.endpoint);
+        } else {
+          const errText = await resp.text().catch(() => '');
+          failures.push({ status: resp.status, error: errText.slice(0, 160) });
+        }
+      } catch (err) {
+        failures.push({ status: 0, error: String(err?.message || err).slice(0, 160) });
+      }
+    })
+  );
+
+  if (expiredEndpoints.size > 0) {
+    const nextSubs = allSubs.filter((s) => !expiredEndpoints.has(s?.subscription?.endpoint));
+    await savePushSubs(env, nextSubs).catch(() => null);
+  }
+
+  return { sent, total: targets.length, removed: expiredEndpoints.size, failures };
+}
+
 async function notifyPushRelay(env, title, body, urlPath = '/m/orders', tag = 'shopee-event') {
+  try {
+    await sendPushViaWorker(env, { title, body, url: urlPath, tag });
+  } catch {}
+  // Optional legacy relay fallback if PUSH_RELAY_URL is still configured
   const relayUrl = String(env.PUSH_RELAY_URL || '').trim().replace(/\/+$/, '');
   if (!relayUrl) return;
   try {
@@ -3099,6 +3342,111 @@ export default {
             : (aiErr?.message || 'Gagal menghubungi Gemini API dari Worker.'),
         }, isAbort ? 504 : 502);
       }
+    }
+
+    // 7. Native Web Push Endpoints (24/7 on Cloudflare Worker + SHOPEE_KV — no PUSH_RELAY_URL needed)
+    if (url.pathname === '/api/push/public-key' && request.method === 'GET') {
+      try {
+        const keys = await getOrCreateVapidKeys(env);
+        return jsonResponse({ ok: true, publicKey: keys.publicKeyB64, source: keys.source, engine: 'cloudflare-worker' });
+      } catch (pushErr) {
+        return jsonResponse({ ok: false, error: pushErr?.message || 'Gagal menyiapkan VAPID key di Worker.' }, 500);
+      }
+    }
+
+    if (url.pathname === '/api/push/status' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Cloudflare Worker.', count: 0 }, 400);
+      }
+      const subs = await loadPushSubs(env);
+      const uid = String(url.searchParams.get('uid') || '').trim();
+      const matchedCount = uid ? subs.filter((s) => s.uid === uid).length : subs.length;
+      return jsonResponse({ ok: true, count: subs.length, matchedCount, engine: 'cloudflare-worker' });
+    }
+
+    if (url.pathname === '/api/push/subscribe' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Cloudflare Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const sub = body?.subscription;
+      if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+        return jsonResponse({ ok: false, error: 'Data subscription Web Push tidak lengkap.' }, 400);
+      }
+      const uid = String(body?.uid || '').trim().slice(0, 128);
+      const userAgent = String(request.headers.get('User-Agent') || '').slice(0, 180);
+      const list = await loadPushSubs(env);
+      const next = list.filter((s) => s?.subscription?.endpoint !== sub.endpoint);
+      next.unshift({
+        uid,
+        subscription: {
+          endpoint: String(sub.endpoint),
+          expirationTime: sub.expirationTime ?? null,
+          keys: {
+            p256dh: String(sub.keys.p256dh),
+            auth: String(sub.keys.auth),
+          },
+        },
+        userAgent,
+        updatedAt: new Date().toISOString(),
+      });
+      await savePushSubs(env, next);
+      return jsonResponse({ ok: true, total: Math.min(next.length, 50), engine: 'cloudflare-worker' });
+    }
+
+    if (url.pathname === '/api/push/unsubscribe' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Cloudflare Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const endpoint = String(body?.endpoint || '').trim();
+      const list = await loadPushSubs(env);
+      const next = endpoint ? list.filter((s) => s?.subscription?.endpoint !== endpoint) : list;
+      if (next.length !== list.length) {
+        await savePushSubs(env, next);
+      }
+      return jsonResponse({ ok: true, total: next.length, engine: 'cloudflare-worker' });
+    }
+
+    if (url.pathname === '/api/push/test' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Cloudflare Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const uid = String(body?.uid || '').trim().slice(0, 128);
+      const result = await sendPushViaWorker(
+        env,
+        {
+          title: body?.title || 'NextSeller OMS',
+          body: body?.body || 'Tes push notifikasi 24/7 dari Cloudflare Worker berhasil!',
+          url: body?.url || '/m/orders',
+          tag: 'nextseller-test',
+        },
+        uid
+      );
+      if (result.total === 0) {
+        return jsonResponse({ ok: false, error: 'Belum ada perangkat yang terdaftar. Aktifkan toggle Push Notifikasi terlebih dahulu.', ...result }, 404);
+      }
+      return jsonResponse({ ok: result.sent > 0, engine: 'cloudflare-worker', ...result }, result.sent > 0 ? 200 : 502);
+    }
+
+    if (url.pathname === '/api/push/send' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Cloudflare Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const uid = String(body?.uid || '').trim().slice(0, 128);
+      const result = await sendPushViaWorker(
+        env,
+        {
+          title: body?.title || 'NextSeller OMS',
+          body: body?.body || '',
+          url: body?.url || '/m/orders',
+          tag: body?.tag || 'nextseller-event',
+        },
+        uid
+      );
+      return jsonResponse({ ok: result.sent > 0 || result.total === 0, engine: 'cloudflare-worker', ...result });
     }
 
     return jsonResponse({ service: 'SellerHub Shopee Worker', status: 'running' });

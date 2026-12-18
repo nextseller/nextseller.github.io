@@ -6618,15 +6618,42 @@ async function getSwRegistration() {
   }
 }
 
-async function getPushPublicKey() {
-  if (runtimeVapidPublicKey) return runtimeVapidPublicKey;
+let cachedPushVapid = { base: '', key: '' };
+
+function getPushApiBase() {
+  return getEffectiveWorkerUrl() || getApiBase() || '';
+}
+
+function uint8ArraysEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+async function getPushPublicKey(forceRefresh = false) {
+  const base = getPushApiBase();
+  if (!forceRefresh && cachedPushVapid.base === base && cachedPushVapid.key) {
+    return cachedPushVapid.key;
+  }
+  if (!base && runtimeVapidPublicKey && !forceRefresh) {
+    cachedPushVapid = { base: '', key: runtimeVapidPublicKey };
+    return runtimeVapidPublicKey;
+  }
   try {
-    const resp = await fetch('/api/push/public-key');
-    if (!resp.ok) return '';
-    const data = await resp.json().catch(() => ({}));
-    if (data?.publicKey) runtimeVapidPublicKey = String(data.publicKey).trim();
+    const resp = await fetch(`${base}/api/push/public-key`);
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      if (data?.publicKey) {
+        const key = String(data.publicKey).trim();
+        cachedPushVapid = { base, key };
+        if (!base) runtimeVapidPublicKey = key;
+        return key;
+      }
+    }
   } catch {}
-  return runtimeVapidPublicKey;
+  return !base ? runtimeVapidPublicKey : '';
 }
 
 async function refreshPwaAndPushUI() {
@@ -6669,10 +6696,15 @@ async function refreshPwaAndPushUI() {
   try {
     const reg = await getSwRegistration();
     const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const usingCf = Boolean(getEffectiveWorkerUrl());
     pushToggle.checked = Boolean(sub);
     pushText.textContent = sub
-      ? 'Aktif — notifikasi pesanan, chat, & retur masuk meski aplikasi tertutup.'
-      : 'Belum aktif di perangkat ini.';
+      ? (usingCf
+          ? 'Aktif (Cloudflare 24/7) — notifikasi pesanan, chat, & retur masuk meski aplikasi tertutup.'
+          : 'Aktif — notifikasi pesanan, chat, & retur masuk meski aplikasi tertutup.')
+      : (usingCf
+          ? 'Belum aktif di perangkat ini (siap terhubung ke Cloudflare Worker 24/7).'
+          : 'Belum aktif di perangkat ini.');
   } catch {
     pushText.textContent = 'Status notifikasi belum dapat diperiksa.';
   }
@@ -6708,6 +6740,7 @@ onId('pwaInstallAppBtn', 'click', async () => {
 onId('pushNotifToggle', 'change', async (e) => {
   const wantOn = Boolean(e.target.checked);
   const pushText = document.getElementById('pushNotifStatusText');
+  const pushBase = getPushApiBase();
   try {
     const reg = await getSwRegistration();
     if (!reg || !('PushManager' in window)) {
@@ -6721,26 +6754,46 @@ onId('pushNotifToggle', 'change', async (e) => {
         if (pushText) pushText.textContent = 'Izin notifikasi ditolak di pengaturan browser.';
         return showToast('Izin notifikasi diperlukan untuk push background.');
       }
-      const pubKey = await getPushPublicKey();
+      const pubKey = await getPushPublicKey(true);
       if (!pubKey) {
         e.target.checked = false;
-        return showToast('VAPID public key server belum tersedia.');
+        return showToast(
+          pushBase
+            ? 'VAPID public key Cloudflare Worker belum tersedia. Pastikan Worker sudah di-deploy ulang & SHOPEE_KV terpasang.'
+            : 'VAPID public key server belum tersedia.'
+        );
       }
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(pubKey)
-      });
-      const resp = await fetch('/api/push/subscribe', {
+      const targetAppServerKey = urlBase64ToUint8Array(pubKey);
+      let sub = await reg.pushManager.getSubscription();
+      if (sub?.options?.applicationServerKey) {
+        const existingKey = new Uint8Array(sub.options.applicationServerKey);
+        if (!uint8ArraysEqual(existingKey, targetAppServerKey)) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: targetAppServerKey
+        });
+      }
+      const resp = await fetch(`${pushBase}/api/push/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ subscription: sub.toJSON(), uid: currentUser?.uid || '' })
       });
-      if (!resp.ok) throw new Error('Gagal menyimpan langganan push ke server.');
-      showToast('Push notifikasi HP berhasil diaktifkan!');
+      const subData = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(subData?.error || 'Gagal menyimpan langganan push.');
+      showToast(
+        pushBase
+          ? 'Push notifikasi HP aktif via Cloudflare Worker 24/7!'
+          : 'Push notifikasi HP berhasil diaktifkan!'
+      );
     } else {
       const sub = await reg.pushManager.getSubscription();
       if (sub) {
-        await fetch('/api/push/unsubscribe', {
+        await fetch(`${pushBase}/api/push/unsubscribe`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ endpoint: sub.endpoint })
@@ -6757,19 +6810,22 @@ onId('pushNotifToggle', 'change', async (e) => {
 });
 
 onId('pushNotifTestBtn', 'click', async () => {
+  const pushBase = getPushApiBase();
   await withButtonLoading('pushNotifTestBtn', 'Mengirim...', async () => {
-    const resp = await fetch('/api/push/test', {
+    const resp = await fetch(`${pushBase}/api/push/test`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         uid: currentUser?.uid || '',
         title: 'NextSeller OMS',
-        body: 'Tes notifikasi push berhasil! Notifikasi pesanan & chat siap berjalan di latar belakang.'
+        body: pushBase
+          ? 'Tes push notifikasi 24/7 dari Cloudflare Worker berhasil!'
+          : 'Tes notifikasi push berhasil! Notifikasi pesanan & chat siap berjalan di latar belakang.'
       })
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) return showToast(data?.error || 'Gagal mengirim tes notifikasi.');
-    showToast(`Notifikasi terkirim ke ${data.sent || 0} perangkat.`);
+    showToast(`Notifikasi terkirim ke ${data.sent || 0} perangkat${pushBase ? ' (Cloudflare 24/7)' : ''}.`);
   });
 });
 
