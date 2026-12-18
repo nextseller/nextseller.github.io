@@ -2,11 +2,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebas
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import { getFirestore, collection, deleteDoc, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
-const LEGACY_FICTIONAL_SKUS = new Set([
-  'LL_COOKIES_VANILLA', 'LL_MATCHA_CAKE', 'MS_VANILLA_LACE',
-  'Mix_Opium_Vanilla', 'OC_peachy', 'OC_pramugari',
-  'LL_FRESH_MELON', 'OC_bacaratte', 'PUSH-TEST'
-]);
+const LEGACY_FICTIONAL_SKUS = new Set(['PUSH-TEST']);
 
 function isFictionalOrder(ord) {
   if (!ord || typeof ord !== 'object') return true;
@@ -15,8 +11,30 @@ function isFictionalOrder(ord) {
   if (id.startsWith('ord_898')) return true;
   if (sn === '2501080NKAMXA8' || id === 'shopee_2501080NKAMXA8') return true;
   if (String(ord.note || '').includes('Push Test Data')) return true;
-  if (Array.isArray(ord.items) && ord.items.some(it => LEGACY_FICTIONAL_SKUS.has(String(it.sku || '')))) return true;
+  if (!id.startsWith('shopee_') && Array.isArray(ord.items) && ord.items.some(it => LEGACY_FICTIONAL_SKUS.has(String(it.sku || '')))) return true;
   return false;
+}
+
+function getToPickupOverrideSet(uid = currentUser?.uid) {
+  if (!uid) return new Set();
+  try {
+    const raw = localStorage.getItem(`nextseller_to_pickup_sns_${uid}`);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(s => String(s).trim()).filter(Boolean) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setToPickupOverride(orderSn, isToPickup, uid = currentUser?.uid) {
+  const sn = String(orderSn || '').trim();
+  if (!uid || !sn) return;
+  try {
+    const s = getToPickupOverrideSet(uid);
+    if (isToPickup) s.add(sn);
+    else s.delete(sn);
+    localStorage.setItem(`nextseller_to_pickup_sns_${uid}`, JSON.stringify(Array.from(s)));
+  } catch {}
 }
 
 const SIDEBAR_STATUSES = [
@@ -818,16 +836,26 @@ async function attachFirestoreSync(user) {
       const prev = existingById.get(d.id);
       const enrichedItems = enrichOrderItemImages(candidate.items, imgLookup, prev?.items || []);
 
+      const toPickupSet = getToPickupOverrideSet(user.uid);
+      const snVal = data.orderSn || d.id;
+      const remoteStatus = data.status || 'in_process';
+      const resolvedSnapshotStatus = (remoteStatus === 'in_process' && (toPickupSet.has(snVal) || prev?.status === 'to_pickup'))
+        ? 'to_pickup'
+        : remoteStatus;
+      if (remoteStatus !== 'in_process' && remoteStatus !== 'to_pickup') {
+        setToPickupOverride(snVal, false, user.uid);
+      }
+
       remoteOrders.push({
         id: d.id,
         userId: data.ownerId || user.uid,
         shopId: prev?.shopId || shopIdMatch,
         packageNumber: prev?.packageNumber || '',
         internalNo: prev?.internalNo || (d.id.startsWith('shopee_') ? `#SHP${String(data.orderSn || '').slice(-6)}` : `#ORD${String(d.id).replace(/\D/g, '').slice(-6) || '001'}`),
-        orderSn: data.orderSn || d.id,
+        orderSn: snVal,
         marketplace: data.channel || 'Shopee',
         storeName: prev?.storeName && !isPlaceholderShopName(prev.storeName, shopIdMatch) ? prev.storeName : storeLabel,
-        status: data.status || 'in_process',
+        status: resolvedSnapshotStatus,
         cancelPending: Boolean(data.cancelPending),
         buyerUsername: data.buyerName || '',
         recipientMasked: prev?.recipientMasked || data.buyerName || '',
@@ -1451,8 +1479,10 @@ async function handlePrimaryToolbarAction(action) {
     } else if (action === 'ship') {
       if (ord.status === 'in_process' || activeStatus === 'in_process') {
         ord.status = 'to_pickup';
+        setToPickupOverride(ord.orderSn || ord.id, true);
       } else {
         ord.status = 'shipped';
+        setToPickupOverride(ord.orderSn || ord.id, false);
       }
       if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
         ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
@@ -1511,8 +1541,10 @@ async function handleSingleRowAction(act, id) {
   if (act === 'ship') {
     if (ord.status === 'in_process') {
       ord.status = 'to_pickup';
+      setToPickupOverride(ord.orderSn || ord.id, true);
     } else {
       ord.status = 'shipped';
+      setToPickupOverride(ord.orderSn || ord.id, false);
     }
     if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
       ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
@@ -2409,14 +2441,19 @@ async function syncFromCloudflareWorker(silent = false) {
     let addedCount = 0;
     let updatedCount = 0;
     const toPersist = [];
+    const toPickupSet = getToPickupOverrideSet(uid);
     for (const mapped of mappedList) {
       const idx = state.orders.findIndex(o => o.orderSn === mapped.orderSn || o.id === mapped.id);
       let target = mapped;
       let changed = false;
+      const isMarkedToPickup = toPickupSet.has(mapped.orderSn) || (idx >= 0 && state.orders[idx].status === 'to_pickup');
+      const preserveToPickup = isMarkedToPickup && mapped.status === 'in_process';
+      if (isMarkedToPickup && mapped.status !== 'in_process' && mapped.status !== 'to_pickup') {
+        setToPickupOverride(mapped.orderSn, false, uid);
+      }
       if (idx >= 0) {
         const prev = state.orders[idx];
         const mergedItems = enrichOrderItemImages(mapped.items, imgLookup, prev.items || []);
-        const preserveToPickup = prev.status === 'to_pickup' && mapped.status === 'in_process';
         target = {
           ...prev,
           ...mapped,
