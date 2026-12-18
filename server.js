@@ -19,7 +19,13 @@ app.use(express.static(__dirname));
 const recentWebhookEvents = [];
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: 'sandbox', timestamp: new Date().toISOString() });
+  res.json({ ok: true, mode: 'production', timestamp: new Date().toISOString() });
+});
+
+app.get('/api/runtime-config', (_req, res) => {
+  res.json({
+    workerUrl: String(process.env.CLOUDFLARE_WORKER_URL || '').trim().replace(/\/+$/, ''),
+  });
 });
 
 app.get('/api/shopee/events', (_req, res) => {

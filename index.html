@@ -918,11 +918,165 @@
       }
     }
 
+    .erp-sidebar.hidden-on-page { display: none !important; }
+
+    /* Setting & Authorization Center (Integration Page) */
+    .setting-layout {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .setting-nav-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 8px;
+    }
+    .setting-nav-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-main);
+      padding: 6px 10px 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    .setting-nav-group-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      padding: 8px 10px 4px;
+    }
+    .setting-nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: transparent;
+      border: none;
+      border-radius: 5px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      text-align: left;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    .setting-nav-item:hover { background: #F5F6FA; color: var(--erp-purple); }
+    .setting-nav-item.active {
+      background: var(--erp-purple-soft);
+      color: var(--erp-purple);
+      font-weight: 600;
+    }
+    .integration-hero-card {
+      background: linear-gradient(135deg, #EEF2FF 0%, #FFFFFF 70%);
+      border: 1px solid var(--erp-purple-border);
+      border-radius: 6px;
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .auth-platform-tabs {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .auth-platform-tab {
+      background: transparent;
+      border: none;
+      padding: 4px 2px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-bottom: 2px solid transparent;
+    }
+    .auth-platform-tab.active {
+      color: var(--erp-purple);
+      font-weight: 700;
+      border-bottom-color: var(--erp-purple);
+    }
+    .marketplace-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .mkt-tile {
+      height: 40px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: #FFFFFF;
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 10px;
+      position: relative;
+      transition: border-color 0.12s ease, background-color 0.12s ease;
+    }
+    .mkt-tile:hover { border-color: var(--erp-purple); background: #FAFAFF; }
+    .mkt-tile.active {
+      border-color: var(--erp-purple);
+      background: var(--erp-purple-soft);
+      color: var(--erp-purple);
+    }
+    .mkt-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .status-badge.connected { background: var(--success-bg); color: var(--success); }
+    .status-badge.pending { background: var(--warning-bg); color: var(--warning-text); }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+    }
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+    }
+    .kpi-label { font-size: 11.5px; color: var(--text-muted); }
+    .kpi-value { font-size: 19px; font-weight: 700; color: var(--text-main); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .pdf-modal-box { max-width: 880px; width: 100%; height: 88vh; }
+    .pdf-preview-frame {
+      width: 100%;
+      height: 100%;
+      min-height: 520px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #F3F4F6;
+    }
+
     @media (max-width: 960px) {
       #mobileSidebarToggle { display: inline-flex !important; }
       .erp-sidebar { display: none; position: fixed; top: 48px; left: 0; bottom: 0; z-index: 50; box-shadow: 4px 0 18px rgba(0, 0, 0, 0.14); }
       .erp-sidebar.mobile-open { display: block; }
-      .grid-2, .form-grid { grid-template-columns: 1fr; }
+      .grid-2, .form-grid, .setting-layout { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -982,6 +1136,7 @@
           <button type="button" class="top-menu-btn" data-module="distribution">Distribution</button>
           <button type="button" class="top-menu-btn" data-module="live">LIVE</button>
           <button type="button" class="top-menu-btn" data-module="service">Service</button>
+          <button type="button" class="top-menu-btn" data-module="setting">Setting</button>
         </nav>
       </div>
 
@@ -999,8 +1154,8 @@
           </div>
         </div>
 
-        <button type="button" class="top-icon-btn" id="globalSettingsBtn" aria-label="Pengaturan otomatis & cetak">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <button type="button" class="top-icon-btn" id="globalSettingsBtn" aria-label="Buka halaman Setting">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
         </button>
 
         <div class="dropdown-wrap">
@@ -1014,8 +1169,9 @@
               <div id="userMenuName" style="font-weight:600;color:var(--text-main);">SellerHub</div>
               <div id="userMenuEmail" style="font-size:11px;color:var(--text-muted);word-break:break-all;"></div>
             </div>
-            <button type="button" class="dropdown-item" id="menuOpenServiceBtn">AI Chat &amp; Shopee API</button>
-            <button type="button" class="dropdown-item" id="menuOpenAutoRulesBtn">Aturan Auto Drop Off / Pickup</button>
+            <button type="button" class="dropdown-item" id="menuOpenServiceBtn">Service &amp; AI Chat</button>
+            <button type="button" class="dropdown-item" id="menuOpenIntegrationBtn">Integrasi Marketplace</button>
+            <button type="button" class="dropdown-item" id="menuOpenAutoRulesBtn">Setting &amp; Aturan Auto-Pack</button>
             <div class="dropdown-sep"></div>
             <button type="button" class="dropdown-item" id="menuSignOutBtn" style="color:var(--danger);">Keluar dari Google</button>
           </div>
@@ -1122,7 +1278,7 @@
             <div class="alert-banner-text">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               <span id="topQuotaBannerText">
-                <strong>Kuota &amp; Status Akun:</strong> Paket Enterprise Aktif · Sinkronisasi Shopee Open Platform (Sandbox) &amp; Cloudflare Worker siap · Auto-Arrange (<span id="bannerAutoMode">Pickup</span>) aktif saat order masuk.
+                <strong>Kuota &amp; Status Akun:</strong> Paket Enterprise Aktif · Sinkronisasi Shopee Open Platform (Production) &amp; Cloudflare Worker siap · Auto-Arrange (<span id="bannerAutoMode">Pickup</span>) aktif saat order masuk.
               </span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1477,51 +1633,349 @@
             </div>
           </div>
 
-          <!-- Cloudflare Worker & Shopee Open Platform Config -->
-          <div class="erp-card" style="padding:16px;">
-            <h3 style="margin:0 0 4px;font-size:14px;">Integrasi Shopee Open Platform &amp; Cloudflare Worker (24/7)</h3>
-            <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Hubungkan URL Worker Cloudflare Anda untuk menerima webhook &amp; auto-arrange pesanan 24 jam nonstop.</p>
-            <div class="form-grid">
-              <div class="field-group">
-                <label class="field-label" for="cfWorkerBaseUrl">URL Cloudflare Worker</label>
-                <input type="url" id="cfWorkerBaseUrl" class="erp-input" placeholder="Masukkan URL Cloudflare Worker" />
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="apiPartnerId">Shopee Partner ID</label>
-                <input type="text" id="apiPartnerId" class="erp-input" placeholder="Masukkan Partner ID" />
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="apiPartnerKey">Shopee Partner Key (disimpan lokal per akun)</label>
-                <input type="password" id="apiPartnerKey" class="erp-input" placeholder="Masukkan Partner Key" />
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="apiShopId">Shop ID Shopee</label>
-                <input type="text" id="apiShopId" class="erp-input" placeholder="Masukkan Shop ID" />
-              </div>
+          <!-- Shopee Integration Shortcut Card (1-Click OAuth via Integration Page) -->
+          <div class="erp-card" style="padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <h3 style="margin:0 0 4px;font-size:14px;">Integrasi Marketplace &amp; Sinkronisasi Shopee</h3>
+              <p style="margin:0;font-size:12px;color:var(--text-muted);" id="serviceConnectedSummary">Belum ada toko terhubung pada akun ini. Hubungkan toko cukup 1 klik login marketplace.</p>
             </div>
-            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan Konfigurasi</button>
-              <a id="authorizeShopeeShopLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">Otorisasi Toko Shopee (OAuth)</a>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-primary" id="openIntegrationFromServiceBtn">Buka Integrasi Marketplace</button>
               <button type="button" class="btn btn-secondary" id="syncOrdersFromServiceBtn">Sync Order Shopee Sekarang</button>
-              <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
-              <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
-              <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
-              <button type="button" class="btn btn-secondary" id="testSignPreviewBtn">Uji HMAC-SHA256 Sign</button>
             </div>
-            <pre id="apiConsoleOutput" class="font-mono" style="margin:12px 0 0;background:#111827;color:#E5E7EB;padding:10px;border-radius:5px;font-size:11.5px;overflow-x:auto;display:none;"></pre>
           </div>
         </section>
 
-        <!-- Module 4: Generic Operational Views (Report, Inventory, WMS, Purchase, Marketing, POS, Distribution, LIVE) -->
-        <section class="module-view" id="module-generic">
+        <!-- Module 4: Marketing Page -->
+        <section class="module-view" id="module-marketing">
           <div class="module-header">
             <div>
-              <h2 class="module-title" id="genericModuleTitle">Report &amp; Analytics</h2>
-              <p class="module-sub" id="genericModuleSubtitle">Ringkasan operasional real-time dari data pesanan aktif.</p>
+              <h2 class="module-title">Marketing Center</h2>
+              <p class="module-sub">Ringkasan performa saluran penjualan, pesanan COD vs Prepaid, dan kesiapan kampanye toko.</p>
             </div>
-            <button type="button" class="btn btn-primary" id="genericReturnOrdersBtn">Buka Orders Workspace</button>
+            <button type="button" class="btn btn-secondary" data-goto-module="orders">Buka Orders Workspace</button>
           </div>
-          <div class="erp-card" style="padding:16px;" id="genericModuleBody"></div>
+          <div class="kpi-grid" id="marketingSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:640px;">
+              <thead>
+                <tr><th>Toko / Marketplace</th><th>Total Pesanan</th><th>COD</th><th>Prepaid</th><th>Nilai Penjualan</th></tr>
+              </thead>
+              <tbody id="marketingChannelTable"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 5: Inventory Page -->
+        <section class="module-view" id="module-inventory">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Inventory &amp; Stock Sync</h2>
+              <p class="module-sub">Pemantauan stok real-time dari katalog SKU toko marketplace yang terhubung.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="syncInventoryFromShopeeBtn">Sync Stok dari Shopee</button>
+              <button type="button" class="btn btn-secondary" data-goto-module="products">Buka Master SKU</button>
+            </div>
+          </div>
+          <div class="kpi-grid" id="inventorySummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:680px;">
+              <thead>
+                <tr><th>SKU</th><th>Nama Produk</th><th>Variasi</th><th>Stok Tersedia</th><th>Status Stok</th></tr>
+              </thead>
+              <tbody id="inventorySkuBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 6: Purchase Page -->
+        <section class="module-view" id="module-purchase">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Purchase &amp; Restock Planning</h2>
+              <p class="module-sub">Rekomendasi pengadaan barang berdasarkan SKU stok menipis dan permintaan pesanan aktif.</p>
+            </div>
+            <button type="button" class="btn btn-secondary" data-goto-module="inventory">Cek Inventory</button>
+          </div>
+          <div class="kpi-grid" id="purchaseSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:640px;">
+              <thead>
+                <tr><th>SKU</th><th>Produk</th><th>Stok Saat Ini</th><th>Terjual di Order Aktif</th><th>Prioritas Restock</th></tr>
+              </thead>
+              <tbody id="purchaseLowStockBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 7: WMS Page -->
+        <section class="module-view" id="module-wms">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">WMS · Warehouse Management</h2>
+              <p class="module-sub">Antrean packing gudang, cetak Summary List SKU, dan Scan &amp; Ship resi kurir.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="wmsScanShipBtn">Scan &amp; Ship</button>
+              <button type="button" class="btn btn-secondary" id="wmsPrintSummaryBtn">Cetak Summary List SKU</button>
+            </div>
+          </div>
+          <div class="kpi-grid" id="wmsSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:720px;">
+              <thead>
+                <tr><th>Order No.</th><th>Toko</th><th>Kurir &amp; Metode</th><th>No. Resi</th><th>Status Cetak</th><th>Status Gudang</th></tr>
+              </thead>
+              <tbody id="wmsQueueBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 8: Report Page -->
+        <section class="module-view" id="module-report">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Report &amp; Sales Analytics</h2>
+              <p class="module-sub">Laporan nilai transaksi, komposisi kurir, dan status pemrosesan pesanan real-time.</p>
+            </div>
+            <button type="button" class="btn btn-secondary" data-goto-module="orders">Buka Orders</button>
+          </div>
+          <div class="kpi-grid" id="reportSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:640px;">
+              <thead>
+                <tr><th>Kurir / Ekspedisi</th><th>Jumlah Paket</th><th>Pickup</th><th>Drop Off</th><th>Total Nilai Order</th></tr>
+              </thead>
+              <tbody id="reportCourierBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 9: POS Page -->
+        <section class="module-view" id="module-pos">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">POS Retail Cashier</h2>
+              <p class="module-sub">Pencatatan pesanan manual / retail kasir yang langsung tercatat di Orders &amp; Firestore.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="posCreateOrderBtn">+ Buat Pesanan POS / Manual</button>
+          </div>
+          <div class="kpi-grid" id="posSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:640px;">
+              <thead>
+                <tr><th>Order No.</th><th>Pembeli</th><th>Item</th><th>Pembayaran</th><th>Total</th><th>Status</th></tr>
+              </thead>
+              <tbody id="posOrdersBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 10: Distribution Page -->
+        <section class="module-view" id="module-distribution">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Distribution &amp; Multi-Store Channel</h2>
+              <p class="module-sub">Distribusi pesanan berdasarkan toko marketplace yang terhubung di akun Anda.</p>
+            </div>
+            <button type="button" class="btn btn-primary" data-goto-module="integration">Kelola Toko Terhubung</button>
+          </div>
+          <div class="kpi-grid" id="distSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:640px;">
+              <thead>
+                <tr><th>Marketplace</th><th>Nama Toko</th><th>Shop ID</th><th>Region</th><th>Pesanan Aktif</th></tr>
+              </thead>
+              <tbody id="distStoreBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 11: LIVE Page -->
+        <section class="module-view" id="module-live">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">LIVE Commerce Monitor</h2>
+              <p class="module-sub">Pantauan pesanan masuk real-time &amp; auto-arrange instan saat sesi Live berlangsung.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="liveSyncNowBtn">Refresh Order Live</button>
+          </div>
+          <div class="kpi-grid" id="liveSummaryCards"></div>
+          <div class="erp-card" style="overflow-x:auto;">
+            <table class="orders-table" style="min-width:680px;">
+              <thead>
+                <tr><th>Waktu Order</th><th>Order SN</th><th>Pembeli</th><th>Kurir</th><th>Nilai</th><th>Status Auto-Arrange</th></tr>
+              </thead>
+              <tbody id="liveRecentOrdersBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Module 12: Setting Page -->
+        <section class="module-view" id="module-setting">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Setting &amp; Pengaturan Sistem</h2>
+              <p class="module-sub">Kelola integrasi marketplace, aturan Auto-Arrange Pickup/Drop Off, dan pengaturan cetak resi.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="openIntegrationFromSettingBtn">Integrasi Marketplace</button>
+              <button type="button" class="btn btn-secondary" data-goto-module="orders">Kembali ke Orders</button>
+            </div>
+          </div>
+
+          <div class="integration-hero-card">
+            <div>
+              <div style="font-size:14px;font-weight:700;color:var(--text-main);">Authorization Center · Integrasi Marketplace</div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;" id="settingStoresBadge">
+                Hubungkan toko Shopee dalam 1 klik login akun Shopee tanpa perlu memasukkan Shop ID atau Partner Key secara manual.
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" id="openIntegrationCardBtn">Buka Halaman Integrasi</button>
+          </div>
+
+          <div class="grid-2">
+            <div class="erp-card" style="padding:16px;">
+              <h3 style="margin:0 0 4px;font-size:14px;">Order Settings (Auto-Arrange)</h3>
+              <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Atur perilaku otomatis saat pesanan baru masuk dari marketplace.</p>
+              <div class="form-grid">
+                <div class="field-group">
+                  <label class="field-label" for="settingAutoArrangeSel">Auto-Arrange Saat Order Masuk</label>
+                  <select id="settingAutoArrangeSel" class="erp-select">
+                    <option value="true">Aktif — Langsung Atur ke In-Process</option>
+                    <option value="false">Manual — Masuk ke New Orders</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="settingDefaultShipMethodSel">Metode Pengiriman Default</label>
+                  <select id="settingDefaultShipMethodSel" class="erp-select">
+                    <option value="pickup">Pickup (Dijemput Kurir)</option>
+                    <option value="dropoff">Drop Off (Antar ke Counter)</option>
+                  </select>
+                </div>
+                <div class="field-group" style="grid-column:1 / -1;">
+                  <label class="field-label" for="settingDefaultPickupAddrInput">Alamat Pickup Default</label>
+                  <input type="text" id="settingDefaultPickupAddrInput" class="erp-input" value="" placeholder="Masukkan alamat pickup" />
+                </div>
+              </div>
+            </div>
+
+            <div class="erp-card" style="padding:16px;">
+              <h3 style="margin:0 0 4px;font-size:14px;">Print Settings (Resi &amp; Summary List)</h3>
+              <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Sesuaikan format kertas Air Waybill resmi Shopee dan penandaan otomatis.</p>
+              <div class="form-grid">
+                <div class="field-group">
+                  <label class="field-label" for="settingPrintPaperSizeSel">Format Resi Shopee</label>
+                  <select id="settingPrintPaperSizeSel" class="erp-select">
+                    <option value="100x150">Thermal Air Waybill (A6 100x150mm)</option>
+                    <option value="A4">Normal Air Waybill (A4)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="settingAutoUpdatePrintedSel">Tandai Printed Otomatis</label>
+                  <select id="settingAutoUpdatePrintedSel" class="erp-select">
+                    <option value="true">Ya, Tandai Printed Saat Cetak</option>
+                    <option value="false">Tidak</option>
+                  </select>
+                </div>
+              </div>
+              <div style="margin-top:16px;display:flex;justify-content:flex-end;">
+                <button type="button" class="btn btn-primary" id="saveSettingPageBtn">Simpan Semua Pengaturan</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Module 13: Dedicated Integration Page (Authorization Center > Store Authorization) -->
+        <section class="module-view" id="module-integration">
+          <div class="setting-layout">
+            <aside class="setting-nav-card">
+              <div class="setting-nav-title">Setting</div>
+              <div class="setting-nav-group-label">Authorization Center</div>
+              <button type="button" class="setting-nav-item active" data-int-nav="stores"><span>Store Authorization</span></button>
+              <button type="button" class="setting-nav-item" data-int-nav="other"><span>Other Authorization</span></button>
+              <div style="border-top:1px solid var(--border);margin:10px 4px;"></div>
+              <button type="button" class="setting-nav-item" id="backToSettingFromIntegrationBtn"><span>&larr; Kembali ke Setting</span></button>
+            </aside>
+
+            <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
+              <!-- Sub-page 1: Store Authorization -->
+              <div id="intStoresView" class="erp-card" style="padding:16px;">
+                <div class="auth-platform-tabs">
+                  <button type="button" class="auth-platform-tab active" data-platform-tab="all">All Marketplaces (<span id="tabAllMktCount">8</span>)</button>
+                  <button type="button" class="auth-platform-tab" data-platform-tab="authorized">Authorized Platform (<span id="tabAuthMktCount">0</span>)</button>
+                  <button type="button" class="auth-platform-tab" data-platform-tab="unauthorized">Unauthorized Platform (<span id="tabUnauthMktCount">8</span>)</button>
+                </div>
+
+                <div class="marketplace-grid" id="marketplaceSelectorGrid">
+                  <button type="button" class="mkt-tile active" data-mkt-filter="All">All</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Shopee"><span class="mkt-dot" style="background:#EE4D2D;"></span>Shopee</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Lazada"><span class="mkt-dot" style="background:#0F146D;"></span>Lazada</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="TikTok Shop"><span class="mkt-dot" style="background:#111827;"></span>TikTok Shop</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Tokopedia"><span class="mkt-dot" style="background:#03AC0E;"></span>Tokopedia</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Blibli"><span class="mkt-dot" style="background:#0095DA;"></span>Blibli</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Shopify"><span class="mkt-dot" style="background:#95BF47;"></span>Shopify</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Other"><span class="mkt-dot" style="background:#10B981;"></span>Other</button>
+                </div>
+
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary" id="addNewStoreBtn">+ Add New Store</button>
+                    <button type="button" class="btn btn-secondary" id="syncAllStoresBtn">Sync Semua Toko</button>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <input type="text" id="storeSearchInput" class="erp-input-sm" style="width:220px;" placeholder="Cari nama toko atau Shop ID..." />
+                  </div>
+                </div>
+
+                <div class="subtabs-bar" style="padding:0;background:transparent;margin-bottom:10px;">
+                  <div class="subtabs-left">
+                    <button type="button" class="subtab-btn active" data-region-tab="all">All Stores (<span id="allStoresCount">0</span>)</button>
+                    <button type="button" class="subtab-btn" data-region-tab="ID">Indonesian Stores (<span id="idStoresCount">0</span>)</button>
+                    <button type="button" class="subtab-btn" data-region-tab="other">Other Regions (<span id="otherStoresCount">0</span>)</button>
+                  </div>
+                </div>
+
+                <div style="overflow-x:auto;">
+                  <table class="orders-table" style="min-width:680px;">
+                    <thead>
+                      <tr>
+                        <th>Marketplaces</th>
+                        <th>Store Name</th>
+                        <th>Shop ID</th>
+                        <th>Country</th>
+                        <th>Status</th>
+                        <th style="width:170px;">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="authorizedStoresTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Sub-page 2: Other Authorization (Worker Engine & Push Webhook) -->
+              <div id="intOtherView" class="erp-card" style="padding:16px;display:none;">
+                <h3 style="margin:0 0 4px;font-size:14px;">Other Authorization · Engine Worker &amp; Live Webhook</h3>
+                <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">
+                  Kredensial aplikasi (Partner ID &amp; Partner Key) berjalan aman di backend Worker sehingga seller tidak perlu menginputnya secara manual.
+                </p>
+                <div class="form-grid">
+                  <div class="field-group" style="grid-column:1 / -1;">
+                    <label class="field-label" for="cfWorkerBaseUrl">URL Engine Cloudflare Worker</label>
+                    <input type="url" id="cfWorkerBaseUrl" class="erp-input" value="" placeholder="Masukkan URL Cloudflare Worker" />
+                  </div>
+                </div>
+                <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan URL Worker</button>
+                  <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
+                  <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
+                  <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
+                </div>
+                <pre id="apiConsoleOutput" class="font-mono" style="margin:12px 0 0;background:#111827;color:#E5E7EB;padding:10px;border-radius:5px;font-size:11.5px;overflow-x:auto;display:none;"></pre>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -1662,6 +2116,51 @@
     </div>
   </div>
 
+  <!-- 1-Click Connect Marketplace Store Modal -->
+  <div class="modal-backdrop" id="connectShopeeModal">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-head">
+        <span>+ Add New Store · Hubungkan Marketplace</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="connectShopeeModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 12px;font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
+          Login langsung dengan akun seller marketplace Anda. Nama toko, Shop ID, dan region akan ditarik otomatis setelah Anda menyetujui otorisasi.
+        </p>
+        <div id="modalWorkerSetupBox" style="display:none;padding:12px;border:1px solid var(--warning-border);background:var(--warning-bg);border-radius:6px;margin-bottom:12px;">
+          <div style="font-weight:600;font-size:12px;color:var(--warning-text);margin-bottom:6px;">URL Engine Worker belum terhubung di akun ini</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="url" id="modalWorkerUrlInput" class="erp-input" style="flex:1;min-width:200px;" value="" placeholder="Masukkan URL Cloudflare Worker" />
+            <button type="button" class="btn btn-primary" id="saveModalWorkerUrlBtn">Simpan &amp; Lanjut</button>
+          </div>
+        </div>
+        <div id="modalOAuthActionBox" style="display:flex;flex-direction:column;gap:10px;">
+          <a id="shopeeOAuthLoginLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="height:40px;font-size:13px;text-decoration:none;">
+            Login dengan Akun Shopee (1-Klik)
+          </a>
+          <button type="button" class="btn btn-secondary" id="refreshStoresAfterLoginBtn">Sudah Login? Segarkan Daftar Toko</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Official Shopee PDF Shipping Label Modal -->
+  <div class="modal-backdrop" id="pdfLabelModal">
+    <div class="modal-box pdf-modal-box">
+      <div class="modal-head">
+        <span id="pdfLabelModalTitle">Resi Resmi Shopee (Air Waybill PDF)</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="printPdfLabelBtn">Cetak PDF</button>
+          <a id="downloadPdfLabelLink" href="#" download="resi-shopee.pdf" class="btn btn-secondary btn-sm" style="text-decoration:none;">Download PDF</a>
+          <button type="button" class="btn btn-ghost btn-sm" data-close-modal="pdfLabelModal">Tutup</button>
+        </div>
+      </div>
+      <div class="modal-body" style="flex:1;display:flex;flex-direction:column;padding:12px;">
+        <iframe id="pdfLabelFrame" class="pdf-preview-frame" title="Resi Resmi Shopee PDF"></iframe>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden Print Root -->
   <div class="print-only-root" id="printOnlyRoot"></div>
   <div class="toast-msg" id="toastMsg"></div>
@@ -1721,6 +2220,7 @@
       return {
         orders: [],
         products: [],
+        authorizedStores: [],
         automation: {
           autoArrangeEnabled: true,
           defaultMethod: 'pickup',
@@ -1748,11 +2248,44 @@
 
     clearLegacyGlobalStorage();
     let state = defaultState();
+    let runtimeWorkerUrl = '';
     let activeModule = 'orders';
     let activeStatus = 'in_process';
     let activeSubTab = 'printable';
     let pageSize = 100;
     let selectedOrderIds = new Set();
+    let integrationSubView = 'stores';
+    let integrationPlatformTab = 'all';
+    let integrationMktFilter = 'All';
+    let integrationRegionTab = 'all';
+    let integrationSearchQuery = '';
+    let currentPdfObjectUrl = null;
+    let pendingOAuthReturn = null;
+
+    (function captureOAuthReturnParams() {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get('shopee_connected') === '1' && sp.get('shop_id')) {
+          pendingOAuthReturn = {
+            shopId: sp.get('shop_id') || '',
+            shopName: sp.get('shop_name') || '',
+            region: sp.get('region') || 'ID'
+          };
+          window.history.replaceState(null, '', `${window.location.pathname}#/integration`);
+        }
+      } catch {}
+    })();
+
+    const VALID_MODULES = new Set([
+      'orders', 'products', 'marketing', 'inventory', 'purchase',
+      'wms', 'report', 'pos', 'distribution', 'live',
+      'service', 'setting', 'integration'
+    ]);
+
+    function parseHashModule() {
+      const raw = String(window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
+      return VALID_MODULES.has(raw) ? raw : 'orders';
+    }
 
     function createDefaultFilters() {
       return {
@@ -1796,11 +2329,13 @@
         const cleanProducts = Array.isArray(parsed.products)
           ? parsed.products.filter(p => !LEGACY_FICTIONAL_SKUS.has(String(p.sku || '')))
           : [];
+        const cleanStores = Array.isArray(parsed.authorizedStores) ? parsed.authorizedStores : [];
         return {
           ...base,
           ...parsed,
           orders: cleanOrders,
           products: cleanProducts,
+          authorizedStores: cleanStores,
           shopeeConfig: {
             cfWorkerUrl: localStorage.getItem(`sellerhub_cf_worker_url_${uid}`) || parsed.shopeeConfig?.cfWorkerUrl || '',
             partnerId: localStorage.getItem(`sellerhub_shopee_partner_id_${uid}`) || parsed.shopeeConfig?.partnerId || '',
@@ -1819,6 +2354,7 @@
         localStorage.setItem(`${STORAGE_KEY_PREFIX}_${uid}`, JSON.stringify({
           orders: state.orders,
           products: state.products,
+          authorizedStores: state.authorizedStores,
           automation: state.automation,
           aiChat: state.aiChat,
           shopeeConfig: state.shopeeConfig,
@@ -1842,10 +2378,25 @@
       return qty > 1 ? 'Single Item(multiple qty)' : 'Single Item(1 qty)';
     }
 
+    function getEffectiveWorkerUrl() {
+      return (state.shopeeConfig?.cfWorkerUrl || runtimeWorkerUrl || '').trim().replace(/\/+$/, '');
+    }
+
     function getApiBase() {
-      const cfUrl = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+      const cfUrl = getEffectiveWorkerUrl();
       if (/github\.io|pages\.dev/i.test(window.location.hostname) && cfUrl) return cfUrl;
       return '';
+    }
+
+    async function fetchRuntimeConfig() {
+      try {
+        const resp = await fetch('/api/runtime-config');
+        if (!resp.ok) return;
+        const data = await resp.json().catch(() => ({}));
+        if (data?.workerUrl) {
+          runtimeWorkerUrl = String(data.workerUrl).trim().replace(/\/+$/, '');
+        }
+      } catch {}
     }
 
     let toastTimer = null;
@@ -1887,6 +2438,7 @@
     // --- Firebase Auth & Firestore Sync ---
     async function initFirebase() {
       try {
+        await fetchRuntimeConfig();
         const resp = await fetch('./firebase-applet-config.json');
         if (!resp.ok) throw new Error('firebase-applet-config.json tidak ditemukan');
         const cfg = await resp.json();
@@ -1913,22 +2465,51 @@
             state = loadLocalState(user.uid);
             Object.assign(filters, createDefaultFilters());
             restoreSavedFilters(user.uid);
+
+            if (pendingOAuthReturn?.shopId) {
+              const { shopId, shopName, region } = pendingOAuthReturn;
+              pendingOAuthReturn = null;
+              upsertAuthorizedStore({
+                marketplace: 'Shopee',
+                shop_id: shopId,
+                shop_name: shopName || `Shopee #${shopId}`,
+                region: region || 'ID',
+                status: 'Connected'
+              });
+              state.shopeeConfig.shopId = shopId;
+              localStorage.setItem(`sellerhub_shopee_shop_id_${user.uid}`, shopId);
+              saveLocalState();
+              showToast(`Toko ${shopName || `Shopee #${shopId}`} berhasil dihubungkan!`);
+            }
+
             fillAiSettingsForm();
             fillShopeeConfigForm();
+            fillSettingPageForm();
             renderProductsTable();
+            renderIntegrationPage();
             renderAll();
+
+            const targetMod = parseHashModule();
+            switchModule(targetMod, false);
+
             await attachFirestoreSync(user);
             renderAll();
-            if (state.shopeeConfig?.cfWorkerUrl) {
-              syncFromCloudflareWorker(true);
-              startWorkerAutoSync();
+
+            if (getEffectiveWorkerUrl()) {
+              await fetchConnectedShops(true);
+              if ((state.authorizedStores || []).length > 0 || state.shopeeConfig?.shopId) {
+                syncFromCloudflareWorker(true);
+                startWorkerAutoSync();
+              }
             }
           } else {
             state = defaultState();
             Object.assign(filters, createDefaultFilters());
             fillAiSettingsForm();
             fillShopeeConfigForm();
+            fillSettingPageForm();
             renderProductsTable();
+            renderIntegrationPage();
             renderAll();
           }
         });
@@ -2139,8 +2720,8 @@
           pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
           dropoffBranch: '',
           courierRules: {},
-          shopeeEnv: 'sandbox',
-          shopeePartnerId: String(state.shopeeConfig?.partnerId || '').slice(0, 40),
+          shopeeEnv: 'production',
+          shopeePartnerId: '',
           shopeeShopId: String(state.shopeeConfig?.shopId || '').slice(0, 40),
           updatedAt: serverTimestamp()
         };
@@ -2171,9 +2752,9 @@
             defaultMethod: d.defaultMode || state.automation.defaultMethod,
             defaultPickupAddress: d.pickupAddress ?? state.automation.defaultPickupAddress
           };
-          if (d.shopeePartnerId && !state.shopeeConfig.partnerId) state.shopeeConfig.partnerId = d.shopeePartnerId;
           if (d.shopeeShopId && !state.shopeeConfig.shopId) state.shopeeConfig.shopId = d.shopeeShopId;
           fillShopeeConfigForm();
+          fillSettingPageForm();
         }
       } catch {}
 
@@ -2604,7 +3185,7 @@
       if (action === 'print-label') return printOrders(targets, 'label');
       if (action === 'print-invoice') return printOrders(targets, 'invoice');
 
-      const cfBase = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+      const cfBase = getEffectiveWorkerUrl();
       let updatedCount = 0;
       let failedErrors = [];
 
@@ -2613,7 +3194,7 @@
           const isRealShopee = String(ord.id || '').startsWith('shopee_') || Boolean(ord.shopId);
           if (isRealShopee) {
             if (!cfBase) {
-              failedErrors.push(`${ord.orderSn}: URL Cloudflare Worker belum diisi di menu Service.`);
+              failedErrors.push(`${ord.orderSn}: Hubungkan toko Shopee di Setting > Integrasi terlebih dahulu.`);
               continue;
             }
             const inferredShop = ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig.shopId;
@@ -2737,39 +3318,129 @@
       return `<svg width="100%" height="36" viewBox="0 0 ${Math.max(160, x + 4)} 36" preserveAspectRatio="none">${bars}</svg>`;
     }
 
-    function printOrders(list, mode) {
+    function openPdfLabelModal(blob, titleText, filename) {
+      if (currentPdfObjectUrl) {
+        try { URL.revokeObjectURL(currentPdfObjectUrl); } catch {}
+        currentPdfObjectUrl = null;
+      }
+      currentPdfObjectUrl = URL.createObjectURL(blob);
+      document.getElementById('pdfLabelModalTitle').textContent = titleText || 'Resi Resmi Shopee (Air Waybill PDF)';
+      document.getElementById('pdfLabelFrame').src = currentPdfObjectUrl;
+      const dl = document.getElementById('downloadPdfLabelLink');
+      dl.href = currentPdfObjectUrl;
+      dl.download = filename || 'resi-shopee.pdf';
+      openModal('pdfLabelModal');
+    }
+
+    async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
+      const cfBase = getEffectiveWorkerUrl();
+      if (!cfBase) {
+        showToast('Hubungkan toko Shopee di Setting > Integrasi terlebih dahulu.');
+        switchModule('integration');
+        return null;
+      }
+      const fallbackShopId = state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '';
+      const byShop = new Map();
+      for (const ord of shopeeOrders) {
+        const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || fallbackShopId).trim();
+        if (!byShop.has(sid)) byShop.set(sid, []);
+        byShop.get(sid).push(ord);
+      }
+
+      const [firstShopId, shopOrders] = Array.from(byShop.entries())[0];
+      if (!firstShopId) {
+        showToast('Shop ID tidak ditemukan. Hubungkan toko Shopee di halaman Integrasi.');
+        return null;
+      }
+      if (byShop.size > 1) {
+        showToast(`Menampilkan PDF resi resmi untuk toko #${firstShopId} (${shopOrders.length} paket).`);
+      }
+
+      const docType = state.automation?.printPaperSize === 'A4' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+      showToast('Mengambil resi resmi PDF dari Shopee...');
+      const resp = await fetch(`${cfBase}/api/shopee/shipping-document`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shopId: firstShopId,
+          documentType: docType,
+          orderList: shopOrders.map(o => ({
+            order_sn: o.orderSn,
+            package_number: o.packageNumber || '',
+            tracking_number: o.trackingNumber || ''
+          }))
+        })
+      });
+
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && ct.includes('pdf')) {
+        const blob = await resp.blob();
+        return { blob, shopOrders, firstShopId };
+      }
+
+      const errData = await resp.json().catch(() => ({}));
+      const msg = errData.message || errData.error || `HTTP ${resp.status}`;
+      throw new Error(msg);
+    }
+
+    async function printOrders(list, mode) {
       if (!list.length) {
         showToast('Pilih minimal 1 pesanan untuk dicetak.');
         return;
       }
       const root = document.getElementById('printOnlyRoot');
       let html = '';
+      let shouldBrowserPrint = false;
 
       if (mode === 'label' || mode === 'both') {
-        for (const ord of list) {
-          const resi = ord.trackingNumber || ord.orderSn;
-          const total = getOrderTotal(ord);
-          const itemRows = (ord.items || []).map(i => `<div>- ${i.sku} (${i.variation}) x${i.qty}</div>`).join('');
-          html += `
-            <div class="label-sheet">
-              <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #000;padding-bottom:6px;margin-bottom:6px;">
-                <strong style="font-size:14px;">${ord.courier}</strong>
-                <strong>${ord.paymentMethod === 'COD' ? 'COD: ' + formatIDR(total) : 'NON-COD'}</strong>
+        const shopeeOrders = list.filter(o => String(o.id || '').startsWith('shopee_') || Boolean(o.shopId));
+        const manualOrders = list.filter(o => !(String(o.id || '').startsWith('shopee_') || Boolean(o.shopId)));
+
+        if (shopeeOrders.length > 0) {
+          try {
+            const pdfRes = await fetchShopeeOfficialLabelPdf(shopeeOrders);
+            if (!pdfRes) return;
+            openPdfLabelModal(
+              pdfRes.blob,
+              `Resi Resmi Shopee · ${pdfRes.shopOrders.length} Paket`,
+              `resi-shopee-${pdfRes.shopOrders[0].orderSn}.pdf`
+            );
+            if (state.automation.autoUpdatePrinted) {
+              for (const ord of pdfRes.shopOrders) ord.labelPrinted = true;
+            }
+          } catch (err) {
+            showToast(`Gagal mengambil resi resmi Shopee: ${err.message}. Pastikan order sudah In-Process & Worker terbaru sudah di-deploy.`);
+            return;
+          }
+        }
+
+        if (manualOrders.length > 0 && shopeeOrders.length === 0) {
+          shouldBrowserPrint = true;
+          for (const ord of manualOrders) {
+            const resi = ord.trackingNumber || ord.orderSn;
+            const total = getOrderTotal(ord);
+            const itemRows = (ord.items || []).map(i => `<div>- ${escHtml(i.sku)} (${escHtml(i.variation)}) x${i.qty}</div>`).join('');
+            html += `
+              <div class="label-sheet">
+                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #000;padding-bottom:6px;margin-bottom:6px;">
+                  <strong style="font-size:14px;">${escHtml(ord.courier)}</strong>
+                  <strong>${ord.paymentMethod === 'COD' ? 'COD: ' + formatIDR(total) : 'NON-COD'}</strong>
+                </div>
+                <div style="text-align:center;margin:6px 0;">
+                  ${buildBarcodeSvg(resi)}
+                  <div class="font-mono" style="font-weight:700;font-size:12px;margin-top:2px;">${escHtml(resi)}</div>
+                </div>
+                <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">
+                  <div><strong>Penerima:</strong> ${escHtml(ord.recipientMasked)} (${escHtml(ord.province)})</div>
+                  <div>${escHtml(ord.address)}</div>
+                  <div style="margin-top:4px;"><strong>Pengirim:</strong> ${escHtml(ord.storeName)}</div>
+                </div>
+                <div><strong>Order:</strong> ${escHtml(ord.orderSn)} (${ord.shippingMethod === 'dropoff' ? 'DROPOFF' : 'PICKUP'})</div>
+                <div style="margin-top:4px;"><strong>Daftar SKU:</strong>${itemRows}</div>
               </div>
-              <div style="text-align:center;margin:6px 0;">
-                ${buildBarcodeSvg(resi)}
-                <div class="font-mono" style="font-weight:700;font-size:12px;margin-top:2px;">${resi}</div>
-              </div>
-              <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">
-                <div><strong>Penerima:</strong> ${ord.recipientMasked} (${ord.province})</div>
-                <div>${ord.address}</div>
-                <div style="margin-top:4px;"><strong>Pengirim:</strong> ${ord.storeName}</div>
-              </div>
-              <div><strong>Order:</strong> ${ord.orderSn} (${ord.shippingMethod === 'dropoff' ? 'DROPOFF' : 'PICKUP'})</div>
-              <div style="margin-top:4px;"><strong>Daftar SKU:</strong>${itemRows}</div>
-            </div>
-          `;
-          if (state.automation.autoUpdatePrinted) ord.labelPrinted = true;
+            `;
+            if (state.automation.autoUpdatePrinted) ord.labelPrinted = true;
+          }
         }
       }
 
@@ -2788,8 +3459,8 @@
         }
         const rowsHtml = Array.from(skuMap.values()).map(r => `
           <tr>
-            <td>${r.name}</td>
-            <td class="font-mono">${r.sku}<br/><span style="color:#4B5563;">${r.variation}</span></td>
+            <td>${escHtml(r.name)}</td>
+            <td class="font-mono">${escHtml(r.sku)}<br/><span style="color:#4B5563;">${escHtml(r.variation)}</span></td>
             <td style="text-align:center;font-weight:700;">${r.qty > 1 ? `<span class="qty-circle">${r.qty}</span>` : r.qty}</td>
           </tr>
         `).join('');
@@ -2808,18 +3479,20 @@
             </table>
           </div>
         `;
+        if (mode === 'picklist') shouldBrowserPrint = true;
       }
 
       if (mode === 'invoice' || mode === 'receipt') {
+        shouldBrowserPrint = true;
         html = list.map(ord => `
           <div class="summary-sheet" style="page-break-after:always;padding:12px;border:1px solid #000;margin-bottom:12px;">
-            <h2 style="margin:0 0 6px;">${mode === 'invoice' ? 'INVOICE PESANAN' : 'DELIVERY RECEIPT'} · ${ord.internalNo}</h2>
-            <div>Marketplace Order: <strong>${ord.orderSn}</strong> | Toko: ${ord.storeName}</div>
-            <div>Penerima: ${ord.recipientMasked} - ${ord.address}</div>
+            <h2 style="margin:0 0 6px;">${mode === 'invoice' ? 'INVOICE PESANAN' : 'DELIVERY RECEIPT'} · ${escHtml(ord.internalNo)}</h2>
+            <div>Marketplace Order: <strong>${escHtml(ord.orderSn)}</strong> | Toko: ${escHtml(ord.storeName)}</div>
+            <div>Penerima: ${escHtml(ord.recipientMasked)} - ${escHtml(ord.address)}</div>
             <hr/>
-            ${(ord.items || []).map(i => `<div>${i.name} (${i.sku}) x${i.qty} = ${formatIDR(i.qty * i.unitPrice)}</div>`).join('')}
+            ${(ord.items || []).map(i => `<div>${escHtml(i.name)} (${escHtml(i.sku)}) x${i.qty} = ${formatIDR(i.qty * i.unitPrice)}</div>`).join('')}
             <hr/>
-            <strong>Total: ${formatIDR(getOrderTotal(ord))} (${ord.paymentMethod})</strong>
+            <strong>Total: ${formatIDR(getOrderTotal(ord))} (${escHtml(ord.paymentMethod)})</strong>
           </div>
         `).join('');
       }
@@ -2834,7 +3507,9 @@
       }
       saveLocalState();
       renderOrdersTable();
-      setTimeout(() => window.print(), 80);
+      if (shouldBrowserPrint) {
+        setTimeout(() => window.print(), 80);
+      }
     }
 
     // --- Modals & Other Modules ---
@@ -2897,9 +3572,9 @@
         clearTimeout(workerAutoSyncTimer);
         workerAutoSyncTimer = null;
       }
-      if (!workerAutoSyncActive || !state.shopeeConfig?.cfWorkerUrl) return;
+      if (!workerAutoSyncActive || !getEffectiveWorkerUrl()) return;
       workerAutoSyncTimer = setTimeout(() => {
-        if (workerAutoSyncActive && currentUser && state.shopeeConfig?.cfWorkerUrl) {
+        if (workerAutoSyncActive && currentUser && getEffectiveWorkerUrl()) {
           syncFromCloudflareWorker(true);
         }
       }, delayMs);
@@ -2907,12 +3582,15 @@
 
     function startWorkerAutoSync() {
       stopWorkerAutoSync();
-      if (!state.shopeeConfig?.cfWorkerUrl) return;
+      if (!getEffectiveWorkerUrl()) return;
       workerAutoSyncActive = true;
       if (!workerVisibilityBound) {
         workerVisibilityBound = true;
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible' && currentUser && state.shopeeConfig?.cfWorkerUrl) {
+          if (document.visibilityState === 'visible' && currentUser && getEffectiveWorkerUrl()) {
+            if (activeModule === 'integration' || document.getElementById('connectShopeeModal')?.classList.contains('open')) {
+              fetchConnectedShops(true);
+            }
             syncFromCloudflareWorker(true);
           }
         });
@@ -2928,14 +3606,64 @@
       }
     }
 
+    function upsertAuthorizedStore(storeObj) {
+      if (!storeObj?.shop_id) return;
+      const list = Array.isArray(state.authorizedStores) ? state.authorizedStores : [];
+      const sid = String(storeObj.shop_id);
+      const idx = list.findIndex(s => String(s.shop_id) === sid);
+      const normalized = {
+        marketplace: storeObj.marketplace || 'Shopee',
+        shop_id: sid,
+        shop_name: cleanText(storeObj.shop_name || `Shopee #${sid}`),
+        region: cleanText(storeObj.region || 'ID') || 'ID',
+        status: storeObj.status || 'Connected',
+        saved_at: storeObj.saved_at || new Date().toISOString()
+      };
+      if (idx >= 0) list[idx] = { ...list[idx], ...normalized };
+      else list.push(normalized);
+      state.authorizedStores = list;
+    }
+
+    async function fetchConnectedShops(silent = false) {
+      const cfBase = getEffectiveWorkerUrl();
+      const uid = currentUser?.uid;
+      if (!cfBase || !uid) return [];
+      try {
+        const resp = await fetch(`${cfBase}/api/shopee/shops?uid=${encodeURIComponent(uid)}`);
+        if (!resp.ok) return state.authorizedStores || [];
+        const data = await resp.json().catch(() => ({}));
+        if (Array.isArray(data.shops)) {
+          state.authorizedStores = data.shops.map(s => ({
+            marketplace: s.marketplace || 'Shopee',
+            shop_id: String(s.shop_id),
+            shop_name: cleanText(s.shop_name || `Shopee #${s.shop_id}`),
+            region: cleanText(s.region || 'ID') || 'ID',
+            status: s.status || 'Connected',
+            saved_at: s.saved_at || ''
+          }));
+          if (state.authorizedStores.length > 0 && !state.shopeeConfig.shopId) {
+            state.shopeeConfig.shopId = state.authorizedStores[0].shop_id;
+            localStorage.setItem(`sellerhub_shopee_shop_id_${uid}`, state.shopeeConfig.shopId);
+          }
+          saveLocalState();
+          renderIntegrationPage();
+          updateServiceIntegrationSummary();
+          fillSettingPageForm();
+          if (!silent) showToast(`${state.authorizedStores.length} toko terhubung disinkronkan.`);
+        }
+        return state.authorizedStores || [];
+      } catch {
+        return state.authorizedStores || [];
+      }
+    }
+
     async function syncFromCloudflareWorker(silent = false) {
       if (isSyncingWorker) return;
-      const cfBase = (state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+      const cfBase = getEffectiveWorkerUrl();
       if (!cfBase) {
         if (!silent) {
-          showToast('Masukkan URL Cloudflare Worker dulu di menu Service.');
-          switchModule('service');
-          setTimeout(() => document.getElementById('cfWorkerBaseUrl')?.focus(), 80);
+          showToast('Silakan hubungkan toko marketplace di halaman Integrasi terlebih dahulu.');
+          switchModule('integration');
         }
         return;
       }
@@ -2949,9 +3677,17 @@
       }
 
       try {
+        const uid = currentUser ? currentUser.uid : null;
+        if (!uid) return;
+        const ownedShops = (state.authorizedStores || []).map(s => String(s.shop_id)).filter(Boolean);
+        const targetShopId = state.shopeeConfig?.shopId || ownedShops[0] || '';
+        if (!targetShopId) {
+          if (!silent) showToast('Belum ada toko Shopee terhubung pada akun ini. Klik + Add New Store di halaman Integrasi.');
+          return;
+        }
         const qp = new URLSearchParams();
         if (state.automation?.autoArrangeEnabled) qp.set('auto_pack', '1');
-        if (state.shopeeConfig?.shopId) qp.set('shop_id', String(state.shopeeConfig.shopId).trim());
+        qp.set('shop_id', targetShopId);
         if (silent) qp.set('include_events', '0');
         const qs = qp.toString() ? `?${qp.toString()}` : '';
         let resp = await fetch(`${cfBase}/api/shopee/orders${qs}`);
@@ -2967,8 +3703,6 @@
           throw new Error(data.error || `HTTP ${resp.status}`);
         }
 
-        const uid = currentUser ? currentUser.uid : null;
-        if (!uid) return;
         const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
         if (connectedShops.length && !state.shopeeConfig.shopId) {
           state.shopeeConfig.shopId = String(connectedShops[0]);
@@ -3013,11 +3747,12 @@
           mappedList.push({
             id: `shopee_${orderSn.replace(/[^a-zA-Z0-9_-]/g, '')}`,
             userId: uid,
-            shopId: cleanText(ord.shop_id || state.shopeeConfig.shopId || ''),
+            shopId: cleanText(ord.shop_id || targetShopId || ''),
+            packageNumber: cleanText(ord.package_number || ''),
             internalNo: `#SHP${orderSn.slice(-6)}`,
             orderSn,
             marketplace: 'Shopee',
-            storeName: `Shopee: Shop #${cleanText(ord.shop_id || state.shopeeConfig.shopId || '')}`,
+            storeName: ord.shop_name ? `Shopee: ${cleanText(ord.shop_name)}` : `Shopee: Shop #${cleanText(ord.shop_id || targetShopId || '')}`,
             status,
             buyerUsername: cleanText(ord.buyer_username || ''),
             recipientMasked: cleanText(addr.name || ord.buyer_username || ''),
@@ -3048,7 +3783,7 @@
         let productsUpdated = false;
         if (!silent || state.products.length === 0) {
           try {
-            const prodQp = state.shopeeConfig?.shopId ? `?shop_id=${encodeURIComponent(String(state.shopeeConfig.shopId).trim())}` : '';
+            const prodQp = targetShopId ? `?shop_id=${encodeURIComponent(targetShopId)}` : '';
             const prodResp = await fetch(`${cfBase}/api/shopee/products${prodQp}`);
             const prodJson = await prodResp.json().catch(() => ({}));
             if (Array.isArray(prodJson.products)) {
@@ -3124,6 +3859,7 @@
           saveLocalState();
           renderProductsTable();
           renderAll();
+          renderActiveSecondaryPage();
         }
 
         const packedOk = Array.isArray(data.auto_pack_results)
@@ -3132,7 +3868,7 @@
         const packErr = Array.isArray(data.errors) ? data.errors.find(e => e.step === 'auto_pack') : null;
 
         const outEl = document.getElementById('apiConsoleOutput');
-        if (outEl && activeModule === 'service') {
+        if (outEl && activeModule === 'integration') {
           outEl.style.display = 'block';
           outEl.textContent = JSON.stringify({
             workerNeedsRedeploy,
@@ -3170,23 +3906,52 @@
       }
     }
 
-    function switchModule(mod) {
-      activeModule = mod;
-      document.querySelectorAll('.top-menu-btn').forEach(b => b.classList.toggle('active', b.dataset.module === mod));
+    function renderActiveSecondaryPage() {
+      if (activeModule === 'products') renderProductsTable();
+      else if (activeModule === 'marketing') renderMarketingPage();
+      else if (activeModule === 'inventory') renderInventoryPage();
+      else if (activeModule === 'purchase') renderPurchasePage();
+      else if (activeModule === 'wms') renderWmsPage();
+      else if (activeModule === 'report') renderReportPage();
+      else if (activeModule === 'pos') renderPosPage();
+      else if (activeModule === 'distribution') renderDistributionPage();
+      else if (activeModule === 'live') renderLivePage();
+      else if (activeModule === 'setting') fillSettingPageForm();
+      else if (activeModule === 'integration') renderIntegrationPage();
+      else if (activeModule === 'service') updateServiceIntegrationSummary();
+    }
+
+    function switchModule(mod, updateHash = true) {
+      const target = VALID_MODULES.has(mod) ? mod : 'orders';
+      activeModule = target;
+
+      const navActiveMod = target === 'integration' ? 'setting' : target;
+      document.querySelectorAll('.top-menu-btn').forEach(b => b.classList.toggle('active', b.dataset.module === navActiveMod));
       document.querySelectorAll('.module-view').forEach(v => v.classList.remove('active'));
 
-      if (mod === 'orders') {
-        document.getElementById('module-orders').classList.add('active');
-      } else if (mod === 'products') {
-        document.getElementById('module-products').classList.add('active');
-        renderProductsTable();
-      } else if (mod === 'service') {
-        document.getElementById('module-service').classList.add('active');
+      const sidebar = document.getElementById('erpSidebar');
+      if (sidebar) {
+        sidebar.classList.toggle('hidden-on-page', target === 'setting' || target === 'integration');
+      }
+
+      const sectionEl = document.getElementById(`module-${target}`);
+      if (sectionEl) sectionEl.classList.add('active');
+
+      if (target === 'service') {
         fillAiSettingsForm();
+        updateServiceIntegrationSummary();
+      } else if (target === 'integration') {
         fillShopeeConfigForm();
+        renderIntegrationPage();
       } else {
-        document.getElementById('module-generic').classList.add('active');
-        renderGenericModule(mod);
+        renderActiveSecondaryPage();
+      }
+
+      if (updateHash) {
+        const expectedHash = `#/${target}`;
+        if (window.location.hash !== expectedHash) {
+          window.location.hash = expectedHash;
+        }
       }
     }
 
@@ -3195,7 +3960,7 @@
       if (!tbody) return;
       const list = Array.isArray(state.products) ? state.products : [];
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state-box"><div style="font-size:14px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada produk dari API Shopee</div><div style="font-size:12px;">Hubungkan URL Cloudflare Worker di menu Service lalu klik <strong>Sync Shopee (Worker)</strong>.</div></div></td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state-box"><div style="font-size:14px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada produk dari API Shopee</div><div style="font-size:12px;">Hubungkan toko Shopee di menu <strong>Setting &gt; Integrasi Marketplace</strong> lalu klik <strong>Sync Shopee (Worker)</strong>.</div></div></td></tr>`;
         return;
       }
       tbody.innerHTML = list.map(p => `
@@ -3209,45 +3974,326 @@
       `).join('');
     }
 
-    function renderGenericModule(mod) {
-      const titles = {
-        marketing: ['Marketing Center', 'Promo diskon, voucher toko Shopee, dan sinkronisasi campaign.'],
-        inventory: ['Inventory & Stock Sync', 'Pemantauan stok real-time lintas toko Shopee & gudang.'],
-        purchase: ['Purchase Orders', 'Pengadaan stok supplier dan penerimaan barang masuk.'],
-        wms: ['WMS · Warehouse Management', 'Pick list massal, scan packing, dan lokasi rak gudang.'],
-        report: ['Report & Sales Analytics', 'Ringkasan omzet, rasio COD vs Prepaid, dan performa kurir dari pesanan aktif.'],
-        pos: ['POS Retail Cashier', 'Pencatatan transaksi retail kasir terhubung ke stok SKU pusat.'],
-        distribution: ['Distribution Network', 'Manajemen reseller, dropshipper, dan harga grosir.'],
-        live: ['LIVE Commerce Studio', 'Monitoring pesanan masuk saat sesi Shopee Live berlangsung.']
-      };
-      const [t, sub] = titles[mod] || ['Enterprise Module', 'Panel operasional SellerHub OMS.'];
-      document.getElementById('genericModuleTitle').textContent = t;
-      document.getElementById('genericModuleSubtitle').textContent = sub;
+    function renderKpiCards(containerId, cards) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = cards.map(c => `
+        <div class="kpi-card">
+          <div class="kpi-label">${escHtml(c.label)}</div>
+          <div class="kpi-value">${escHtml(c.value)}</div>
+        </div>
+      `).join('');
+    }
 
+    function renderMarketingPage() {
       const totalRev = state.orders.reduce((s, o) => s + getOrderTotal(o), 0);
       const codCount = state.orders.filter(o => o.paymentMethod === 'COD').length;
       const prepaidCount = state.orders.filter(o => o.paymentMethod === 'Prepaid').length;
+      renderKpiCards('marketingSummaryCards', [
+        { label: 'Total Omzet Order Aktif', value: formatIDR(totalRev) },
+        { label: 'Pesanan COD', value: `${codCount} Orders` },
+        { label: 'Pesanan Prepaid', value: `${prepaidCount} Orders` },
+        { label: 'Toko Terhubung', value: `${(state.authorizedStores || []).length} Toko` }
+      ]);
 
-      document.getElementById('genericModuleBody').innerHTML = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">
-          <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
-            <div style="font-size:11.5px;color:var(--text-muted);">Total Nilai Pesanan Aktif</div>
-            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${formatIDR(totalRev)}</div>
-          </div>
-          <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
-            <div style="font-size:11.5px;color:var(--text-muted);">Total Pesanan</div>
-            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${state.orders.length} Orders</div>
-          </div>
-          <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
-            <div style="font-size:11.5px;color:var(--text-muted);">COD vs Prepaid</div>
-            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${codCount} COD / ${prepaidCount} Prepaid</div>
-          </div>
-          <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
-            <div style="font-size:11.5px;color:var(--text-muted);">SKU Terdaftar</div>
-            <div class="tabular-nums" style="font-size:18px;font-weight:700;margin-top:4px;">${state.products.length} SKU</div>
-          </div>
-        </div>
-      `;
+      const byStore = new Map();
+      for (const ord of state.orders) {
+        const key = ord.storeName || ord.marketplace || 'Shopee';
+        const cur = byStore.get(key) || { store: key, total: 0, cod: 0, prepaid: 0, rev: 0 };
+        cur.total++;
+        if (ord.paymentMethod === 'COD') cur.cod++; else cur.prepaid++;
+        cur.rev += getOrderTotal(ord);
+        byStore.set(key, cur);
+      }
+      const tbody = document.getElementById('marketingChannelTable');
+      if (!tbody) return;
+      const rows = Array.from(byStore.values());
+      tbody.innerHTML = rows.length
+        ? rows.map(r => `<tr><td style="font-weight:600;">${escHtml(r.store)}</td><td>${r.total}</td><td>${r.cod}</td><td>${r.prepaid}</td><td class="tabular-nums">${formatIDR(r.rev)}</td></tr>`).join('')
+        : `<tr><td colspan="5"><div class="empty-state-box">Belum ada data penjualan dari toko terhubung.</div></td></tr>`;
+    }
+
+    function renderInventoryPage() {
+      const list = Array.isArray(state.products) ? state.products : [];
+      const totalStock = list.reduce((s, p) => s + Number(p.stock || 0), 0);
+      const lowCount = list.filter(p => Number(p.stock || 0) <= 5).length;
+      renderKpiCards('inventorySummaryCards', [
+        { label: 'Total Variasi SKU', value: `${list.length} SKU` },
+        { label: 'Total Unit Stok', value: `${totalStock} pcs` },
+        { label: 'Stok Menipis (<= 5)', value: `${lowCount} SKU` }
+      ]);
+      const tbody = document.getElementById('inventorySkuBody');
+      if (!tbody) return;
+      tbody.innerHTML = list.length
+        ? list.map(p => {
+            const st = Number(p.stock || 0);
+            const badge = st === 0 ? '<span class="status-badge pending">Habis</span>' : st <= 5 ? '<span class="status-badge pending">Menipis</span>' : '<span class="status-badge connected">Aman</span>';
+            return `<tr><td class="font-mono" style="color:var(--link-blue);font-weight:600;">${escHtml(p.sku)}</td><td>${escHtml(p.name)}</td><td>${escHtml(p.variation || '-')}</td><td class="tabular-nums">${st} pcs</td><td>${badge}</td></tr>`;
+          }).join('')
+        : `<tr><td colspan="5"><div class="empty-state-box">Belum ada data stok SKU. Hubungkan toko dan klik Sync Stok dari Shopee.</div></td></tr>`;
+    }
+
+    function renderPurchasePage() {
+      const soldMap = new Map();
+      for (const o of state.orders) {
+        for (const it of (o.items || [])) {
+          soldMap.set(it.sku, (soldMap.get(it.sku) || 0) + Number(it.qty || 1));
+        }
+      }
+      const list = (Array.isArray(state.products) ? state.products : []).filter(p => Number(p.stock || 0) <= 10);
+      renderKpiCards('purchaseSummaryCards', [
+        { label: 'SKU Perlu Restock (<= 10)', value: `${list.length} SKU` },
+        { label: 'Total Katalog Aktif', value: `${(state.products || []).length} SKU` },
+        { label: 'Total Unit Terjual Aktif', value: `${Array.from(soldMap.values()).reduce((a, b) => a + b, 0)} pcs` }
+      ]);
+      const tbody = document.getElementById('purchaseLowStockBody');
+      if (!tbody) return;
+      tbody.innerHTML = list.length
+        ? list.map(p => {
+            const st = Number(p.stock || 0);
+            const sold = soldMap.get(p.sku) || 0;
+            const prio = st === 0 ? 'Urgent' : st <= 5 ? 'Tinggi' : 'Normal';
+            return `<tr><td class="font-mono">${escHtml(p.sku)}</td><td>${escHtml(p.name)}</td><td class="tabular-nums">${st}</td><td class="tabular-nums">${sold}</td><td>${prio}</td></tr>`;
+          }).join('')
+        : `<tr><td colspan="5"><div class="empty-state-box">Belum ada SKU yang memerlukan restock mendesak.</div></td></tr>`;
+    }
+
+    function renderWmsPage() {
+      const queue = state.orders.filter(o => ['new', 'in_process', 'to_pickup'].includes(o.status));
+      const printed = queue.filter(o => o.labelPrinted).length;
+      renderKpiCards('wmsSummaryCards', [
+        { label: 'Antrean Gudang', value: `${queue.length} Paket` },
+        { label: 'Sudah Cetak Resi', value: `${printed} Paket` },
+        { label: 'Belum Cetak Resi', value: `${queue.length - printed} Paket` }
+      ]);
+      const tbody = document.getElementById('wmsQueueBody');
+      if (!tbody) return;
+      tbody.innerHTML = queue.length
+        ? queue.slice(0, 50).map(o => `<tr>
+            <td class="font-mono">${escHtml(o.orderSn)}</td>
+            <td>${escHtml(o.storeName)}</td>
+            <td>${escHtml(o.courier)} (${escHtml(o.shippingMethod || 'Belum Diatur')})</td>
+            <td class="font-mono">${escHtml(o.trackingNumber || '-')}</td>
+            <td>${o.labelPrinted ? 'Printed' : 'Not Printed'}</td>
+            <td>${escHtml(o.status)}</td>
+          </tr>`).join('')
+        : `<tr><td colspan="6"><div class="empty-state-box">Tidak ada antrean paket di gudang saat ini.</div></td></tr>`;
+    }
+
+    function renderReportPage() {
+      const totalRev = state.orders.reduce((s, o) => s + getOrderTotal(o), 0);
+      const shipped = state.orders.filter(o => o.status === 'shipped' || o.status === 'completed').length;
+      const inProc = state.orders.filter(o => o.status === 'in_process' || o.status === 'to_pickup').length;
+      renderKpiCards('reportSummaryCards', [
+        { label: 'Total Nilai Pesanan', value: formatIDR(totalRev) },
+        { label: 'Total Pesanan', value: `${state.orders.length} Orders` },
+        { label: 'Siap Kirim / In-Process', value: `${inProc} Orders` },
+        { label: 'Terkirim & Selesai', value: `${shipped} Orders` }
+      ]);
+      const byCourier = new Map();
+      for (const o of state.orders) {
+        const k = o.courier || 'Lainnya';
+        const cur = byCourier.get(k) || { courier: k, count: 0, pickup: 0, dropoff: 0, value: 0 };
+        cur.count++;
+        if (o.shippingMethod === 'dropoff') cur.dropoff++; else cur.pickup++;
+        cur.value += getOrderTotal(o);
+        byCourier.set(k, cur);
+      }
+      const tbody = document.getElementById('reportCourierBody');
+      if (!tbody) return;
+      const rows = Array.from(byCourier.values());
+      tbody.innerHTML = rows.length
+        ? rows.map(r => `<tr><td style="font-weight:600;">${escHtml(r.courier)}</td><td>${r.count}</td><td>${r.pickup}</td><td>${r.dropoff}</td><td class="tabular-nums">${formatIDR(r.value)}</td></tr>`).join('')
+        : `<tr><td colspan="5"><div class="empty-state-box">Belum ada transaksi untuk dilaporkan.</div></td></tr>`;
+    }
+
+    function renderPosPage() {
+      const posOrders = state.orders.filter(o => o.marketplace === 'Manual Orders');
+      const posRev = posOrders.reduce((s, o) => s + getOrderTotal(o), 0);
+      renderKpiCards('posSummaryCards', [
+        { label: 'Total Transaksi POS / Manual', value: `${posOrders.length} Orders` },
+        { label: 'Nilai Transaksi POS', value: formatIDR(posRev) }
+      ]);
+      const tbody = document.getElementById('posOrdersBody');
+      if (!tbody) return;
+      tbody.innerHTML = posOrders.length
+        ? posOrders.map(o => `<tr>
+            <td class="font-mono">${escHtml(o.internalNo)}</td>
+            <td>${escHtml(o.recipientMasked)}</td>
+            <td>${escHtml((o.items || []).map(i => `${i.name} x${i.qty}`).join(', '))}</td>
+            <td>${escHtml(o.paymentMethod)}</td>
+            <td class="tabular-nums">${formatIDR(getOrderTotal(o))}</td>
+            <td>${escHtml(o.status)}</td>
+          </tr>`).join('')
+        : `<tr><td colspan="6"><div class="empty-state-box">Belum ada transaksi POS / Manual pada akun ini.</div></td></tr>`;
+    }
+
+    function renderDistributionPage() {
+      const stores = Array.isArray(state.authorizedStores) ? state.authorizedStores : [];
+      renderKpiCards('distSummaryCards', [
+        { label: 'Toko Terotorisasi', value: `${stores.length} Toko` },
+        { label: 'Total Order Terdistribusi', value: `${state.orders.length} Orders` }
+      ]);
+      const tbody = document.getElementById('distStoreBody');
+      if (!tbody) return;
+      tbody.innerHTML = stores.length
+        ? stores.map(s => {
+            const cnt = state.orders.filter(o => String(o.shopId) === String(s.shop_id)).length;
+            return `<tr><td style="font-weight:600;">${escHtml(s.marketplace)}</td><td>${escHtml(s.shop_name)}</td><td class="font-mono">${escHtml(s.shop_id)}</td><td>${escHtml(s.region)}</td><td>${cnt} Orders</td></tr>`;
+          }).join('')
+        : `<tr><td colspan="5"><div class="empty-state-box">Belum ada toko terhubung. Klik Kelola Toko Terhubung untuk login marketplace.</div></td></tr>`;
+    }
+
+    function renderLivePage() {
+      const arranged = state.orders.filter(o => Boolean(o.shippingMethod)).length;
+      renderKpiCards('liveSummaryCards', [
+        { label: 'Order Masuk Terpantau', value: `${state.orders.length} Orders` },
+        { label: 'Sudah Auto-Arrange', value: `${arranged} Orders` },
+        { label: 'Mode Auto-Pack', value: state.automation.autoArrangeEnabled ? `Aktif (${state.automation.defaultMethod})` : 'Manual' }
+      ]);
+      const tbody = document.getElementById('liveRecentOrdersBody');
+      if (!tbody) return;
+      const latest = state.orders.slice(0, 20);
+      tbody.innerHTML = latest.length
+        ? latest.map(o => `<tr>
+            <td>${escHtml(o.createdAt)}</td>
+            <td class="font-mono">${escHtml(o.orderSn)}</td>
+            <td>${escHtml(o.buyerUsername || o.recipientMasked)}</td>
+            <td>${escHtml(o.courier)}</td>
+            <td class="tabular-nums">${formatIDR(getOrderTotal(o))}</td>
+            <td>${o.shippingMethod ? `<span class="status-badge connected">${escHtml(o.shippingMethod.toUpperCase())}</span>` : '<span class="status-badge pending">Menunggu</span>'}</td>
+          </tr>`).join('')
+        : `<tr><td colspan="6"><div class="empty-state-box">Belum ada order live masuk.</div></td></tr>`;
+    }
+
+    function fillSettingPageForm() {
+      const a = state.automation || {};
+      const elAuto = document.getElementById('settingAutoArrangeSel');
+      if (elAuto) elAuto.value = String(Boolean(a.autoArrangeEnabled));
+      const elMethod = document.getElementById('settingDefaultShipMethodSel');
+      if (elMethod) elMethod.value = a.defaultMethod || 'pickup';
+      const elAddr = document.getElementById('settingDefaultPickupAddrInput');
+      if (elAddr) elAddr.value = a.defaultPickupAddress || '';
+      const elPaper = document.getElementById('settingPrintPaperSizeSel');
+      if (elPaper) elPaper.value = a.printPaperSize || '100x150';
+      const elPrint = document.getElementById('settingAutoUpdatePrintedSel');
+      if (elPrint) elPrint.value = String(Boolean(a.autoUpdatePrinted));
+
+      const badge = document.getElementById('settingStoresBadge');
+      if (badge) {
+        const count = (state.authorizedStores || []).length;
+        badge.textContent = count > 0
+          ? `${count} toko marketplace terhubung pada akun ini. Klik Buka Halaman Integrasi untuk menambah atau mengelola toko.`
+          : 'Belum ada toko terhubung. Hubungkan toko dalam 1 klik login marketplace tanpa input manual Shop ID atau Partner Key.';
+      }
+    }
+
+    function updateServiceIntegrationSummary() {
+      const el = document.getElementById('serviceConnectedSummary');
+      if (!el) return;
+      const stores = state.authorizedStores || [];
+      el.textContent = stores.length > 0
+        ? `${stores.length} toko terhubung (${stores.map(s => s.shop_name).join(', ')}). Siap auto-pack & sinkronisasi real-time.`
+        : 'Belum ada toko terhubung pada akun ini. Hubungkan toko cukup 1 klik login marketplace.';
+    }
+
+    function renderIntegrationPage() {
+      document.querySelectorAll('[data-int-nav]').forEach(b => b.classList.toggle('active', b.dataset.intNav === integrationSubView));
+      const storesView = document.getElementById('intStoresView');
+      const otherView = document.getElementById('intOtherView');
+      if (storesView) storesView.style.display = integrationSubView === 'stores' ? 'block' : 'none';
+      if (otherView) otherView.style.display = integrationSubView === 'other' ? 'block' : 'none';
+
+      const stores = Array.isArray(state.authorizedStores) ? state.authorizedStores : [];
+      const authPlatforms = new Set(stores.map(s => s.marketplace || 'Shopee'));
+      const allMarketplaces = 8;
+      const authMktEl = document.getElementById('tabAuthMktCount');
+      const unauthMktEl = document.getElementById('tabUnauthMktCount');
+      const allMktEl = document.getElementById('tabAllMktCount');
+      if (allMktEl) allMktEl.textContent = allMarketplaces;
+      if (authMktEl) authMktEl.textContent = authPlatforms.size;
+      if (unauthMktEl) unauthMktEl.textContent = Math.max(0, allMarketplaces - authPlatforms.size);
+
+      document.querySelectorAll('.auth-platform-tab').forEach(t => t.classList.toggle('active', t.dataset.platformTab === integrationPlatformTab));
+      document.querySelectorAll('.mkt-tile').forEach(t => t.classList.toggle('active', t.dataset.mktFilter === integrationMktFilter));
+      document.querySelectorAll('[data-region-tab]').forEach(t => t.classList.toggle('active', t.dataset.regionTab === integrationRegionTab));
+
+      const idCount = stores.filter(s => String(s.region || 'ID').toUpperCase() === 'ID').length;
+      const otherCount = stores.length - idCount;
+      const allCountEl = document.getElementById('allStoresCount');
+      const idCountEl = document.getElementById('idStoresCount');
+      const otherCountEl = document.getElementById('otherStoresCount');
+      if (allCountEl) allCountEl.textContent = stores.length;
+      if (idCountEl) idCountEl.textContent = idCount;
+      if (otherCountEl) otherCountEl.textContent = otherCount;
+
+      const q = integrationSearchQuery.trim().toLowerCase();
+      const filtered = stores.filter(s => {
+        if (integrationPlatformTab === 'unauthorized') return false;
+        if (integrationMktFilter !== 'All' && (s.marketplace || 'Shopee') !== integrationMktFilter) return false;
+        const reg = String(s.region || 'ID').toUpperCase();
+        if (integrationRegionTab === 'ID' && reg !== 'ID') return false;
+        if (integrationRegionTab === 'other' && reg === 'ID') return false;
+        if (q && !`${s.shop_name} ${s.shop_id} ${s.marketplace}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('authorizedStoresTableBody');
+      if (!tbody) return;
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state-box"><div style="font-size:14px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada toko terhubung</div><div style="font-size:12px;">Klik <strong>+ Add New Store</strong> untuk login dengan akun Shopee Anda secara otomatis.</div></div></td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(s => `
+        <tr>
+          <td style="font-weight:600;">${escHtml(s.marketplace || 'Shopee')}</td>
+          <td style="font-weight:600;color:var(--text-main);">${escHtml(s.shop_name || `Shopee #${s.shop_id}`)}</td>
+          <td class="font-mono">${escHtml(s.shop_id)}</td>
+          <td>${escHtml(s.region || 'ID')}</td>
+          <td><span class="status-badge connected">${escHtml(s.status || 'Connected')}</span></td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" data-store-sync="${escHtml(s.shop_id)}">Sync</button>
+              <button type="button" class="btn btn-danger btn-sm" data-store-disconnect="${escHtml(s.shop_id)}">Disconnect</button>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('[data-store-sync]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.shopeeConfig.shopId = btn.dataset.storeSync;
+          syncFromCloudflareWorker(false);
+        });
+      });
+
+      tbody.querySelectorAll('[data-store-disconnect]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const sid = btn.dataset.storeDisconnect;
+          const cfBase = getEffectiveWorkerUrl();
+          const uid = currentUser?.uid || '';
+          if (cfBase) {
+            try {
+              await fetch(`${cfBase}/api/shopee/disconnect-shop`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ shopId: sid, uid })
+              });
+            } catch {}
+          }
+          state.authorizedStores = (state.authorizedStores || []).filter(st => String(st.shop_id) !== String(sid));
+          if (state.shopeeConfig.shopId === sid) {
+            state.shopeeConfig.shopId = state.authorizedStores[0]?.shop_id || '';
+            if (uid) localStorage.setItem(`sellerhub_shopee_shop_id_${uid}`, state.shopeeConfig.shopId);
+          }
+          saveLocalState();
+          renderIntegrationPage();
+          updateServiceIntegrationSummary();
+          fillSettingPageForm();
+          showToast(`Toko #${sid} diputuskan dari akun ini.`);
+        });
+      });
     }
 
     function fillAiSettingsForm() {
@@ -3272,20 +4318,42 @@
     }
 
     function updateShopeeAuthHref(baseUrl) {
-      const link = document.getElementById('authorizeShopeeShopLink');
+      const link = document.getElementById('shopeeOAuthLoginLink');
       if (!link) return;
-      const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
-      link.href = clean ? `${clean}/api/shopee/auth-url?open=1` : '#';
+      const clean = String(baseUrl || getEffectiveWorkerUrl() || '').trim().replace(/\/+$/, '');
+      if (!clean) {
+        link.href = '#';
+        return;
+      }
+      const qp = new URLSearchParams({ open: '1' });
+      if (currentUser?.uid) qp.set('uid', currentUser.uid);
+      const returnBase = `${window.location.origin}${window.location.pathname}`;
+      qp.set('return_to', returnBase);
+      link.href = `${clean}/api/shopee/auth-url?${qp.toString()}`;
+    }
+
+    function openConnectShopeeModal() {
+      const cfBase = getEffectiveWorkerUrl();
+      const setupBox = document.getElementById('modalWorkerSetupBox');
+      const actionBox = document.getElementById('modalOAuthActionBox');
+      const inputEl = document.getElementById('modalWorkerUrlInput');
+      if (inputEl) inputEl.value = state.shopeeConfig?.cfWorkerUrl || '';
+      if (cfBase) {
+        if (setupBox) setupBox.style.display = 'none';
+        if (actionBox) actionBox.style.display = 'flex';
+        updateShopeeAuthHref(cfBase);
+      } else {
+        if (setupBox) setupBox.style.display = 'block';
+        if (actionBox) actionBox.style.display = 'none';
+      }
+      openModal('connectShopeeModal');
     }
 
     function fillShopeeConfigForm() {
-      const uid = currentUser?.uid;
       const cfVal = state.shopeeConfig?.cfWorkerUrl || '';
-      document.getElementById('cfWorkerBaseUrl').value = cfVal;
-      updateShopeeAuthHref(cfVal);
-      document.getElementById('apiPartnerId').value = state.shopeeConfig?.partnerId || '';
-      document.getElementById('apiPartnerKey').value = uid ? (localStorage.getItem(`sellerhub_shopee_partner_key_${uid}`) || '') : '';
-      document.getElementById('apiShopId').value = state.shopeeConfig?.shopId || '';
+      const cfInput = document.getElementById('cfWorkerBaseUrl');
+      if (cfInput) cfInput.value = cfVal;
+      updateShopeeAuthHref(getEffectiveWorkerUrl());
       const outEl = document.getElementById('apiConsoleOutput');
       if (outEl) { outEl.style.display = 'none'; outEl.textContent = ''; }
     }
@@ -3358,9 +4426,17 @@
     document.querySelectorAll('.top-menu-btn').forEach(btn => {
       btn.addEventListener('click', () => switchModule(btn.dataset.module));
     });
+    document.querySelectorAll('[data-goto-module]').forEach(btn => {
+      btn.addEventListener('click', () => switchModule(btn.dataset.gotoModule));
+    });
     document.getElementById('brandHomeBtn').addEventListener('click', (e) => { e.preventDefault(); switchModule('orders'); });
     document.getElementById('backToOrdersFromServiceBtn').addEventListener('click', () => switchModule('orders'));
-    document.getElementById('genericReturnOrdersBtn').addEventListener('click', () => switchModule('orders'));
+
+    window.addEventListener('hashchange', () => {
+      if (!currentUser) return;
+      const target = parseHashModule();
+      if (target !== activeModule) switchModule(target, false);
+    });
 
     // Sidebar Collapsible Groups & Secondary Actions
     document.querySelectorAll('[data-collapse-group]').forEach(btn => {
@@ -3385,7 +4461,7 @@
         }
         else if (act === 'goto-cancel') { activeStatus = 'cancel'; switchModule('orders'); renderAll(); }
         else if (act === 'goto-voided') { activeStatus = 'voided'; switchModule('orders'); renderAll(); }
-        else if (act === 'open-settings') openSettingsModal();
+        else if (act === 'open-settings') switchModule('setting');
         else if (act === 'open-service') switchModule('service');
         else if (act === 'open-scan') openModal('scanModal');
         else if (act === 'print-summary') printOrders(getFilteredOrders(), 'picklist');
@@ -3602,10 +4678,30 @@
       openModal('settingsModal');
     }
 
-    document.getElementById('globalSettingsBtn').addEventListener('click', openSettingsModal);
-    document.getElementById('bannerAutoRulesBtn').addEventListener('click', openSettingsModal);
-    document.getElementById('menuOpenAutoRulesBtn').addEventListener('click', () => { closeAllDropdowns(); openSettingsModal(); });
+    document.getElementById('globalSettingsBtn').addEventListener('click', () => switchModule('setting'));
+    document.getElementById('bannerAutoRulesBtn').addEventListener('click', () => switchModule('setting'));
+    document.getElementById('menuOpenAutoRulesBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('setting'); });
+    document.getElementById('menuOpenIntegrationBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('integration'); });
     document.getElementById('menuOpenServiceBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('service'); });
+
+    document.getElementById('openIntegrationFromSettingBtn').addEventListener('click', () => switchModule('integration'));
+    document.getElementById('openIntegrationCardBtn').addEventListener('click', () => switchModule('integration'));
+    document.getElementById('openIntegrationFromServiceBtn').addEventListener('click', () => switchModule('integration'));
+    document.getElementById('backToSettingFromIntegrationBtn').addEventListener('click', () => switchModule('setting'));
+
+    document.getElementById('saveSettingPageBtn').addEventListener('click', async () => {
+      state.automation = {
+        autoArrangeEnabled: document.getElementById('settingAutoArrangeSel').value === 'true',
+        defaultMethod: document.getElementById('settingDefaultShipMethodSel').value,
+        defaultPickupAddress: document.getElementById('settingDefaultPickupAddrInput').value.trim(),
+        printPaperSize: document.getElementById('settingPrintPaperSizeSel').value,
+        autoUpdatePrinted: document.getElementById('settingAutoUpdatePrintedSel').value === 'true'
+      };
+      await persistAutomationToFirestore();
+      saveLocalState();
+      renderAll();
+      showToast('Pengaturan sistem & cetak disimpan.');
+    });
 
     document.getElementById('saveAutoSettingsModalBtn').addEventListener('click', async () => {
       state.automation = {
@@ -3617,6 +4713,7 @@
       };
       await persistAutomationToFirestore();
       saveLocalState();
+      fillSettingPageForm();
       renderAll();
       closeModal('settingsModal');
       showToast('Pengaturan otomatis & cetak disimpan.');
@@ -3745,47 +4842,106 @@
       }
     });
 
-    document.getElementById('cfWorkerBaseUrl').addEventListener('input', (e) => {
-      updateShopeeAuthHref(e.target.value);
+    document.getElementById('syncInventoryFromShopeeBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
+    document.getElementById('liveSyncNowBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
+    document.getElementById('wmsScanShipBtn').addEventListener('click', () => {
+      document.getElementById('scanResultBox').innerHTML = '';
+      openModal('scanModal');
+    });
+    document.getElementById('wmsPrintSummaryBtn').addEventListener('click', () => printOrders(getFilteredOrders(), 'picklist'));
+    document.getElementById('posCreateOrderBtn').addEventListener('click', () => {
+      const prods = Array.isArray(state.products) ? state.products : [];
+      document.getElementById('manualSkuSel').innerHTML = prods.length
+        ? prods.map(p => `<option value="${escHtml(p.sku)}">${escHtml(p.sku)} · ${escHtml(p.name)} (${formatIDR(p.price)})</option>`).join('')
+        : '<option value="">Belum ada SKU Shopee — sync produk dulu</option>';
+      openModal('manualOrderModal');
     });
 
-    document.getElementById('authorizeShopeeShopLink').addEventListener('click', (e) => {
-      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
-      if (!base) {
-        e.preventDefault();
-        showToast('Masukkan URL Cloudflare Worker dulu.');
-        return;
+    // Integration Page Controls
+    document.querySelectorAll('[data-int-nav]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        integrationSubView = btn.dataset.intNav;
+        renderIntegrationPage();
+      });
+    });
+    document.querySelectorAll('.auth-platform-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        integrationPlatformTab = btn.dataset.platformTab;
+        renderIntegrationPage();
+      });
+    });
+    document.querySelectorAll('.mkt-tile').forEach(btn => {
+      btn.addEventListener('click', () => {
+        integrationMktFilter = btn.dataset.mktFilter;
+        renderIntegrationPage();
+      });
+    });
+    document.querySelectorAll('[data-region-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        integrationRegionTab = btn.dataset.regionTab;
+        renderIntegrationPage();
+      });
+    });
+    document.getElementById('storeSearchInput').addEventListener('input', (e) => {
+      integrationSearchQuery = e.target.value;
+      renderIntegrationPage();
+    });
+    document.getElementById('addNewStoreBtn').addEventListener('click', openConnectShopeeModal);
+    document.getElementById('syncAllStoresBtn').addEventListener('click', async () => {
+      await fetchConnectedShops(false);
+      await syncFromCloudflareWorker(false);
+    });
+    document.getElementById('saveModalWorkerUrlBtn').addEventListener('click', () => {
+      const uid = currentUser?.uid;
+      if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
+      const urlVal = document.getElementById('modalWorkerUrlInput').value.trim().replace(/\/+$/, '');
+      if (!urlVal) return showToast('Masukkan URL Cloudflare Worker dulu.');
+      state.shopeeConfig.cfWorkerUrl = urlVal;
+      localStorage.setItem(`sellerhub_cf_worker_url_${uid}`, urlVal);
+      saveLocalState();
+      fillShopeeConfigForm();
+      openConnectShopeeModal();
+      showToast('URL Engine Worker disimpan. Silakan klik Login dengan Akun Shopee.');
+    });
+    document.getElementById('refreshStoresAfterLoginBtn').addEventListener('click', async () => {
+      await fetchConnectedShops(false);
+      closeModal('connectShopeeModal');
+      if (getEffectiveWorkerUrl()) {
+        startWorkerAutoSync();
+        await syncFromCloudflareWorker(false);
       }
-      updateShopeeAuthHref(base);
+    });
+    document.getElementById('printPdfLabelBtn').addEventListener('click', () => {
+      const frame = document.getElementById('pdfLabelFrame');
+      if (frame?.contentWindow) {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      }
+    });
+
+    document.getElementById('cfWorkerBaseUrl').addEventListener('input', (e) => {
+      updateShopeeAuthHref(e.target.value);
     });
 
     document.getElementById('saveShopeeConfigBtn').addEventListener('click', async () => {
       const uid = currentUser?.uid;
       if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
       const cfUrl = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
-      const partnerId = document.getElementById('apiPartnerId').value.trim();
-      const partnerKey = document.getElementById('apiPartnerKey').value.trim();
-      const shopId = document.getElementById('apiShopId').value.trim();
-      updateShopeeAuthHref(cfUrl);
-      state.shopeeConfig = { cfWorkerUrl: cfUrl, partnerId, shopId };
+      state.shopeeConfig.cfWorkerUrl = cfUrl;
       localStorage.setItem(`sellerhub_cf_worker_url_${uid}`, cfUrl);
-      localStorage.setItem(`sellerhub_shopee_partner_id_${uid}`, partnerId);
-      localStorage.setItem(`sellerhub_shopee_shop_id_${uid}`, shopId);
-      if (partnerKey) localStorage.setItem(`sellerhub_shopee_partner_key_${uid}`, partnerKey);
-      else localStorage.removeItem(`sellerhub_shopee_partner_key_${uid}`);
       saveLocalState();
-      await persistAutomationToFirestore();
-      showToast('Konfigurasi Shopee & Cloudflare Worker disimpan untuk akun ini.');
-      if (cfUrl) {
+      updateShopeeAuthHref(getEffectiveWorkerUrl());
+      showToast('URL Engine Worker disimpan untuk akun ini.');
+      if (getEffectiveWorkerUrl()) {
+        await fetchConnectedShops(true);
         startWorkerAutoSync();
-        syncFromCloudflareWorker(false);
       } else {
         stopWorkerAutoSync();
       }
     });
 
     document.getElementById('enableShopeePushBtn').addEventListener('click', async () => {
-      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
       const out = document.getElementById('apiConsoleOutput');
       if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
       out.style.display = 'block';
@@ -3809,7 +4965,7 @@
     });
 
     document.getElementById('checkShopeePushBtn').addEventListener('click', async () => {
-      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
       const out = document.getElementById('apiConsoleOutput');
       if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
       out.style.display = 'block';
@@ -3831,7 +4987,7 @@
     });
 
     document.getElementById('testCfWorkerBtn').addEventListener('click', async () => {
-      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+      const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
       const out = document.getElementById('apiConsoleOutput');
       if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
       out.style.display = 'block';
@@ -3840,26 +4996,6 @@
         const data = await safeJson(resp);
         out.textContent = JSON.stringify(data, null, 2);
         if (resp.ok && !data.error) showToast('Koneksi Worker berhasil.');
-      } catch (err) {
-        out.textContent = JSON.stringify({ error: err.message }, null, 2);
-      }
-    });
-
-    document.getElementById('testSignPreviewBtn').addEventListener('click', async () => {
-      const out = document.getElementById('apiConsoleOutput');
-      out.style.display = 'block';
-      try {
-        const resp = await fetch(`${getApiBase()}/api/shopee/sign-preview`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            partnerId: document.getElementById('apiPartnerId').value.trim(),
-            partnerKey: document.getElementById('apiPartnerKey').value.trim(),
-            shopId: document.getElementById('apiShopId').value.trim(),
-            apiPath: '/api/v2/logistics/ship_order'
-          })
-        });
-        out.textContent = JSON.stringify(await safeJson(resp), null, 2);
       } catch (err) {
         out.textContent = JSON.stringify({ error: err.message }, null, 2);
       }

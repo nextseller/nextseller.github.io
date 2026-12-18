@@ -112,7 +112,25 @@ async function registerConnectedShopId(env, shopId) {
   }
 }
 
-async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', shopId = '', query = null, body = null } = {}) {
+function getOwnerShopsKey(env, uid) {
+  const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+  return `owner_shops:${tag}:${String(uid || '').trim()}`;
+}
+
+async function registerOwnerShopId(env, uid, shopId) {
+  const cleanUid = String(uid || '').trim();
+  const cleanShop = String(shopId || '').trim();
+  if (!cleanUid || !cleanShop || !env.SHOPEE_KV) return;
+  const key = getOwnerShopsKey(env, cleanUid);
+  const existing = safeJsonParse(await env.SHOPEE_KV.get(key).catch(() => null), []);
+  const list = Array.isArray(existing) ? existing.map((id) => String(id).trim()).filter(Boolean) : [];
+  if (!list.includes(cleanShop)) {
+    list.push(cleanShop);
+    await env.SHOPEE_KV.put(key, JSON.stringify(list)).catch(() => null);
+  }
+}
+
+async function shopeeFetchRaw(env, apiPath, { method = 'GET', accessToken = '', shopId = '', query = null, body = null } = {}) {
   const host = getShopeeHost(env);
   const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath, accessToken, shopId);
 
@@ -135,7 +153,14 @@ async function shopeeFetch(env, apiPath, { method = 'GET', accessToken = '', sho
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const text = await resp.text();
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  const buffer = await resp.arrayBuffer();
+  return { resp, contentType, buffer };
+}
+
+async function shopeeFetch(env, apiPath, options = {}) {
+  const { resp, buffer } = await shopeeFetchRaw(env, apiPath, options);
+  const text = new TextDecoder().decode(buffer);
   const parsed = safeJsonParse(text, null);
   if (parsed && typeof parsed === 'object') return parsed;
   return {
@@ -156,6 +181,7 @@ async function refreshShopToken(env, shopId, saved) {
   });
   if (refreshed?.access_token) {
     const nextData = {
+      ...saved,
       ...refreshed,
       shop_id: Number(shopId),
       saved_at: new Date().toISOString(),
@@ -297,7 +323,12 @@ export default {
     // 1. Shopee OAuth Authorization URL generator (add ?open=1 to redirect immediately)
     if (url.pathname === '/api/shopee/auth-url' && request.method === 'GET') {
       const apiPath = '/api/v2/shop/auth_partner';
-      const redirectUrl = `${url.origin}/api/shopee/callback`;
+      const uid = (url.searchParams.get('uid') || '').trim();
+      const returnTo = (url.searchParams.get('return_to') || '').trim();
+      const cbParams = new URLSearchParams();
+      if (uid) cbParams.set('uid', uid);
+      if (returnTo && /^https?:\/\//i.test(returnTo)) cbParams.set('return_to', returnTo);
+      const redirectUrl = `${url.origin}/api/shopee/callback${cbParams.toString() ? `?${cbParams.toString()}` : ''}`;
       const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath);
       const authUrl = `${getShopeeHost(env)}${apiPath}?partner_id=${partnerId}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectUrl)}`;
       if (url.searchParams.get('open') === '1') {
@@ -306,10 +337,12 @@ export default {
       return jsonResponse({ authUrl, redirectUrl, timestamp });
     }
 
-    // 2. Shopee OAuth Callback -> Exchange code for access_token & save to KV
+    // 2. Shopee OAuth Callback -> Exchange code, fetch Shop Info automatically, save to KV, redirect cleanly
     if (url.pathname === '/api/shopee/callback' && request.method === 'GET') {
       const code = url.searchParams.get('code');
       const shopId = url.searchParams.get('shop_id');
+      const uid = (url.searchParams.get('uid') || '').trim();
+      const returnTo = (url.searchParams.get('return_to') || '').trim();
       if (!code || !shopId) {
         return jsonResponse({ error: 'Missing code or shop_id' }, 400);
       }
@@ -321,19 +354,60 @@ export default {
           partner_id: Number(String(env.SHOPEE_PARTNER_ID || '').trim()),
         },
       });
+
+      let shopName = '';
+      let region = 'ID';
+      if (tokenRes.access_token) {
+        const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
+          method: 'GET',
+          accessToken: tokenRes.access_token,
+          shopId,
+        }).catch(() => null);
+        shopName = String(infoRes?.response?.shop_name || infoRes?.shop_name || '').trim();
+        region = String(infoRes?.response?.region || infoRes?.region || 'ID').trim() || 'ID';
+      }
+
       if (env.SHOPEE_KV && tokenRes.access_token) {
         await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
           ...tokenRes,
           shop_id: Number(shopId),
+          shop_name: shopName,
+          region,
+          owner_uid: uid,
           shopee_env: env.SHOPEE_ENV || 'sandbox',
           saved_at: new Date().toISOString(),
         }));
         await registerConnectedShopId(env, shopId);
+        if (uid) await registerOwnerShopId(env, uid, shopId);
       }
+
+      if (tokenRes.access_token && returnTo && /^https?:\/\//i.test(returnTo) && url.searchParams.get('format') !== 'json') {
+        const cleanBase = returnTo.split('#')[0];
+        const qp = new URLSearchParams({
+          shopee_connected: '1',
+          shop_id: String(shopId),
+          shop_name: shopName,
+          region,
+        });
+        return Response.redirect(`${cleanBase}?${qp.toString()}#/integration`, 302);
+      }
+
+      if (url.searchParams.get('format') !== 'json') {
+        const statusHtml = tokenRes.access_token
+          ? `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Shopee Terhubung</title></head><body style="font-family:Inter,Arial,sans-serif;background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="background:#fff;padding:28px 32px;border-radius:10px;border:1px solid #E5E7EB;max-width:440px;text-align:center;"><h2 style="margin:0 0 8px;color:#059669;">Toko Shopee Berhasil Terhubung</h2><p style="margin:0 0 14px;color:#374151;font-size:14px;"><strong>${shopName || `Shop #${shopId}`}</strong> (Shop ID: ${shopId} · ${region})</p><p style="margin:0;color:#6B7280;font-size:13px;">Silakan tutup tab ini dan kembali ke SellerHub, toko Anda sudah otomatis tersinkron.</p></div></body></html>`
+          : `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Gagal Otorisasi Shopee</title></head><body style="font-family:Inter,Arial,sans-serif;background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="background:#fff;padding:28px 32px;border-radius:10px;border:1px solid #E5E7EB;max-width:440px;text-align:center;"><h2 style="margin:0 0 8px;color:#DC2626;">Otorisasi Shopee Gagal</h2><p style="margin:0;color:#374151;font-size:13px;">${tokenRes.message || tokenRes.error || 'Terjadi kesalahan saat menukar token.'}</p></div></body></html>`;
+        return new Response(statusHtml, {
+          status: tokenRes.access_token ? 200 : 400,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+
       return jsonResponse({
         ok: Boolean(tokenRes.access_token),
         env: env.SHOPEE_ENV || 'sandbox',
         shop_id: shopId,
+        shop_name: shopName,
+        region,
         token_saved: Boolean(tokenRes.access_token),
         error: tokenRes.error || '',
         message: tokenRes.message || '',
@@ -623,6 +697,9 @@ export default {
           }
           fetchedOrders.push({
             shop_id: shopId,
+            shop_name: tok.shop_name || '',
+            region: tok.region || 'ID',
+            package_number: ord.package_list?.[0]?.package_number || '',
             tracking_number: trackingNumber,
             ...ord,
             order_status: orderStatus,
@@ -641,6 +718,238 @@ export default {
         events,
         errors,
       });
+    }
+
+    // 4b2. List authorized Shopee shops (with shop_name & region from get_shop_info)
+    if (url.pathname === '/api/shopee/shops' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, shops: [], error: 'SHOPEE_KV belum terpasang di Worker.' }, 200);
+      }
+      const uid = (url.searchParams.get('uid') || '').trim();
+      let shopIds = [];
+      if (uid) {
+        const ownerRaw = await env.SHOPEE_KV.get(getOwnerShopsKey(env, uid)).catch(() => null);
+        const ownerList = safeJsonParse(ownerRaw, null);
+        if (Array.isArray(ownerList)) shopIds = ownerList.map((id) => String(id).trim()).filter(Boolean);
+      } else {
+        shopIds = await getConnectedShopIds(env);
+      }
+
+      const shops = [];
+      for (const shopId of shopIds) {
+        const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+        const tok = safeJsonParse(rawTok, null);
+        if (!tok?.access_token) continue;
+        let shopName = String(tok.shop_name || '').trim();
+        let region = String(tok.region || 'ID').trim() || 'ID';
+        if (!shopName) {
+          const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+          }).catch(() => null);
+          shopName = String(infoRes?.response?.shop_name || infoRes?.shop_name || '').trim();
+          region = String(infoRes?.response?.region || infoRes?.region || region).trim() || 'ID';
+          if (shopName) {
+            await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
+              ...tok,
+              shop_name: shopName,
+              region,
+            })).catch(() => null);
+          }
+        }
+        shops.push({
+          marketplace: 'Shopee',
+          shop_id: String(shopId),
+          shop_name: shopName || `Shopee #${shopId}`,
+          region,
+          status: 'Connected',
+          shopee_env: tok.shopee_env || env.SHOPEE_ENV || 'sandbox',
+          saved_at: tok.saved_at || '',
+        });
+      }
+      return jsonResponse({ ok: true, env: env.SHOPEE_ENV || 'sandbox', shops });
+    }
+
+    // 4b3. Disconnect a connected Shopee shop
+    if (url.pathname === '/api/shopee/disconnect-shop' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shopId || body.shop_id || '').trim();
+      const uid = String(body.uid || '').trim();
+      if (!shopId) return jsonResponse({ ok: false, error: 'shopId wajib diisi.' }, 400);
+
+      await env.SHOPEE_KV.delete(getTokenKey(env, shopId)).catch(() => null);
+      const idxKey = getShopsIndexKey(env);
+      const existingIdx = safeJsonParse(await env.SHOPEE_KV.get(idxKey).catch(() => null), []);
+      if (Array.isArray(existingIdx)) {
+        await env.SHOPEE_KV.put(idxKey, JSON.stringify(existingIdx.filter((id) => String(id) !== shopId))).catch(() => null);
+      }
+      if (uid) {
+        const ownerKey = getOwnerShopsKey(env, uid);
+        const ownerIdx = safeJsonParse(await env.SHOPEE_KV.get(ownerKey).catch(() => null), []);
+        if (Array.isArray(ownerIdx)) {
+          await env.SHOPEE_KV.put(ownerKey, JSON.stringify(ownerIdx.filter((id) => String(id) !== shopId))).catch(() => null);
+        }
+      }
+      return jsonResponse({ ok: true, shop_id: shopId, disconnected: true });
+    }
+
+    // 4b4. Official Shopee Shipping Document PDF (matches Shopee Seller Center label 100%)
+    if (url.pathname === '/api/shopee/shipping-document' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      const rawOrders = Array.isArray(body.orderList) && body.orderList.length
+        ? body.orderList
+        : (body.orderSn || body.order_sn ? [{ order_sn: body.orderSn || body.order_sn, package_number: body.packageNumber || body.package_number || '', tracking_number: body.trackingNumber || body.tracking_number || '' }] : []);
+      if (!rawOrders.length) {
+        return jsonResponse({ ok: false, error: 'orderList atau orderSn wajib diisi.' }, 400);
+      }
+      if (!shopId) {
+        const shopIds = await getConnectedShopIds(env);
+        shopId = shopIds[0] || '';
+      }
+      if (!shopId) {
+        return jsonResponse({ ok: false, error: 'shopId tidak ditemukan di KV.' }, 400);
+      }
+      const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+      let tok = safeJsonParse(rawTok, null);
+      if (!tok?.access_token) {
+        return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersimpan. Hubungkan toko Shopee terlebih dahulu.` }, 401);
+      }
+
+      // Enrich missing package_number / tracking_number
+      const orderList = [];
+      const missingSn = rawOrders.filter((o) => !o.package_number).map((o) => o.order_sn).filter(Boolean);
+      const pkgMap = new Map();
+      if (missingSn.length > 0) {
+        let det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: { order_sn_list: missingSn.slice(0, 50).join(','), response_optional_fields: 'package_list' },
+        });
+        if (det.error && /token|auth/i.test(String(det.error)) && tok.refresh_token) {
+          const refreshed = await refreshShopToken(env, shopId, tok);
+          if (refreshed?.access_token) {
+            tok = refreshed;
+            det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: { order_sn_list: missingSn.slice(0, 50).join(','), response_optional_fields: 'package_list' },
+            });
+          }
+        }
+        for (const od of (det.response?.order_list || [])) {
+          const pkgNo = od.package_list?.[0]?.package_number || '';
+          if (od.order_sn && pkgNo) pkgMap.set(od.order_sn, pkgNo);
+        }
+      }
+
+      for (const o of rawOrders.slice(0, 20)) {
+        const orderSn = String(o.order_sn || o.orderSn || '').trim();
+        if (!orderSn) continue;
+        let trackingNo = String(o.tracking_number || o.trackingNumber || '').trim();
+        const pkgNo = String(o.package_number || o.packageNumber || pkgMap.get(orderSn) || '').trim();
+        if (!trackingNo) {
+          const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: { order_sn: orderSn, ...(pkgNo ? { package_number: pkgNo } : {}) },
+          }).catch(() => null);
+          trackingNo = String(trRes?.response?.tracking_number || '').trim();
+        }
+        orderList.push({
+          order_sn: orderSn,
+          ...(pkgNo ? { package_number: pkgNo } : {}),
+          ...(trackingNo ? { tracking_number: trackingNo } : {}),
+        });
+      }
+
+      let docType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+      let createRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+        method: 'POST',
+        accessToken: tok.access_token,
+        shopId,
+        body: { shipping_document_type: docType, order_list: orderList },
+      });
+
+      if (createRes.error && docType === 'THERMAL_AIR_WAYBILL') {
+        docType = 'NORMAL_AIR_WAYBILL';
+        createRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+          method: 'POST',
+          accessToken: tok.access_token,
+          shopId,
+          body: { shipping_document_type: docType, order_list: orderList },
+        });
+      }
+
+      const failItem = (createRes.response?.result_list || []).find((r) => r.fail_error);
+      if (createRes.error || (failItem && !/exist|created|ready/i.test(String(failItem.fail_error || '')))) {
+        return jsonResponse({
+          ok: false,
+          step: 'create_shipping_document',
+          error: createRes.error || failItem?.fail_error,
+          message: createRes.message || failItem?.fail_message || 'Gagal membuat dokumen pengiriman Shopee.',
+          shopee_response: createRes,
+        }, 400);
+      }
+
+      // Poll until shipping document is READY
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const resCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
+          method: 'POST',
+          accessToken: tok.access_token,
+          shopId,
+          body: { shipping_document_type: docType, order_list: orderList },
+        }).catch(() => null);
+        const results = resCheck?.response?.result_list || [];
+        if (results.some((r) => r.status === 'READY')) break;
+        if (results.length > 0 && results.every((r) => r.status === 'FAILED')) {
+          return jsonResponse({
+            ok: false,
+            step: 'get_shipping_document_result',
+            error: results[0].fail_error || 'document_failed',
+            message: results[0].fail_message || 'Dokumen resi gagal dibuat oleh Shopee.',
+          }, 400);
+        }
+        await new Promise((r) => setTimeout(r, 450));
+      }
+
+      const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
+        method: 'POST',
+        accessToken: tok.access_token,
+        shopId,
+        body: { shipping_document_type: docType, order_list: orderList },
+      });
+
+      const headStr = new TextDecoder().decode(dl.buffer.slice(0, 8));
+      if (dl.contentType.includes('pdf') || headStr.startsWith('%PDF')) {
+        return new Response(dl.buffer, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `inline; filename="resi-shopee-${orderList[0]?.order_sn || 'label'}.pdf"`,
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+          },
+        });
+      }
+
+      const dlText = new TextDecoder().decode(dl.buffer);
+      const dlJson = safeJsonParse(dlText, null);
+      return jsonResponse({
+        ok: false,
+        step: 'download_shipping_document',
+        error: dlJson?.error || `http_${dl.resp.status}`,
+        message: dlJson?.message || dlText.slice(0, 200) || 'Shopee belum mengembalikan file PDF resi.',
+      }, 400);
     }
 
     // 4c. Arrange Shopee Shipment (Pack -> ship_order)
