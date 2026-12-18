@@ -170,7 +170,7 @@ service cloud.firestore {
         && !(existing().status == 'cancel' && existing().cancelPending == false)
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'shippingMethod', 'pickupSlot', 'pickupAddress',
+            'status', 'cancelPending', 'shippingMethod', 'pickupSlot', 'pickupAddress',
             'dropoffNote', 'trackingNumber', 'autoArranged', 'updatedAt'
           ])
           || incoming().diff(existing()).affectedKeys().hasOnly([
@@ -179,7 +179,10 @@ service cloud.firestore {
           || (
             existing().status == 'cancel'
             && existing().cancelPending == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['cancelPending', 'status', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cancelPending', 'status', 'shippingMethod', 'pickupSlot', 'pickupAddress',
+              'dropoffNote', 'trackingNumber', 'autoArranged', 'updatedAt'
+            ])
           )
         );
       allow delete: if isSignedIn() && isValidId(orderId) && isOwner(existing().ownerId);

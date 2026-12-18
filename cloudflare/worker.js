@@ -60,6 +60,20 @@ function safeJsonParse(raw, fallback = null) {
   }
 }
 
+function normalizeChatEpochSec(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return 0;
+  if (typeof rawVal === 'number' || /^\d+(\.\d+)?$/.test(String(rawVal).trim())) {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    if (n >= 1e17) return Math.floor(n / 1e9); // nanoseconds -> s
+    if (n >= 1e14) return Math.floor(n / 1e6); // microseconds -> s
+    if (n >= 1e11) return Math.floor(n / 1e3); // milliseconds -> s
+    return Math.floor(n);
+  }
+  const ms = Date.parse(String(rawVal));
+  return Number.isNaN(ms) ? 0 : Math.floor(ms / 1000);
+}
+
 function getTokenPrefix(env) {
   return env.SHOPEE_ENV === 'production' ? 'token:prod:' : 'token:';
 }
@@ -708,7 +722,7 @@ export default {
                   ? (chatPayload.to_user_name || `Pembeli ${buyerId || ''}`)
                   : (chatPayload.from_user_name || `Pembeli ${buyerId || ''}`)
               ).trim();
-              const msgTs = Number(chatPayload.created_timestamp || payload.timestamp || Math.floor(Date.now() / 1000));
+              const msgTs = normalizeChatEpochSec(chatPayload.created_timestamp || payload.timestamp) || Math.floor(Date.now() / 1000);
               const msgType = String(chatPayload.message_type || 'text');
               const msgText = chatPayload.content?.text || (msgType !== 'text' ? `[${msgType}]` : '[Pesan Shopee]');
 
@@ -823,6 +837,7 @@ export default {
       const sinceParam = Math.max(0, Number(postBody.since ?? url.searchParams.get('since') ?? 0) || 0);
       const forceFull = postBody.full === true || postBody.full === '1' || url.searchParams.get('full') === '1';
       const verifySnsRaw = postBody.verify_sns || null;
+      const activeSnsRaw = postBody.active_sns || null;
       const skipTrackingRaw = postBody.skip_tracking ?? url.searchParams.get('skip_tracking') ?? '';
       const skipTrackingSet = new Set(
         Array.isArray(skipTrackingRaw)
@@ -845,13 +860,13 @@ export default {
       const autoPackResults = [];
       const activeShops = [];
       const errors = [];
-      let subrequestBudget = 44;
+      let subrequestBudget = 42;
       let allShopsIncrementalForClient = shopIds.length > 0 && !forceFull && sinceParam > (nowSec - maxDeltaWindowSec);
       let usedWorkerCache = false;
       const kvWritePromises = [];
 
       for (const shopId of shopIds) {
-        if (subrequestBudget <= 2) {
+        if (subrequestBudget <= 4) {
           allShopsIncrementalForClient = false;
           break;
         }
@@ -872,7 +887,7 @@ export default {
           if (co?.order_sn) cachedBySn.set(co.order_sn, co);
         }
 
-        if (!tok.shop_name && subrequestBudget > 4) {
+        if (!tok.shop_name && subrequestBudget > 6) {
           subrequestBudget--;
           const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
             method: 'GET',
@@ -902,6 +917,139 @@ export default {
           ? Math.max(sinceParam - 120, nowSec - maxDeltaWindowSec)
           : Math.max(Number(cacheObj?.lastSyncSec || 0) - 120, nowSec - maxDeltaWindowSec);
 
+        const snSeen = new Set();
+        const snList = [];
+        const liveActiveQueueSet = new Set();
+        let shopAuthFailed = false;
+        let activeQueueAuthoritative = true;
+
+        // Helper for calling get_order_list with automatic token refresh
+        const fetchOrderListWithRefresh = async (query) => {
+          subrequestBudget--;
+          let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query,
+          });
+          if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token && subrequestBudget > 3) {
+            subrequestBudget--;
+            const refreshed = await refreshShopToken(env, shopId, tok);
+            if (refreshed?.access_token) {
+              tok = refreshed;
+              subrequestBudget--;
+              listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+                method: 'GET',
+                accessToken: tok.access_token,
+                shopId,
+                query,
+              });
+            } else {
+              errors.push({
+                shop_id: shopId,
+                step: 'refresh_token',
+                error: refreshed?.error || listRes.error,
+                message: `${refreshed?.message || listRes.message} — Silakan otorisasi ulang lewat /api/shopee/auth-url?open=1`,
+              });
+              shopAuthFailed = true;
+              return null;
+            }
+          }
+          return listRes;
+        };
+
+        // Step A: Authoritative live active queues on Shopee (READY_TO_SHIP, PROCESSED, IN_CANCEL)
+        // Ensures Worker & clients immediately detect orders that left active queues (preventing 91 vs 37 mismatch).
+        const activeStatuses = ['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL'];
+        for (const activeSt of activeStatuses) {
+          if (shopAuthFailed || subrequestBudget <= 6) {
+            activeQueueAuthoritative = false;
+            break;
+          }
+          let cursor = '';
+          let pageGuard = 0;
+          do {
+            if (subrequestBudget <= 6 || pageGuard >= 5) {
+              activeQueueAuthoritative = false;
+              break;
+            }
+            pageGuard++;
+            const listRes = await fetchOrderListWithRefresh({
+              time_range_field: 'update_time',
+              time_from: nowSec - maxDeltaWindowSec,
+              time_to: nowSec,
+              page_size: 100,
+              order_status: activeSt,
+              ...(cursor ? { cursor } : {}),
+            });
+            if (!listRes) break;
+            if (listRes.error) {
+              activeQueueAuthoritative = false;
+              errors.push({ shop_id: shopId, step: 'get_order_list_active', order_status: activeSt, error: listRes.error, message: listRes.message });
+              break;
+            }
+            const pageOrders = listRes.response?.order_list || [];
+            for (const o of pageOrders) {
+              const sn = o?.order_sn;
+              if (sn) {
+                liveActiveQueueSet.add(sn);
+                if (!snSeen.has(sn) && (forceFull || !cachedBySn.has(sn) || ['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL'].includes(activeSt))) {
+                  // Only fetch full details when missing from cache, forceFull, or delta/stale mismatch; for delta mode we prioritize changed items below
+                  if (!useDeltaMode || !cachedBySn.has(sn) || cachedBySn.get(sn)?.order_status !== activeSt) {
+                    snSeen.add(sn);
+                    snList.push(sn);
+                  }
+                }
+              }
+            }
+            const hasMore = Boolean(listRes.response?.more);
+            const nextCursor = String(listRes.response?.next_cursor || '').trim();
+            if (hasMore && pageGuard >= 5) activeQueueAuthoritative = false;
+            cursor = hasMore && nextCursor ? nextCursor : '';
+          } while (cursor);
+        }
+
+        if (shopAuthFailed) continue;
+
+        // Step B: Reconcile any cached/client active orders missing from Shopee's live active queue
+        // MUST be queued before delta/historical backfill so stale orders always get refreshed cleanly.
+        const rawShopActive = activeSnsRaw && typeof activeSnsRaw === 'object' && !Array.isArray(activeSnsRaw)
+          ? (activeSnsRaw[shopId] || [])
+          : (Array.isArray(activeSnsRaw) ? activeSnsRaw : []);
+        const rawShopVerify = verifySnsRaw && typeof verifySnsRaw === 'object' && !Array.isArray(verifySnsRaw)
+          ? (verifySnsRaw[shopId] || [])
+          : (Array.isArray(verifySnsRaw) ? verifySnsRaw : []);
+
+        if (activeQueueAuthoritative) {
+          for (const co of cachedOrders) {
+            if (
+              co?.order_sn &&
+              ['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL', 'RETRY_SHIP'].includes(String(co.order_status || '').toUpperCase()) &&
+              !liveActiveQueueSet.has(co.order_sn) &&
+              !snSeen.has(co.order_sn) &&
+              snList.length < 750
+            ) {
+              snSeen.add(co.order_sn);
+              snList.push(co.order_sn);
+            }
+          }
+          for (const aSnRaw of rawShopActive) {
+            const aSn = String(aSnRaw || '').trim();
+            if (aSn && !liveActiveQueueSet.has(aSn) && !snSeen.has(aSn) && snList.length < 750) {
+              snSeen.add(aSn);
+              snList.push(aSn);
+            }
+          }
+        }
+        for (const vSnRaw of rawShopVerify) {
+          const vSn = String(vSnRaw || '').trim();
+          if (vSn && !snSeen.has(vSn) && snList.length < 750) {
+            snSeen.add(vSn);
+            snList.push(vSn);
+          }
+        }
+
+        // Step C: Incremental update_time delta (and historical create_time windows on forceFull)
         const windows = useDeltaMode
           ? [{ time_from: deltaSinceSec, time_to: nowSec, time_range_field: 'update_time' }]
           : [
@@ -913,70 +1061,35 @@ export default {
           allShopsIncrementalForClient = false;
         }
 
-        const snSeen = new Set();
-        const snList = [];
-        let shopAuthFailed = false;
-
+        // Reserve enough budget for get_order_detail calls for already-queued priority SNs
+        const reservedDetailCalls = Math.ceil(snList.length / 50) + 1;
         for (const win of windows) {
-          if (shopAuthFailed || subrequestBudget <= 2 || snList.length >= 750) break;
+          if (shopAuthFailed || subrequestBudget <= reservedDetailCalls + 2 || snList.length >= 750) break;
           let cursor = '';
           let pageGuard = 0;
           do {
-            if (subrequestBudget <= 2 || pageGuard >= 8 || snList.length >= 750) break;
+            if (subrequestBudget <= reservedDetailCalls + 2 || pageGuard >= 8 || snList.length >= 750) break;
             pageGuard++;
-            subrequestBudget--;
-            const query = {
+            const listRes = await fetchOrderListWithRefresh({
               time_range_field: win.time_range_field,
               time_from: win.time_from,
               time_to: win.time_to,
               page_size: 100,
               ...(cursor ? { cursor } : {}),
-            };
-            let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
-              method: 'GET',
-              accessToken: tok.access_token,
-              shopId,
-              query,
             });
-
-            if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token && subrequestBudget > 2) {
-              subrequestBudget--;
-              const refreshed = await refreshShopToken(env, shopId, tok);
-              if (refreshed?.access_token) {
-                tok = refreshed;
-                subrequestBudget--;
-                listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
-                  method: 'GET',
-                  accessToken: tok.access_token,
-                  shopId,
-                  query,
-                });
-              } else {
-                errors.push({
-                  shop_id: shopId,
-                  step: 'refresh_token',
-                  error: refreshed?.error || listRes.error,
-                  message: `${refreshed?.message || listRes.message} — Silakan otorisasi ulang lewat /api/shopee/auth-url?open=1`,
-                });
-                shopAuthFailed = true;
-                break;
-              }
-            }
-
+            if (!listRes) break;
             if (listRes.error) {
               errors.push({ shop_id: shopId, step: 'get_order_list', error: listRes.error, message: listRes.message });
               break;
             }
-
             const pageOrders = listRes.response?.order_list || [];
             for (const o of pageOrders) {
               const sn = o?.order_sn;
-              if (sn && !snSeen.has(sn)) {
+              if (sn && !snSeen.has(sn) && snList.length < 750) {
                 snSeen.add(sn);
                 snList.push(sn);
               }
             }
-
             const hasMore = Boolean(listRes.response?.more);
             const nextCursor = String(listRes.response?.next_cursor || '').trim();
             cursor = hasMore && nextCursor ? nextCursor : '';
@@ -984,18 +1097,6 @@ export default {
         }
 
         if (shopAuthFailed) continue;
-
-        // Reconcile any older active orders supplied by client that fell outside list windows
-        const rawShopVerify = verifySnsRaw && typeof verifySnsRaw === 'object' && !Array.isArray(verifySnsRaw)
-          ? (verifySnsRaw[shopId] || [])
-          : (Array.isArray(verifySnsRaw) ? verifySnsRaw : []);
-        for (const vSnRaw of rawShopVerify) {
-          const vSn = String(vSnRaw || '').trim();
-          if (vSn && !snSeen.has(vSn) && snList.length < 800) {
-            snSeen.add(vSn);
-            snList.push(vSn);
-          }
-        }
 
         const orderDetails = [];
         if (snList.length > 0) {
@@ -1015,7 +1116,7 @@ export default {
                   shopId,
                   query: {
                     order_sn_list: batchSns.join(','),
-                    response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
+                    response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,cancel_by,cancel_reason,buyer_cancel_reason,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
                   },
                 }).catch((e) => ({ error: 'detail_fetch_error', message: e?.message || 'Detail fetch failed' }))
               )
@@ -1042,18 +1143,18 @@ export default {
         }
 
         // Also check cached READY_TO_SHIP orders when auto-pack is active
-        if (shouldAutoPack && subrequestBudget > 3) {
+        if (shouldAutoPack && subrequestBudget > 4) {
           const detailBySn = new Set(orderDetails.map((o) => o.order_sn));
           const extraCachedReady = cachedOrders.filter(
-            (co) => co.order_status === 'READY_TO_SHIP' && !detailBySn.has(co.order_sn)
+            (co) => co.order_status === 'READY_TO_SHIP' && liveActiveQueueSet.has(co.order_sn) && !detailBySn.has(co.order_sn)
           ).slice(0, 4);
           for (const co of extraCachedReady) {
             orderDetails.push(co);
           }
 
-          const readyToPack = orderDetails.filter((o) => o.order_status === 'READY_TO_SHIP').slice(0, 8);
-          for (let p = 0; p < readyToPack.length && subrequestBudget > 3; p += 4) {
-            const group = readyToPack.slice(p, p + 4);
+          const readyToPack = orderDetails.filter((o) => o.order_status === 'READY_TO_SHIP').slice(0, 6);
+          for (let p = 0; p < readyToPack.length && subrequestBudget > 4; p += 3) {
+            const group = readyToPack.slice(p, p + 3);
             subrequestBudget -= group.length * 2;
             const packGroup = await Promise.all(
               group.map(async (ord) => {
@@ -1092,10 +1193,10 @@ export default {
             !skipTrackingSet.has(ord.order_sn) &&
             (st === 'PROCESSED' || st === 'SHIPPED' || st === 'TO_CONFIRM_RECEIVE')
           );
-        }).slice(0, Math.min(16, Math.max(0, subrequestBudget - 1)));
+        }).slice(0, Math.min(8, Math.max(0, subrequestBudget - 1)));
 
-        for (let t = 0; t < needTrackingOrders.length && subrequestBudget > 1; t += 8) {
-          const group = needTrackingOrders.slice(t, t + 8);
+        for (let t = 0; t < needTrackingOrders.length && subrequestBudget > 1; t += 4) {
+          const group = needTrackingOrders.slice(t, t + 4);
           subrequestBudget -= group.length;
           const trGroup = await Promise.all(
             group.map(async (ord) => {
@@ -1810,8 +1911,10 @@ export default {
 
         const list = res.response?.conversations || [];
         for (const c of list) {
+          const normSec = normalizeChatEpochSec(c.last_message_timestamp || c.latest_message_timestamp || c.last_message_time || c.update_time);
           conversations.push({
             ...c,
+            last_message_timestamp: normSec,
             conversation_id: String(c.conversation_id || ''),
             shop_id: shopId,
             shop_name: tok.shop_name || `Shopee #${shopId}`,
@@ -1827,12 +1930,13 @@ export default {
         if (targetShop && String(pushConv.shop_id || '') !== targetShop) continue;
         if (!seenKeys.has(k)) {
           const { messages: _omitted, ...summary } = pushConv;
+          summary.last_message_timestamp = normalizeChatEpochSec(summary.last_message_timestamp);
           conversations.push(summary);
           seenKeys.add(k);
         }
       }
 
-      conversations.sort((a, b) => Number(b.last_message_timestamp || 0) - Number(a.last_message_timestamp || 0));
+      conversations.sort((a, b) => normalizeChatEpochSec(b.last_message_timestamp) - normalizeChatEpochSec(a.last_message_timestamp));
       const chatEvRaw = await env.SHOPEE_KV.get('recent_chat_events').catch(() => null);
       return jsonResponse({
         ok: errors.length === 0 || conversations.length > 0,
@@ -1898,9 +2002,9 @@ export default {
             shop_id: shopId || cachedConv.shop_id,
             shop_name: tok.shop_name || cachedConv.shop_name || `Shopee #${shopId}`,
             conversation_id: conversationId,
-            messages: cachedConv.messages.slice().sort(
-              (a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)
-            ),
+            messages: cachedConv.messages
+              .map((m) => ({ ...m, created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp) }))
+              .sort((a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)),
           });
         }
         return jsonResponse({
@@ -1912,9 +2016,9 @@ export default {
         }, 400);
       }
 
-      const messages = (msgRes.response?.messages || []).slice().sort(
-        (a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)
-      );
+      const messages = (msgRes.response?.messages || [])
+        .map((m) => ({ ...m, created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp) }))
+        .sort((a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0));
       return jsonResponse({
         ok: true,
         shop_id: shopId,
@@ -2039,49 +2143,94 @@ export default {
       return jsonResponse({ timestamp, baseString, sign, sandbox: !body.partnerKey && !env.SHOPEE_PARTNER_KEY });
     }
 
-    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini API)
+    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini API with LOW thinking & 25s timeout)
     if (url.pathname === '/api/ai/shopee-chat-reply' && request.method === 'POST') {
       if (!env.GEMINI_API_KEY) {
         return jsonResponse({ error: 'GEMINI_API_KEY secret belum diset di Cloudflare Worker.' }, 503);
       }
       const body = await request.json().catch(() => ({}));
       const buyerMessage = String(body.buyerMessage || '').trim();
+      const buyerName = String(body.buyerName || 'Kak').trim().slice(0, 80) || 'Kak';
+      const orderContext = body.orderContext && typeof body.orderContext === 'object' ? body.orderContext : null;
+      const catalogSummary = String(body.catalogSummary || '').slice(0, 1500);
       if (!buyerMessage) {
         return jsonResponse({ error: 'Pesan pembeli tidak boleh kosong.' }, 400);
       }
-      const aiSettings = body.aiSettings || {};
+      const aiSettings = body.aiSettings && typeof body.aiSettings === 'object' ? body.aiSettings : {};
       const matchedKeywords = String(aiSettings.handoffKeywords || '')
         .split(',')
         .map((k) => k.trim().toLowerCase())
         .filter((k) => k && buyerMessage.toLowerCase().includes(k));
 
+      const toneInstruction = {
+        ramah_sopan: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
+        cepat_ringkas: 'Gunakan bahasa Indonesia yang singkat, jelas, langsung ke inti jawaban, maksimal 2-3 kalimat.',
+        persuasif_promo: 'Gunakan bahasa Indonesia yang antusias, ramah, dan tawarkan rekomendasi checkout hari ini.',
+      }[aiSettings.tone] || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
+
       const systemInstruction = [
-        `Anda adalah ${aiSettings.shopPersona || 'Admin Toko'}, admin toko Shopee.`,
-        `Gaya bahasa: ${aiSettings.tone || 'ramah_sopan'}.`,
-        aiSettings.storeKnowledge || '',
+        `Anda adalah ${String(aiSettings.shopPersona || 'Admin Toko').slice(0, 120)}, asisten layanan pelanggan toko marketplace Shopee.`,
+        toneInstruction,
+        'Jawab berdasarkan info toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar info toko.',
+        aiSettings.storeKnowledge ? `Info Toko & FAQ:\n${String(aiSettings.storeKnowledge).slice(0, 2000)}` : '',
+        catalogSummary ? `Ringkasan Katalog Produk:\n${catalogSummary}` : '',
+        orderContext ? `Konteks Pesanan Pembeli:\n${JSON.stringify(orderContext).slice(0, 800)}` : '',
+        matchedKeywords.length > 0
+          ? `Catatan: Pesan mengandung kata eskalasi (${matchedKeywords.join(', ')}). Berikan balasan empatik singkat dan sampaikan bahwa tim admin akan segera mengecek lebih lanjut.`
+          : '',
       ].filter(Boolean).join('\n\n');
 
-      const geminiResp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+      const callGemini = async (withThinkingLow = true) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        try {
+          const payload = {
             systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: 'user', parts: [{ text: `Pesan Pembeli: ${buyerMessage}` }] }],
-          }),
+            contents: [{ role: 'user', parts: [{ text: `Nama Pembeli: ${buyerName}\nPesan Pembeli: ${buyerMessage.slice(0, 1000)}` }] }],
+            ...(withThinkingLow ? { generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } } } : {}),
+          };
+          const resp = await fetch(geminiEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          const rawText = await resp.text();
+          return { resp, rawText, parsed: safeJsonParse(rawText, null) };
+        } finally {
+          clearTimeout(timer);
         }
-      );
-      const geminiJson = await geminiResp.json();
-      if (!geminiResp.ok) {
-        return jsonResponse({ error: geminiJson.error?.message || 'Gemini API error' }, geminiResp.status);
+      };
+
+      try {
+        let result = await callGemini(true);
+        if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
+          result = await callGemini(false);
+        }
+        if (!result.resp.ok) {
+          const errMsg = result.parsed?.error?.message || result.rawText?.slice(0, 200) || `Gemini HTTP ${result.resp.status}`;
+          return jsonResponse({ error: errMsg }, result.resp.status || 502);
+        }
+        const replyText = result.parsed?.candidates?.[0]?.content?.parts
+          ?.filter((p) => !p?.thought && typeof p?.text === 'string')
+          .map((p) => p.text)
+          .join('') || result.parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        return jsonResponse({
+          reply: replyText.trim(),
+          escalateToAdmin: matchedKeywords.length > 0,
+          matchedKeywords,
+          autoSendEligible: Boolean(aiSettings.enabled) && aiSettings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,
+          model: 'gemini-4-hydrogen',
+        });
+      } catch (aiErr) {
+        const isAbort = aiErr?.name === 'AbortError' || /abort|timeout/i.test(String(aiErr?.message || ''));
+        return jsonResponse({
+          error: isAbort
+            ? 'Permintaan AI timeout (>25 detik). Silakan coba lagi atau ringkas katalog/info toko.'
+            : (aiErr?.message || 'Gagal menghubungi Gemini API dari Worker.'),
+        }, isAbort ? 504 : 502);
       }
-      const replyText = geminiJson.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return jsonResponse({
-        reply: replyText.trim(),
-        escalateToAdmin: matchedKeywords.length > 0,
-        matchedKeywords,
-      });
     }
 
     return jsonResponse({ service: 'SellerHub Shopee Worker', status: 'running' });

@@ -118,6 +118,8 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
       : '',
   ].filter(Boolean).join('\n\n');
 
+  const timeoutCtrl = new AbortController();
+  const timeoutTimer = setTimeout(() => timeoutCtrl.abort(), 25000);
   try {
     const ai = new GoogleGenAI({
       apiKey,
@@ -125,19 +127,27 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
         headers: {
           'User-Agent': 'aistudio-build',
         },
+        timeout: 25000,
       },
     });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Nama Pembeli: ${String(buyerName).slice(0, 80)}\nPesan Pembeli: ${trimmedMessage.slice(0, 1000)}`,
-      config: {
-        systemInstruction,
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-      },
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutCtrl.signal.addEventListener('abort', () => reject(Object.assign(new Error('Permintaan AI timeout (>25 detik). Silakan coba lagi.'), { status: 504 })));
     });
+
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Nama Pembeli: ${String(buyerName).slice(0, 80)}\nPesan Pembeli: ${trimmedMessage.slice(0, 1000)}`,
+        config: {
+          systemInstruction,
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+        },
+      }),
+      timeoutPromise,
+    ]);
 
     const replyText = (response.text || '').trim();
     return res.json({
@@ -149,10 +159,18 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
     });
   } catch (err) {
     const status = err?.status || err?.code || 500;
-    const message = err instanceof Error ? err.message : 'Gagal menghubungi Gemini API';
+    let message = err instanceof Error ? err.message : 'Gagal menghubungi Gemini API';
+    if (typeof message === 'string' && message.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(message);
+        if (parsed?.error?.message) message = parsed.error.message;
+      } catch {}
+    }
     return res.status(typeof status === 'number' && status >= 400 && status < 600 ? status : 500).json({
       error: message,
     });
+  } finally {
+    clearTimeout(timeoutTimer);
   }
 });
 
