@@ -136,6 +136,11 @@ function getAutoArrangeConfigKey(env) {
   return env.SHOPEE_ENV === 'production' ? 'auto_arrange_config:prod' : 'auto_arrange_config:sandbox';
 }
 
+function getOrdersCacheKey(env, shopId) {
+  const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+  return `orders_cache:${tag}:${String(shopId).trim()}`;
+}
+
 async function getAutoArrangeConfig(env) {
   const fallbackEnabled = env.AUTO_ARRANGE_ENABLED !== 'false';
   const fallbackMethod = env.DEFAULT_SHIPPING_METHOD === 'dropoff' ? 'dropoff' : 'pickup';
@@ -732,7 +737,7 @@ export default {
       return jsonResponse({ events: safeJsonParse(raw, []) });
     }
 
-    // 4b. Fetch orders from connected Shopee shops in KV (for NextSeller OMS sync)
+    // 4b. Fetch orders from connected Shopee shops in KV (supports fast incremental delta sync + KV cache)
     if (url.pathname === '/api/shopee/orders' && (request.method === 'GET' || request.method === 'POST')) {
       if (!env.SHOPEE_KV) {
         return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', orders: [], events: [] }, 200);
@@ -744,6 +749,8 @@ export default {
       const shouldAutoPack = autoPackFlag === '1' || autoPackFlag === true ? autoCfg.enabled : false;
       const includeEvents = (postBody.include_events ?? url.searchParams.get('include_events')) !== '0' && postBody.include_events !== false;
       const daysParam = Math.min(90, Math.max(1, Number(postBody.days || url.searchParams.get('days') || 30) || 30));
+      const sinceParam = Math.max(0, Number(postBody.since ?? url.searchParams.get('since') ?? 0) || 0);
+      const forceFull = postBody.full === true || postBody.full === '1' || url.searchParams.get('full') === '1';
       const skipTrackingRaw = postBody.skip_tracking ?? url.searchParams.get('skip_tracking') ?? '';
       const skipTrackingSet = new Set(
         Array.isArray(skipTrackingRaw)
@@ -753,12 +760,13 @@ export default {
 
       const shopIds = await getConnectedShopIds(env, targetShop);
       const nowSec = Math.floor(Date.now() / 1000);
+      const maxDeltaWindowSec = 14 * 86400;
       const oldestSec = nowSec - daysParam * 86400;
       const chunkSpanSec = 15 * 86400;
-      const windows = [];
-      for (let wEnd = nowSec; wEnd > oldestSec && windows.length < 4; wEnd -= chunkSpanSec) {
+      const fullWindows = [];
+      for (let wEnd = nowSec; wEnd > oldestSec && fullWindows.length < 4; wEnd -= chunkSpanSec) {
         const wStart = Math.max(oldestSec, wEnd - chunkSpanSec);
-        windows.push({ time_from: wStart, time_to: wEnd });
+        fullWindows.push({ time_from: wStart, time_to: wEnd });
       }
 
       const fetchedOrders = [];
@@ -766,14 +774,32 @@ export default {
       const activeShops = [];
       const errors = [];
       let subrequestBudget = 44;
+      let allShopsIncrementalForClient = shopIds.length > 0 && !forceFull && sinceParam > (nowSec - maxDeltaWindowSec);
+      let usedWorkerCache = false;
+      const kvWritePromises = [];
 
       for (const shopId of shopIds) {
-        if (subrequestBudget <= 2) break;
-        const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+        if (subrequestBudget <= 2) {
+          allShopsIncrementalForClient = false;
+          break;
+        }
+        const cacheKey = getOrdersCacheKey(env, shopId);
+        const [rawTok, rawCache] = await Promise.all([
+          env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null),
+          env.SHOPEE_KV.get(cacheKey).catch(() => null),
+        ]);
         if (!rawTok) continue;
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
+
+        const cacheObj = safeJsonParse(rawCache, null);
+        const cachedOrders = Array.isArray(cacheObj?.orders) ? cacheObj.orders : [];
+        const cachedBySn = new Map();
+        for (const co of cachedOrders) {
+          if (co?.order_sn) cachedBySn.set(co.order_sn, co);
+        }
+
         if (!tok.shop_name && subrequestBudget > 4) {
           subrequestBudget--;
           const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
@@ -785,7 +811,7 @@ export default {
           const fetchedRegion = String(infoRes?.response?.region || infoRes?.region || tok.region || 'ID').trim() || 'ID';
           if (fetchedName) {
             tok = { ...tok, shop_name: fetchedName, region: fetchedRegion };
-            await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify(tok)).catch(() => null);
+            kvWritePromises.push(env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify(tok)).catch(() => null));
           }
         }
         if (targetShop) {
@@ -794,6 +820,22 @@ export default {
           if (!Array.isArray(cachedList) || !cachedList.includes(shopId)) {
             await registerConnectedShopId(env, shopId);
           }
+        }
+
+        const canClientDelta = !forceFull && sinceParam > (nowSec - maxDeltaWindowSec);
+        const canCacheDelta = !forceFull && cachedOrders.length > 0 && Number(cacheObj?.lastSyncSec || 0) > (nowSec - maxDeltaWindowSec);
+        const useDeltaMode = canClientDelta || canCacheDelta;
+
+        const deltaSinceSec = canClientDelta
+          ? Math.max(sinceParam - 120, nowSec - maxDeltaWindowSec)
+          : Math.max(Number(cacheObj?.lastSyncSec || 0) - 120, nowSec - maxDeltaWindowSec);
+
+        const windows = useDeltaMode
+          ? [{ time_from: deltaSinceSec, time_to: nowSec, time_range_field: 'update_time' }]
+          : fullWindows.map((w) => ({ ...w, time_range_field: 'create_time' }));
+
+        if (!canClientDelta) {
+          allShopsIncrementalForClient = false;
         }
 
         const snSeen = new Set();
@@ -809,7 +851,7 @@ export default {
             pageGuard++;
             subrequestBudget--;
             const query = {
-              time_range_field: 'create_time',
+              time_range_field: win.time_range_field,
               time_from: win.time_from,
               time_to: win.time_to,
               page_size: 100,
@@ -866,43 +908,62 @@ export default {
           } while (cursor);
         }
 
-        if (shopAuthFailed || snList.length === 0) continue;
-
-        const detailBatches = [];
-        for (let i = 0; i < snList.length && subrequestBudget > 0; i += 50) {
-          subrequestBudget--;
-          detailBatches.push(snList.slice(i, i + 50));
-        }
+        if (shopAuthFailed) continue;
 
         const orderDetails = [];
-        for (let b = 0; b < detailBatches.length; b += 3) {
-          const group = detailBatches.slice(b, b + 3);
-          const groupResults = await Promise.all(
-            group.map((batchSns) =>
-              shopeeFetch(env, '/api/v2/order/get_order_detail', {
-                method: 'GET',
-                accessToken: tok.access_token,
-                shopId,
-                query: {
-                  order_sn_list: batchSns.join(','),
-                  response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
-                },
-              }).catch((e) => ({ error: 'detail_fetch_error', message: e?.message || 'Detail fetch failed' }))
-            )
-          );
-          for (const detailRes of groupResults) {
-            if (detailRes.error) {
-              errors.push({ shop_id: shopId, step: 'get_order_detail', error: detailRes.error, message: detailRes.message });
-              continue;
+        if (snList.length > 0) {
+          const detailBatches = [];
+          for (let i = 0; i < snList.length && subrequestBudget > 0; i += 50) {
+            subrequestBudget--;
+            detailBatches.push(snList.slice(i, i + 50));
+          }
+
+          for (let b = 0; b < detailBatches.length; b += 3) {
+            const group = detailBatches.slice(b, b + 3);
+            const groupResults = await Promise.all(
+              group.map((batchSns) =>
+                shopeeFetch(env, '/api/v2/order/get_order_detail', {
+                  method: 'GET',
+                  accessToken: tok.access_token,
+                  shopId,
+                  query: {
+                    order_sn_list: batchSns.join(','),
+                    response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
+                  },
+                }).catch((e) => ({ error: 'detail_fetch_error', message: e?.message || 'Detail fetch failed' }))
+              )
+            );
+            for (const detailRes of groupResults) {
+              if (detailRes.error) {
+                errors.push({ shop_id: shopId, step: 'get_order_detail', error: detailRes.error, message: detailRes.message });
+                continue;
+              }
+              for (const d of (detailRes.response?.order_list || [])) orderDetails.push(d);
             }
-            for (const d of (detailRes.response?.order_list || [])) orderDetails.push(d);
           }
         }
 
         const trackingMap = new Map();
         const statusOverrideMap = new Map();
 
+        // Pre-populate known tracking numbers from Worker KV cache
+        for (const ord of orderDetails) {
+          const cachedOrd = cachedBySn.get(ord.order_sn);
+          if (cachedOrd?.tracking_number) {
+            trackingMap.set(ord.order_sn, cachedOrd.tracking_number);
+          }
+        }
+
+        // Also check cached READY_TO_SHIP orders when auto-pack is active
         if (shouldAutoPack && subrequestBudget > 3) {
+          const detailBySn = new Set(orderDetails.map((o) => o.order_sn));
+          const extraCachedReady = cachedOrders.filter(
+            (co) => co.order_status === 'READY_TO_SHIP' && !detailBySn.has(co.order_sn)
+          ).slice(0, 4);
+          for (const co of extraCachedReady) {
+            orderDetails.push(co);
+          }
+
           const readyToPack = orderDetails.filter((o) => o.order_status === 'READY_TO_SHIP').slice(0, 8);
           for (let p = 0; p < readyToPack.length && subrequestBudget > 3; p += 4) {
             const group = readyToPack.slice(p, p + 4);
@@ -965,24 +1026,67 @@ export default {
           }
         }
 
+        const shopDeltaOrders = [];
         for (const ord of orderDetails) {
           const orderStatus = statusOverrideMap.get(ord.order_sn) || ord.order_status;
-          fetchedOrders.push({
+          const formatted = {
             shop_id: shopId,
             shop_name: tok.shop_name || '',
             region: tok.region || 'ID',
-            package_number: ord.package_list?.[0]?.package_number || '',
-            tracking_number: trackingMap.get(ord.order_sn) || '',
+            package_number: ord.package_list?.[0]?.package_number || ord.package_number || '',
+            tracking_number: trackingMap.get(ord.order_sn) || ord.tracking_number || '',
             ...ord,
             order_status: orderStatus,
-          });
+          };
+          shopDeltaOrders.push(formatted);
         }
+
+        // Update KV orders_cache cleanly
+        let mergedShopOrders = shopDeltaOrders;
+        if (useDeltaMode && cachedOrders.length > 0) {
+          const mergedMap = new Map(cachedBySn);
+          for (const dOrd of shopDeltaOrders) {
+            mergedMap.set(dOrd.order_sn, dOrd);
+          }
+          mergedShopOrders = Array.from(mergedMap.values())
+            .sort((a, b) => Number(b.create_time || 0) - Number(a.create_time || 0))
+            .slice(0, 500);
+        } else {
+          mergedShopOrders = shopDeltaOrders
+            .sort((a, b) => Number(b.create_time || 0) - Number(a.create_time || 0))
+            .slice(0, 500);
+        }
+
+        if (!useDeltaMode || shopDeltaOrders.length > 0 || (nowSec - Number(cacheObj?.lastSyncSec || 0)) > 120) {
+          kvWritePromises.push(
+            env.SHOPEE_KV.put(
+              cacheKey,
+              JSON.stringify({ lastSyncSec: nowSec, orders: mergedShopOrders })
+            ).catch(() => null)
+          );
+        }
+
+        if (canClientDelta) {
+          for (const dOrd of shopDeltaOrders) fetchedOrders.push(dOrd);
+        } else {
+          if (canCacheDelta) usedWorkerCache = true;
+          for (const mOrd of mergedShopOrders) fetchedOrders.push(mOrd);
+        }
+      }
+
+      if (kvWritePromises.length > 0) {
+        const writeTask = Promise.all(kvWritePromises);
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(writeTask);
+        else await writeTask;
       }
 
       const eventsRaw = includeEvents ? await env.SHOPEE_KV.get('recent_events').catch(() => null) : null;
       const events = safeJsonParse(eventsRaw, []);
       return jsonResponse({
         ok: true,
+        incremental: allShopsIncrementalForClient,
+        cached_from_worker: usedWorkerCache,
+        last_sync_sec: nowSec,
         auto_arrange_enabled: autoCfg.enabled,
         default_shipping_method: autoCfg.defaultMethod,
         connected_shops: activeShops.length ? activeShops : shopIds,

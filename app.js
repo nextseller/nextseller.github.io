@@ -2224,9 +2224,12 @@ async function syncFromCloudflareWorker(silent = false) {
       return;
     }
 
-    // Kick off non-blocking product catalog fetch in parallel when needed
+    const lastProdSyncMs = Number(localStorage.getItem(`nextseller_last_prod_sync_${uid}`) || 0);
+    const shouldFetchProducts = state.products.length === 0 || (!silent && (Date.now() - lastProdSyncMs) > 10 * 60 * 1000);
+
+    // Kick off non-blocking product catalog fetch in parallel only when needed
     let productsPromise = null;
-    if (!silent || state.products.length === 0 || state.products.some(p => !p.imageUrl)) {
+    if (shouldFetchProducts) {
       const prodQp = targetShopId ? `?shop_id=${encodeURIComponent(targetShopId)}` : '';
       productsPromise = fetch(`${cfBase}/api/shopee/products${prodQp}`)
         .then(r => r.json())
@@ -2235,18 +2238,28 @@ async function syncFromCloudflareWorker(silent = false) {
 
     const knownTrackedSns = (state.orders || [])
       .filter(o => o.trackingNumber && o.orderSn)
-      .slice(0, 40)
+      .slice(0, 500)
       .map(o => o.orderSn);
 
     const isInitialEmpty = state.orders.length === 0;
-    const qp = new URLSearchParams();
-    if (state.automation?.autoArrangeEnabled) qp.set('auto_pack', '1');
-    qp.set('shop_id', ownedShops.length ? ownedShops.join(',') : targetShopId);
-    qp.set('days', silent ? (isInitialEmpty ? '30' : '15') : '45');
-    if (silent) qp.set('include_events', '0');
-    if (knownTrackedSns.length) qp.set('skip_tracking', knownTrackedSns.join(','));
-    const qs = qp.toString() ? `?${qp.toString()}` : '';
-    const resp = await fetch(`${cfBase}/api/shopee/orders${qs}`);
+    const savedLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
+    const nowSecClient = Math.floor(Date.now() / 1000);
+    const effectiveSince = savedLastSyncSec > 0
+      ? (silent ? savedLastSyncSec : Math.min(savedLastSyncSec, nowSecClient - 3600))
+      : 0;
+
+    const resp = await fetch(`${cfBase}/api/shopee/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shop_id: ownedShops.length ? ownedShops.join(',') : targetShopId,
+        auto_pack: Boolean(state.automation?.autoArrangeEnabled),
+        days: silent ? (isInitialEmpty ? 30 : 15) : 45,
+        include_events: !silent,
+        since: effectiveSince,
+        skip_tracking: knownTrackedSns
+      })
+    });
     let data = await resp.json().catch(() => ({}));
     let workerNeedsRedeploy = false;
 
@@ -2257,6 +2270,10 @@ async function syncFromCloudflareWorker(silent = false) {
       data = { ok: true, connected_shops: [], orders: [], events: evJson.events || [], errors: [] };
     } else if (!resp.ok || data.error) {
       throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+
+    if (data.last_sync_sec && (!Array.isArray(data.errors) || data.errors.length === 0)) {
+      localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
     }
 
     const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
@@ -2457,6 +2474,7 @@ async function syncFromCloudflareWorker(silent = false) {
     if (productsPromise) {
       productsPromise.then((prodJson) => {
         if (!Array.isArray(prodJson?.products)) return;
+        localStorage.setItem(`nextseller_last_prod_sync_${uid}`, String(Date.now()));
         state.products = prodJson.products.map(p => ({
           sku: cleanText(p.sku || p.item_id || 'SKU'),
           name: cleanText(p.name || 'Produk Shopee'),
@@ -2487,8 +2505,11 @@ async function syncFromCloudflareWorker(silent = false) {
       outEl.style.display = 'block';
       outEl.textContent = JSON.stringify({
         workerNeedsRedeploy,
+        incremental: Boolean(data.incremental),
+        cached_from_worker: Boolean(data.cached_from_worker),
         connected_shops: connectedShops,
         real_orders_count: realOrders.length,
+        total_orders_in_state: state.orders.length,
         real_products_count: state.products.length,
         auto_packed_count: packedOk,
         webhook_events_count: events.length,
@@ -2504,7 +2525,9 @@ async function syncFromCloudflareWorker(silent = false) {
       } else if (packErr) {
         showToast(`Order disinkron, tapi Auto-Pack ditolak Shopee (${packErr.order_sn}): ${packErr.message || packErr.error}`);
       } else if (realOrders.length > 0 || productsUpdated) {
-        showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui) & ${state.products.length} produk.`);
+        showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui).`);
+      } else if (data.incremental && state.orders.length > 0) {
+        showToast(`Semua pesanan sudah sinkron (${state.orders.length} order, tidak ada pembaruan baru).`);
       } else if (Array.isArray(data.errors) && data.errors.length) {
         showToast(`Worker merespons error Shopee: ${data.errors[0].error || data.errors[0].message}`);
       } else {
