@@ -379,8 +379,28 @@ function getPackageType(ord) {
   return qty > 1 ? 'Single Item(multiple qty)' : 'Single Item(1 qty)';
 }
 
+function normalizeWorkerUrl(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+  s = s.replace(/\/api\/(health|shopee\/.*|ai\/.*)$/i, '');
+  return s.replace(/\/+$/, '');
+}
+
+function explainWorkerFetchError(err, base) {
+  const msg = String(err?.message || err || 'Unknown error');
+  if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+    return {
+      error: msg,
+      detail: 'Browser gagal menghubungi Cloudflare Worker. Jika Anda memakai data seluler di Indonesia, operator sering memblokir domain *.workers.dev — coba aktifkan DNS Pribadi di HP (one.one.one.one atau dns.google), pakai Wi-Fi, atau pastikan URL Worker sudah benar.',
+      worker_url: base
+    };
+  }
+  return { error: msg, worker_url: base };
+}
+
 function getEffectiveWorkerUrl() {
-  return (state.shopeeConfig?.cfWorkerUrl || runtimeWorkerUrl || '').trim().replace(/\/+$/, '');
+  return normalizeWorkerUrl(state.shopeeConfig?.cfWorkerUrl || runtimeWorkerUrl || '');
 }
 
 function getApiBase() {
@@ -892,18 +912,24 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
     const docRef = doc(db, 'orders', safeId);
     let cached = firestoreDocsCache.get(safeId);
     if (!cached) {
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        const d = snap.data();
-        cached = { exists: true, status: d.status, cancelPending: Boolean(d.cancelPending) };
-        firestoreDocsCache.set(safeId, cached);
-      }
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          const d = snap.data();
+          cached = { exists: true, status: d.status, cancelPending: Boolean(d.cancelPending) };
+          firestoreDocsCache.set(safeId, cached);
+        }
+      } catch {}
     }
 
     if (!cached?.exists) {
-      await setDoc(docRef, buildFirestoreCreateOrder(order, currentUser.uid));
-      firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
-      return;
+      try {
+        await setDoc(docRef, buildFirestoreCreateOrder(order, currentUser.uid));
+        firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
+        return;
+      } catch {
+        cached = { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) };
+      }
     }
 
     if (cached.status === 'completed' || cached.status === 'voided' || (cached.status === 'cancel' && !cached.cancelPending)) {
@@ -947,7 +973,8 @@ async function persistAiSettingsToFirestore() {
   if (!currentUser || !db) return;
   try {
     const ref = doc(db, 'aiChatSettings', currentUser.uid);
-    const snap = await getDoc(ref);
+    let snap = null;
+    try { snap = await getDoc(ref); } catch {}
     const payload = {
       enabled: Boolean(state.aiChat.enabled),
       autoSendMode: ['auto_send', 'draft_only'].includes(state.aiChat.autoSendMode) ? state.aiChat.autoSendMode : 'auto_send',
@@ -958,10 +985,15 @@ async function persistAiSettingsToFirestore() {
       replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 0)))),
       updatedAt: serverTimestamp()
     };
-    if (snap.exists()) {
+    if (snap?.exists()) {
       await updateDoc(ref, payload);
     } else {
-      await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+      try {
+        await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+      } catch (createErr) {
+        if (!snap) await updateDoc(ref, payload);
+        else throw createErr;
+      }
     }
   } catch (err) {
     console.warn('AI settings Firestore save warning:', err.message);
@@ -977,11 +1009,11 @@ async function persistAutomationToFirestore(options = {}) {
     try {
       snap = await getDocFromServer(ref);
     } catch {
-      snap = await getDoc(ref);
+      try { snap = await getDoc(ref); } catch {}
     }
     const existingData = snap?.exists() ? snap.data() : null;
-    const existingWorkerUrl = String(existingData?.courierRules?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
-    let effectiveCfWorkerUrl = String(state.shopeeConfig?.cfWorkerUrl || '').trim().replace(/\/+$/, '');
+    const existingWorkerUrl = normalizeWorkerUrl(existingData?.courierRules?.cfWorkerUrl || '');
+    let effectiveCfWorkerUrl = normalizeWorkerUrl(state.shopeeConfig?.cfWorkerUrl || '');
     if (!effectiveCfWorkerUrl && !allowClearWorkerUrl && existingWorkerUrl) {
       effectiveCfWorkerUrl = existingWorkerUrl;
       state.shopeeConfig.cfWorkerUrl = existingWorkerUrl;
@@ -1022,7 +1054,12 @@ async function persistAutomationToFirestore(options = {}) {
     if (snap?.exists()) {
       await updateDoc(ref, payload);
     } else {
-      await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+      try {
+        await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+      } catch (createErr) {
+        if (!snap) await updateDoc(ref, payload);
+        else throw createErr;
+      }
     }
     return { ok: true };
   } catch (err) {
@@ -1171,8 +1208,8 @@ async function attachFirestoreSync(user) {
         autoUpdatePrinted: cr.autoUpdatePrinted !== undefined ? Boolean(cr.autoUpdatePrinted) : state.automation.autoUpdatePrinted,
         summaryTemplate: loadedTpl
       };
-      const remoteWorkerUrl = String(cr.cfWorkerUrl || '').trim().replace(/\/+$/, '');
-      if (remoteWorkerUrl && !state.shopeeConfig.cfWorkerUrl) {
+      const remoteWorkerUrl = normalizeWorkerUrl(cr.cfWorkerUrl || '');
+      if (remoteWorkerUrl) {
         state.shopeeConfig.cfWorkerUrl = remoteWorkerUrl;
         localStorage.setItem(`nextseller_cf_worker_url_${user.uid}`, remoteWorkerUrl);
       }
@@ -5681,7 +5718,7 @@ onId('syncAllStoresBtn', 'click', async () => {
 onId('saveModalWorkerUrlBtn', 'click', async () => {
   const uid = currentUser?.uid;
   if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
-  const urlVal = document.getElementById('modalWorkerUrlInput')?.value.trim().replace(/\/+$/, '') || '';
+  const urlVal = normalizeWorkerUrl(document.getElementById('modalWorkerUrlInput')?.value || '');
   if (!urlVal) return showToast('Masukkan URL Cloudflare Worker dulu.');
   await withButtonLoading('saveModalWorkerUrlBtn', 'Menyimpan...', async () => {
     state.shopeeConfig.cfWorkerUrl = urlVal;
@@ -5693,7 +5730,7 @@ onId('saveModalWorkerUrlBtn', 'click', async () => {
     if (cloudRes?.ok) {
       showToast('URL Engine Worker disimpan ke akun Firebase. Silakan klik Login dengan Akun Shopee.');
     } else {
-      showToast(`URL tersimpan lokal, gagal sinkron Firebase: ${cloudRes?.error || 'cek izin/koneksi'}`);
+      showToast(`URL tersimpan lokal. Agar sinkron ke semua perangkat, publish Firestore Rules di tab Security Firebase Console.`);
     }
   });
 });
@@ -5709,14 +5746,16 @@ onId('refreshStoresAfterLoginBtn', 'click', async () => {
 });
 
 onId('cfWorkerBaseUrl', 'input', (e) => {
-  updateShopeeAuthHref(e.target.value);
+  updateShopeeAuthHref(normalizeWorkerUrl(e.target.value));
 });
 
 onId('saveShopeeConfigBtn', 'click', async () => {
   const uid = currentUser?.uid;
   if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
   await withButtonLoading('saveShopeeConfigBtn', 'Menyimpan...', async () => {
-    const cfUrl = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || '';
+    const cfUrl = normalizeWorkerUrl(document.getElementById('cfWorkerBaseUrl')?.value || '');
+    const inpEl = document.getElementById('cfWorkerBaseUrl');
+    if (inpEl) inpEl.value = cfUrl;
     state.shopeeConfig.cfWorkerUrl = cfUrl;
     localStorage.setItem(`nextseller_cf_worker_url_${uid}`, cfUrl);
     saveLocalState();
@@ -5725,7 +5764,7 @@ onId('saveShopeeConfigBtn', 'click', async () => {
     if (cloudRes?.ok) {
       showToast('URL Engine Worker disimpan ke akun Google ini (lintas perangkat).');
     } else {
-      showToast(`URL tersimpan lokal, gagal sinkron Firebase: ${cloudRes?.error || 'cek koneksi'}`);
+      showToast(`URL tersimpan lokal (${cloudRes?.error || 'Firestore belum aktif'}). Publish Firestore Rules di Firebase Console → tab Security agar sinkron ke semua perangkat.`);
     }
     if (getEffectiveWorkerUrl()) {
       await syncAutoArrangeToWorker();
@@ -5738,13 +5777,13 @@ onId('saveShopeeConfigBtn', 'click', async () => {
 });
 
 onId('enableShopeePushBtn', 'click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+  const base = normalizeWorkerUrl(document.getElementById('cfWorkerBaseUrl')?.value || '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
   await withButtonLoading('enableShopeePushBtn', 'Mengaktifkan...', async () => {
     if (out) {
       out.style.display = 'block';
-      out.textContent = 'Mendaftarkan Live Webhook Shopee (Push Code 3)...';
+      out.textContent = 'Mendaftarkan Live Webhook Shopee (Push Code 3 & 10)...';
     }
     try {
       const resp = await fetch(`${base}/api/shopee/push-config`, {
@@ -5752,21 +5791,22 @@ onId('enableShopeePushBtn', 'click', async () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           callback_url: `${base}/api/shopee/webhook`,
-          set_push_config_on: [1, 2, 3, 4, 15, 30]
+          set_push_config_on: [1, 2, 3, 4, 10, 15, 30]
         })
       });
       const data = await safeJson(resp);
       if (out) out.textContent = JSON.stringify(data, null, 2);
-      if (data.ok) showToast('Live Webhook Shopee (Push Code 3) berhasil diaktifkan!');
+      if (data.ok) showToast('Live Webhook Shopee (Push Code 3 & 10) berhasil diaktifkan!');
       else showToast(`Shopee merespons: ${data.shopee_response?.message || data.shopee_response?.error || 'Periksa log console'}`);
     } catch (err) {
-      if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
+      if (out) out.textContent = JSON.stringify(explainWorkerFetchError(err, base), null, 2);
+      showToast('Gagal terhubung ke Worker (cek detail error).');
     }
   });
 });
 
 onId('checkShopeePushBtn', 'click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+  const base = normalizeWorkerUrl(document.getElementById('cfWorkerBaseUrl')?.value || '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
   await withButtonLoading('checkShopeePushBtn', 'Memeriksa...', async () => {
@@ -5788,13 +5828,14 @@ onId('checkShopeePushBtn', 'click', async () => {
       }
       showToast('Status push & log webhook dimuat.');
     } catch (err) {
-      if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
+      if (out) out.textContent = JSON.stringify(explainWorkerFetchError(err, base), null, 2);
+      showToast('Gagal terhubung ke Worker (cek detail error).');
     }
   });
 });
 
 onId('testCfWorkerBtn', 'click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+  const base = normalizeWorkerUrl(document.getElementById('cfWorkerBaseUrl')?.value || '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
   await withButtonLoading('testCfWorkerBtn', 'Mengecek...', async () => {
@@ -5805,7 +5846,8 @@ onId('testCfWorkerBtn', 'click', async () => {
       if (out) out.textContent = JSON.stringify(data, null, 2);
       if (resp.ok && !data.error) showToast('Koneksi Worker berhasil.');
     } catch (err) {
-      if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
+      if (out) out.textContent = JSON.stringify(explainWorkerFetchError(err, base), null, 2);
+      showToast('Gagal terhubung ke Worker (cek detail error).');
     }
   });
 });

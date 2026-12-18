@@ -151,7 +151,7 @@ service cloud.firestore {
 
     // 4. Collection Rules
     match /orders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && isOwner(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(orderId) && (resource == null || isOwner(existing().ownerId));
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(orderId)
@@ -186,7 +186,7 @@ service cloud.firestore {
     }
 
     match /automationSettings/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isOwner(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && (resource == null || isOwner(existing().ownerId));
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(userId)
@@ -210,7 +210,7 @@ service cloud.firestore {
     }
 
     match /automationLogs/{logId} {
-      allow get: if isSignedIn() && isValidId(logId) && isOwner(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(logId) && (resource == null || isOwner(existing().ownerId));
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(logId)
@@ -221,7 +221,7 @@ service cloud.firestore {
     }
 
     match /products/{productId} {
-      allow get: if isSignedIn() && isValidId(productId) && isOwner(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(productId) && (resource == null || isOwner(existing().ownerId));
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(productId)
@@ -241,7 +241,7 @@ service cloud.firestore {
     }
 
     match /aiChatSettings/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isOwner(existing().ownerId);
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && (resource == null || isOwner(existing().ownerId));
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(userId)
