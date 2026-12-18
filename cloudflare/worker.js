@@ -1256,7 +1256,7 @@ export default {
         }
       }
 
-      for (const o of rawOrders.slice(0, 20)) {
+      for (const o of rawOrders.slice(0, 50)) {
         const orderSn = String(o.order_sn || o.orderSn || '').trim();
         if (!orderSn) continue;
         let trackingNo = String(o.tracking_number || o.trackingNumber || '').trim();

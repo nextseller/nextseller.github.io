@@ -146,7 +146,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
   }
 });
 
-app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/'], (req, res) => {
+app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
   const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
   const tabIndexPath = cleanTab ? path.join(__dirname, cleanTab, 'index.html') : '';
   if (tabIndexPath && fs.existsSync(tabIndexPath)) {

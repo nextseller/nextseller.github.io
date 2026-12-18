@@ -112,6 +112,7 @@ let integrationSearchQuery = '';
 let pendingOAuthReturn = null;
 let pendingPrintConfirm = null;
 let activePrintBlobUrls = [];
+let mobileSort = 'time_desc';
 
 const homeFilters = {
   period: 'today',
@@ -124,7 +125,7 @@ const homeFilters = {
   status: 'All'
 };
 
-const VALID_MODULES = new Set(['home', 'orders', 'setting']);
+const VALID_MODULES = new Set(['home', 'orders', 'setting', 'chat', 'mine']);
 const VALID_SETTING_PANELS = new Set(['orders', 'print', 'ai', 'stores', 'worker']);
 
 function parseRouteTarget() {
@@ -990,6 +991,15 @@ function getFilteredOrders(options = {}) {
   const startTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
   const startYesterdayMs = startTodayMs - 86400 * 1000;
 
+  let buyerCounts = null;
+  if (filters.adv.buyer) {
+    buyerCounts = new Map();
+    for (const o of state.orders) {
+      const bKey = String(o.buyerUsername || o.recipientMasked || '').trim().toLowerCase();
+      if (bKey) buyerCounts.set(bKey, (buyerCounts.get(bKey) || 0) + 1);
+    }
+  }
+
   return state.orders.filter((ord) => {
     if (activeStatus !== 'all' && ord.status !== activeStatus) return false;
 
@@ -1035,7 +1045,13 @@ function getFilteredOrders(options = {}) {
       }
     }
 
-    // Advanced Other dropdowns
+    // Advanced Other dropdowns (all 10 wired)
+    if (filters.adv.buyer && buyerCounts) {
+      const bKey = String(ord.buyerUsername || ord.recipientMasked || '').trim().toLowerCase();
+      const cnt = bKey ? (buyerCounts.get(bKey) || 1) : 1;
+      if (filters.adv.buyer === 'repeat' && cnt < 2) return false;
+      if (filters.adv.buyer === 'new' && cnt > 1) return false;
+    }
     if (filters.adv.cod && ord.paymentMethod !== filters.adv.cod) return false;
     if (filters.adv.carryMethod && ord.shippingMethod !== filters.adv.carryMethod) return false;
     if (filters.adv.preOrder === 'yes' && !ord.preOrder) return false;
@@ -1045,6 +1061,16 @@ function getFilteredOrders(options = {}) {
     if (filters.adv.riskBuyer && ord.riskBuyer !== filters.adv.riskBuyer) return false;
     if (filters.adv.priorityDelivery === 'yes' && !ord.priorityDelivery) return false;
     if (filters.adv.priorityDelivery === 'no' && ord.priorityDelivery) return false;
+    if (filters.adv.productQty) {
+      const totalQty = (ord.items || []).reduce((s, it) => s + Math.max(1, Number(it.qty || 1)), 0);
+      if (filters.adv.productQty === '1' && totalQty !== 1) return false;
+      if (filters.adv.productQty === '2+' && totalQty < 2) return false;
+    }
+    if (filters.adv.productType) {
+      const isBundle = getPackageType(ord) === 'Multiple Items';
+      if (filters.adv.productType === 'single' && isBundle) return false;
+      if (filters.adv.productType === 'bundle' && !isBundle) return false;
+    }
     if (filters.adv.waybillTimes === '0' && ord.labelPrinted) return false;
     if (filters.adv.waybillTimes === '1+' && !ord.labelPrinted) return false;
 
@@ -1064,6 +1090,18 @@ function getFilteredOrders(options = {}) {
     }
     return true;
   });
+}
+
+function sortOrderList(list) {
+  const arr = [...list];
+  if (mobileSort === 'time_asc') {
+    arr.sort((a, b) => getOrderTimestampMs(a) - getOrderTimestampMs(b));
+  } else if (mobileSort === 'value_desc') {
+    arr.sort((a, b) => getOrderTotal(b) - getOrderTotal(a));
+  } else {
+    arr.sort((a, b) => getOrderTimestampMs(b) - getOrderTimestampMs(a));
+  }
+  return arr;
 }
 
 function updateSelectedCountDisplay() {
@@ -1153,6 +1191,7 @@ function renderSidebar() {
     btn.addEventListener('click', () => {
       activeStatus = s.key;
       selectedOrderIds.clear();
+      document.getElementById('erpSidebar')?.classList.remove('mobile-open');
       switchModule('orders');
       renderAll();
     });
@@ -1180,6 +1219,7 @@ function renderDynamicToolbarActions() {
     addBtn('Print Shipping Label', 'btn-secondary', 'print-label');
   } else if (activeStatus === 'to_pickup') {
     addBtn('Move to Shipped', 'btn-primary', 'ship');
+    addBtn('Move to In-Process', 'btn-secondary', 'return-in-process');
     addBtn('Print Shipping Label', 'btn-secondary', 'print-label');
   } else if (activeStatus === 'shipped') {
     addBtn('Mark Completed', 'btn-primary', 'complete');
@@ -1199,8 +1239,11 @@ function renderDynamicToolbarActions() {
 
 function renderOrdersTable() {
   const baseFiltered = getFilteredOrders({ ignoreSubTab: true });
-  const filtered = getFilteredOrders();
+  const filtered = sortOrderList(getFilteredOrders());
   pruneSelectedToFiltered(filtered);
+
+  renderMobileStatusTabs();
+  renderMobileOrderCards(filtered);
 
   document.getElementById('subtabPrintableCount').textContent = baseFiltered.length;
   document.getElementById('subtabToGetLabelCount').textContent = baseFiltered.filter(o => !o.trackingNumber).length;
@@ -1357,6 +1400,7 @@ function renderOrdersTable() {
               <button type="button" class="dropdown-item" data-row-act="print-receipt" data-id="${ord.id}">Print Delivery Receipt</button>
               <div class="dropdown-sep"></div>
               <button type="button" class="dropdown-item" data-row-act="ship" data-id="${ord.id}">${ord.status === 'in_process' ? 'Ship (Move to To Pickup)' : 'Move to Shipped'}</button>
+              ${ord.status === 'to_pickup' ? `<button type="button" class="dropdown-item" data-row-act="return-in-process" data-id="${ord.id}">Move to In-Process</button>` : ''}
               <button type="button" class="dropdown-item" data-row-act="toggle-method" data-id="${ord.id}">Ubah Pickup / Dropoff</button>
               <button type="button" class="dropdown-item" data-row-act="mark" data-id="${ord.id}">${ord.marked ? 'Remove Mark' : 'Add Mark'}</button>
               <button type="button" class="dropdown-item" data-row-act="void" data-id="${ord.id}" style="color:var(--danger);">Void Order</button>
@@ -1439,8 +1483,15 @@ function getTargetOrdersForBulk() {
   return filtered.slice(0, pageSize);
 }
 
-async function handlePrimaryToolbarAction(action) {
-  const targets = getTargetOrdersForBulk();
+function moveOrderBackToInProcess(ord) {
+  if (!ord) return false;
+  setToPickupOverride(ord.orderSn || ord.id, false);
+  ord.status = 'in_process';
+  return true;
+}
+
+async function handlePrimaryToolbarAction(action, overrideTargets = null) {
+  const targets = Array.isArray(overrideTargets) ? overrideTargets : getTargetOrdersForBulk();
   if (targets.length === 0) {
     showToast('Tidak ada pesanan yang dipilih atau tampil.');
     return;
@@ -1501,7 +1552,7 @@ async function handlePrimaryToolbarAction(action) {
         updatedCount++;
       }
     } else if (action === 'ship') {
-      if (ord.status === 'in_process' || activeStatus === 'in_process') {
+      if (ord.status === 'in_process') {
         ord.status = 'to_pickup';
         setToPickupOverride(ord.orderSn || ord.id, true);
       } else {
@@ -1512,16 +1563,22 @@ async function handlePrimaryToolbarAction(action) {
         ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
       }
       updatedCount++;
+    } else if (action === 'return-in-process') {
+      moveOrderBackToInProcess(ord);
+      updatedCount++;
     } else if (action === 'complete') {
+      setToPickupOverride(ord.orderSn || ord.id, false);
       ord.status = 'completed';
       updatedCount++;
     } else if (action === 'accept-cancel') {
+      setToPickupOverride(ord.orderSn || ord.id, false);
       ord.status = 'voided';
       ord.cancelPending = false;
       updatedCount++;
       await persistOrderToFirestore(ord, 'cancel');
       continue;
     } else if (action === 'refuse-cancel') {
+      setToPickupOverride(ord.orderSn || ord.id, false);
       ord.status = 'in_process';
       ord.cancelPending = false;
       updatedCount++;
@@ -1531,9 +1588,12 @@ async function handlePrimaryToolbarAction(action) {
       ord.status = 'in_process';
       ord.shippingMethod = state.automation.defaultMethod;
       ord.paidAt = fmtShopeeTs();
-      if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+      if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
+        ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+      }
       updatedCount++;
     } else if (action === 'restore') {
+      setToPickupOverride(ord.orderSn || ord.id, false);
       ord.status = 'in_process';
       updatedCount++;
     } else if (action === 'remind-unpaid') {
@@ -1551,7 +1611,7 @@ async function handlePrimaryToolbarAction(action) {
   } else if (failedErrors.length > 0) {
     showToast(`${updatedCount} berhasil, ${failedErrors.length} gagal (${failedErrors[0]})`);
   } else {
-    showToast(`${updatedCount} pesanan berhasil diperbarui (${action}).`);
+    showToast(`${updatedCount} pesanan berhasil diperbarui.`);
   }
 }
 
@@ -1573,11 +1633,14 @@ async function handleSingleRowAction(act, id) {
     if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
       ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
     }
+  } else if (act === 'return-in-process') {
+    moveOrderBackToInProcess(ord);
   } else if (act === 'toggle-method') {
     ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
   } else if (act === 'mark') {
     ord.marked = !ord.marked;
   } else if (act === 'void') {
+    setToPickupOverride(ord.orderSn || ord.id, false);
     ord.status = 'voided';
   }
   await persistOrderToFirestore(ord);
@@ -1883,7 +1946,7 @@ async function printOrders(list, mode) {
 
   // Open target tab(s) synchronously BEFORE any async fetch to avoid popup blockers
   const tabPrimary = openLoadingPdfTab('Memuat Dokumen PDF...');
-  const tabSecondary = (mode === 'both' && shopeeOrders.length > 0) ? openLoadingPdfTab('Memuat Summary List SKU...') : null;
+  const tabSecondary = mode === 'both' ? openLoadingPdfTab('Memuat Summary List SKU...') : null;
 
   const openedDocs = [];
   let printedTargetOrders = list;
@@ -1968,7 +2031,12 @@ async function printOrders(list, mode) {
         } else {
           openedDocs.push({ label: 'PDF Resi', url: labelUrl, blocked: true });
         }
-        openedDocs.push({ label: 'PDF Summary List SKU', url: pickUrl, blocked: true });
+        if (tabSecondary && !tabSecondary.closed) {
+          tabSecondary.location.replace(pickUrl);
+          openedDocs.push({ label: 'PDF Summary List SKU', url: pickUrl, blocked: false });
+        } else {
+          openedDocs.push({ label: 'PDF Summary List SKU', url: pickUrl, blocked: true });
+        }
       }
     } else if (mode === 'invoice' || mode === 'receipt') {
       docLabel = mode === 'invoice' ? 'Invoice Pesanan' : 'Delivery Receipt';
@@ -2056,11 +2124,25 @@ function openOrderDetailModal(id) {
   const footEl = document.getElementById('detailModalFoot');
   if (footEl) {
     footEl.innerHTML = `
+      ${ord.status === 'to_pickup' ? `<button type="button" class="btn btn-secondary btn-sm" id="detailReturnInProcBtn">Kembalikan ke In-Process</button>` : ''}
+      ${ord.status === 'in_process' ? `<button type="button" class="btn btn-secondary btn-sm" id="detailShipToPickupBtn">Pindah ke To Pickup</button>` : ''}
       <button type="button" class="btn btn-secondary btn-sm" id="detailPrintLabelBtn">Cetak Resi</button>
       <button type="button" class="btn btn-secondary btn-sm" id="detailPrintPickBtn">Cetak Summary SKU</button>
       <button type="button" class="btn btn-secondary btn-sm" id="detailPrintInvBtn">Cetak Invoice</button>
       <button type="button" class="btn btn-primary btn-sm" data-close-modal="detailModal">Tutup</button>
     `;
+    footEl.querySelector('#detailReturnInProcBtn')?.addEventListener('click', async () => {
+      moveOrderBackToInProcess(ord);
+      await persistOrderToFirestore(ord);
+      saveLocalState();
+      renderAll();
+      closeModal('detailModal');
+      showToast(`${ord.internalNo} dikembalikan ke In-Process Orders.`);
+    });
+    footEl.querySelector('#detailShipToPickupBtn')?.addEventListener('click', async () => {
+      await handleSingleRowAction('ship', ord.id);
+      closeModal('detailModal');
+    });
     footEl.querySelector('#detailPrintLabelBtn')?.addEventListener('click', () => { closeModal('detailModal'); printOrders([ord], 'label'); });
     footEl.querySelector('#detailPrintPickBtn')?.addEventListener('click', () => { closeModal('detailModal'); printOrders([ord], 'picklist'); });
     footEl.querySelector('#detailPrintInvBtn')?.addEventListener('click', () => { closeModal('detailModal'); printOrders([ord], 'invoice'); });
@@ -2691,6 +2773,23 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
   const gearBtn = document.getElementById('globalSettingsBtn');
   if (gearBtn) gearBtn.classList.toggle('active', target === 'setting');
 
+  const mobileNavActive = target === 'setting' ? 'mine' : target;
+  document.querySelectorAll('[data-mobile-nav]').forEach(b => {
+    b.classList.toggle('active', b.dataset.mobileNav === mobileNavActive);
+  });
+
+  const mobileTitleEl = document.getElementById('mobileHeaderTitle');
+  const mobileBackBtn = document.getElementById('mobileBackBtn');
+  const headerTitles = {
+    home: 'Home',
+    orders: 'Order List',
+    chat: 'Chat AI',
+    mine: 'Mine',
+    setting: 'Setting'
+  };
+  if (mobileTitleEl) mobileTitleEl.textContent = headerTitles[target] || 'NextSeller';
+  if (mobileBackBtn) mobileBackBtn.classList.toggle('visible', target === 'setting');
+
   document.querySelectorAll('.module-view').forEach(v => v.classList.remove('active'));
   const sectionEl = document.getElementById(`module-${target}`);
   if (sectionEl) sectionEl.classList.add('active');
@@ -2706,6 +2805,10 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
     renderAll();
   } else if (target === 'setting') {
     switchSettingPanel(panelOverride || activeSettingPanel || 'orders');
+  } else if (target === 'chat') {
+    renderMobileChat();
+  } else if (target === 'mine') {
+    renderMobileMine();
   }
 
   if (pushUrl) {
@@ -2987,6 +3090,371 @@ function renderHomePage() {
     courierBody.innerHTML = cRows.length
       ? cRows.map(r => `<tr><td style="font-weight:600;">${escHtml(r.courier)}</td><td class="tabular-nums">${r.count}</td><td class="tabular-nums">${r.pickup}</td><td class="tabular-nums">${r.dropoff}</td><td class="tabular-nums" style="font-weight:600;">${escHtml(formatIDR(r.value))}</td></tr>`).join('')
       : `<tr><td colspan="5"><div class="empty-state-box">Belum ada data logistik pada periode &amp; filter ini.</div></td></tr>`;
+  }
+
+  renderMobileHome(win, currRev, prevRev, currCount, prevCount, revDelta, cntDelta);
+}
+
+function renderMobileHome(win, currRev, prevRev, currCount, prevCount, revDelta, cntDelta) {
+  const titleEl = document.getElementById('mobileHomePeriodTitle');
+  if (titleEl) titleEl.textContent = `Omset · ${win.label}`;
+  const metricsEl = document.getElementById('mobileHomeMetrics');
+  if (!metricsEl) return;
+
+  const fmtPlainNum = (n) => Number(n || 0).toLocaleString('id-ID');
+  metricsEl.innerHTML = `
+    <div>
+      <div class="mobile-home-metric-label">Orders</div>
+      <div class="mobile-home-metric-value">${currCount}</div>
+      <div class="mobile-home-metric-sub">Prev ${prevCount}</div>
+      <div class="mobile-home-delta ${cntDelta.cls}">${escHtml(cntDelta.text.split(' ')[0])}</div>
+    </div>
+    <div>
+      <div class="mobile-home-metric-label">Sales Amount (IDR)</div>
+      <div class="mobile-home-metric-value">${fmtPlainNum(currRev)}</div>
+      <div class="mobile-home-metric-sub">Prev ${fmtPlainNum(prevRev)}</div>
+      <div class="mobile-home-delta ${revDelta.cls}">${escHtml(revDelta.text.split(' ')[0])}</div>
+    </div>
+  `;
+}
+
+const MOBILE_STATUS_TABS = [
+  { key: 'new', label: 'New Orders' },
+  { key: 'in_process', label: 'In Process' },
+  { key: 'to_pickup', label: 'To Pickup' },
+  { key: 'cancel', label: 'Cancel Order' },
+  { key: 'shipped', label: 'Shipped' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'unpaid', label: 'Unpaid' },
+  { key: 'all', label: 'All' }
+];
+
+function renderMobileStatusTabs() {
+  const wrap = document.getElementById('mobileStatusTabs');
+  if (!wrap) return;
+  const counts = {};
+  for (const s of SIDEBAR_STATUSES) counts[s.key] = 0;
+  for (const ord of state.orders) {
+    counts[ord.status] = (counts[ord.status] || 0) + 1;
+  }
+  wrap.innerHTML = MOBILE_STATUS_TABS.map(t => {
+    const cntText = t.key === 'all' ? '' : ` ${counts[t.key] || 0}`;
+    return `<button type="button" class="mobile-status-tab${activeStatus === t.key ? ' active' : ''}" data-mobile-status="${t.key}">${escHtml(t.label)}${cntText}</button>`;
+  }).join('');
+
+  wrap.querySelectorAll('[data-mobile-status]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeStatus = btn.dataset.mobileStatus;
+      selectedOrderIds.clear();
+      renderAll();
+    });
+  });
+
+  const activeBtn = wrap.querySelector('.mobile-status-tab.active');
+  if (activeBtn) {
+    try { activeBtn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); } catch {}
+  }
+}
+
+function renderMobileOrderCards(filteredList = null) {
+  const listEl = document.getElementById('mobileOrdersList');
+  const countLabel = document.getElementById('mobileOrderCountLabel');
+  if (!listEl) return;
+
+  const orders = Array.isArray(filteredList) ? filteredList : sortOrderList(getFilteredOrders());
+  const statusTitle = (MOBILE_STATUS_TABS.find(s => s.key === activeStatus)?.label) || 'Order';
+  if (countLabel) countLabel.textContent = `${statusTitle} (${orders.length})`;
+
+  if (orders.length === 0) {
+    const hasWorker = Boolean(getEffectiveWorkerUrl());
+    const hasOrders = state.orders.length > 0;
+    listEl.innerHTML = `
+      <div class="erp-card" style="padding:28px 18px;text-align:center;border-radius:12px;">
+        <div style="font-size:15px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada pesanan</div>
+        <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+          ${!hasOrders && !hasWorker
+            ? 'Hubungkan Cloudflare Worker & toko Shopee di menu Mine > Integrations.'
+            : (!hasOrders ? 'Belum ada pesanan tersinkron di akun ini.' : 'Tidak ada pesanan pada status atau filter ini.')}
+        </div>
+        <button type="button" class="btn btn-primary" id="mobileEmptySyncBtn" style="min-height:42px;padding:0 18px;">
+          ${!hasOrders && !hasWorker ? 'Buka Mine > Worker' : 'Sync Shopee Sekarang'}
+        </button>
+      </div>
+    `;
+    document.getElementById('mobileEmptySyncBtn')?.addEventListener('click', () => {
+      if (!hasOrders && !hasWorker) switchModule('setting', true, 'worker');
+      else syncFromCloudflareWorker(false);
+    });
+    return;
+  }
+
+  const imgLookup = buildProductImageLookup();
+  const visibleSlice = orders.slice(0, Math.max(40, pageSize));
+
+  listEl.innerHTML = visibleSlice.map(ord => {
+    const total = getOrderTotal(ord);
+    const items = enrichOrderItemImages(ord.items || [], imgLookup);
+    const firstItem = items[0] || { sku: 'SKU', name: 'Produk Shopee', qty: 1, imageUrl: '' };
+    const totalQty = items.reduce((s, it) => s + Math.max(1, Number(it.qty || 1)), 0);
+    const storeShort = String(ord.storeName || ord.marketplace || 'Shopee').replace(/^Shopee:\s*/i, '');
+    const thumbCode = escHtml((firstItem.sku || 'SKU').slice(0, 4));
+    const thumbHtml = firstItem.imageUrl
+      ? `<img src="${escHtml(firstItem.imageUrl)}" alt="${escHtml(firstItem.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span style="display:none;">${thumbCode}</span>`
+      : `<span>${thumbCode}</span>`;
+
+    let primaryBtnHtml = `<button type="button" class="mobile-card-act-btn" data-m-act="print" data-id="${ord.id}">Resi</button>`;
+    let secondaryBtnHtml = '';
+    if (ord.status === 'new') {
+      primaryBtnHtml = `<button type="button" class="mobile-card-act-btn primary" data-m-act="pack" data-id="${ord.id}">Pack</button>`;
+    } else if (ord.status === 'in_process') {
+      secondaryBtnHtml = `<button type="button" class="mobile-card-act-btn secondary" data-m-act="print" data-id="${ord.id}">Resi</button>`;
+      primaryBtnHtml = `<button type="button" class="mobile-card-act-btn" data-m-act="ship" data-id="${ord.id}">Ship</button>`;
+    } else if (ord.status === 'to_pickup') {
+      secondaryBtnHtml = `<button type="button" class="mobile-card-act-btn secondary" data-m-act="return-in-process" data-id="${ord.id}">In-Process</button>`;
+      primaryBtnHtml = `<button type="button" class="mobile-card-act-btn primary" data-m-act="ship" data-id="${ord.id}">Shipped</button>`;
+    } else if (ord.status === 'shipped') {
+      secondaryBtnHtml = `<button type="button" class="mobile-card-act-btn secondary" data-m-act="print" data-id="${ord.id}">Resi</button>`;
+      primaryBtnHtml = `<button type="button" class="mobile-card-act-btn" data-m-act="complete" data-id="${ord.id}">Selesai</button>`;
+    } else if (ord.status === 'cancel' && ord.cancelPending) {
+      secondaryBtnHtml = `<button type="button" class="mobile-card-act-btn secondary" data-m-act="refuse-cancel" data-id="${ord.id}">Tolak</button>`;
+      primaryBtnHtml = `<button type="button" class="mobile-card-act-btn" data-m-act="accept-cancel" data-id="${ord.id}">Setujui</button>`;
+    }
+
+    return `
+      <article class="mobile-order-card" data-m-card="${ord.id}">
+        <div class="mobile-card-head">
+          <div class="mobile-card-ids">
+            <div class="mobile-card-internal">${escHtml(ord.internalNo)}</div>
+            <div class="mobile-card-sn">${escHtml(ord.orderSn)}</div>
+          </div>
+          <div class="mobile-card-store" title="${escHtml(storeShort)}">
+            <span class="mobile-store-badge">${escHtml((ord.marketplace || 'S').charAt(0).toUpperCase())}</span>
+            <span>${escHtml(storeShort)}</span>
+          </div>
+        </div>
+
+        <div class="mobile-card-body">
+          <div class="mobile-card-thumbs">
+            <div class="mobile-card-thumb-box">
+              ${thumbHtml}
+              <span class="mobile-thumb-qty">${totalQty}</span>
+            </div>
+            <div class="mobile-card-item-text">
+              <div class="mobile-card-item-name">${escHtml(firstItem.name)}</div>
+              <div class="mobile-card-item-sku">${escHtml(firstItem.sku)}${items.length > 1 ? ` (+${items.length - 1} produk)` : ''}</div>
+            </div>
+          </div>
+          <div class="mobile-card-price-col">
+            <div class="mobile-card-price">${escHtml(formatIDR(total))}</div>
+            <span class="mobile-card-pay ${ord.paymentMethod === 'COD' ? 'cod' : ''}">${escHtml(ord.paymentMethod)}</span>
+          </div>
+        </div>
+
+        <div class="mobile-card-time">
+          ${escHtml(ord.paidAt && ord.paidAt !== 'Unpaid' ? ord.paidAt : ord.createdAt)}${ord.trackingNumber ? ` · Resi: <span class="font-mono">${escHtml(ord.trackingNumber)}</span>` : ''}
+        </div>
+
+        <div class="mobile-card-foot">
+          <span class="mobile-card-courier" title="${escHtml(ord.courier)}">${escHtml(ord.courier)}</span>
+          <div class="mobile-card-actions">
+            ${secondaryBtnHtml}
+            ${primaryBtnHtml}
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('[data-m-card]').forEach(card => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      openOrderDetailModal(card.dataset.mCard);
+    });
+  });
+
+  listEl.querySelectorAll('[data-m-act]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const ord = state.orders.find(o => o.id === btn.dataset.id);
+      if (!ord) return;
+      const act = btn.dataset.mAct;
+      if (act === 'print') return printOrders([ord], 'label');
+      if (act === 'return-in-process') return handleSingleRowAction('return-in-process', ord.id);
+      if (act === 'pack' || act === 'ship' || act === 'complete' || act === 'accept-cancel' || act === 'refuse-cancel') {
+        return handlePrimaryToolbarAction(act, [ord]);
+      }
+    });
+  });
+}
+
+function openMobileFilterSheet() {
+  const body = document.getElementById('mobileFilterSheetBody');
+  if (!body) return;
+  const stores = Array.from(new Set(state.orders.map(o => o.storeName).filter(Boolean)));
+  const couriers = Array.from(new Set(state.orders.map(o => o.courier).filter(Boolean)));
+  const mkts = Array.from(new Set(state.orders.map(o => o.marketplace).filter(Boolean)));
+
+  const mkSelect = (id, label, values, cur) => `
+    <div class="field-group">
+      <label class="field-label" for="${id}">${escHtml(label)}</label>
+      <select id="${id}" class="erp-select">
+        <option value="All">Semua</option>
+        ${values.map(v => `<option value="${escHtml(v)}"${cur === v ? ' selected' : ''}>${escHtml(v)}</option>`).join('')}
+      </select>
+    </div>
+  `;
+
+  body.innerHTML = `
+    ${mkSelect('mfMkt', 'Marketplace', mkts, filters.marketplace)}
+    ${mkSelect('mfStore', 'Toko', stores, filters.store)}
+    ${mkSelect('mfLogistics', 'Kurir / Logistik', couriers, filters.logistics)}
+    ${mkSelect('mfPay', 'Metode Pembayaran', ['COD', 'Prepaid'], filters.paymentQuick)}
+    ${mkSelect('mfPkg', 'Tipe Paket', ['Single Item(1 qty)', 'Single Item(multiple qty)', 'Multiple Items'], filters.packageType)}
+    <div class="field-group">
+      <label class="field-label" for="mfTime">Rentang Waktu</label>
+      <select id="mfTime" class="erp-select">
+        ${['Order Time', 'Today', 'Yesterday', '7 days', '30 days', '90 days'].map(v => `<option value="${v}"${filters.timeRange === v ? ' selected' : ''}>${v}</option>`).join('')}
+      </select>
+    </div>
+  `;
+  openModal('mobileFilterSheet');
+}
+
+function openMobileBulkSheet() {
+  const titleEl = document.getElementById('mobileBulkSheetTitle');
+  const quickEl = document.getElementById('mobileBulkQuickBar');
+  const bodyEl = document.getElementById('mobileBulkSheetBody');
+  if (!quickEl || !bodyEl) return;
+
+  const filtered = sortOrderList(getFilteredOrders());
+  const statusTitles = {
+    new: 'Bulk Pack',
+    in_process: 'Bulk Ship & Label',
+    to_pickup: 'Bulk Pickup Actions',
+    shipped: 'Bulk Shipped Actions'
+  };
+  if (titleEl) titleEl.textContent = statusTitles[activeStatus] || 'Bulk Actions';
+
+  const quickActions = [];
+  if (activeStatus === 'new') quickActions.push({ id: 'pack', label: `Pack Semua (${filtered.length})`, cls: 'btn-primary' });
+  if (activeStatus === 'in_process') quickActions.push({ id: 'ship', label: `Ship ke To Pickup (${filtered.length})`, cls: 'btn-primary' });
+  if (activeStatus === 'to_pickup') {
+    quickActions.push({ id: 'ship', label: `Move to Shipped (${filtered.length})`, cls: 'btn-primary' });
+    quickActions.push({ id: 'return-in-process', label: `Move to In-Process (${filtered.length})`, cls: 'btn-secondary' });
+  }
+  quickActions.push({ id: 'print-label', label: 'Print Resi PDF', cls: 'btn-secondary' });
+  quickActions.push({ id: 'print-picklist', label: 'Print Summary SKU', cls: 'btn-secondary' });
+  quickActions.push({ id: 'sync', label: 'Sync Shopee', cls: 'btn-secondary' });
+
+  quickEl.innerHTML = quickActions.map(a => `<button type="button" class="btn ${a.cls}" data-mb-quick="${a.id}" style="min-height:36px;flex-shrink:0;">${escHtml(a.label)}</button>`).join('');
+  quickEl.querySelectorAll('[data-mb-quick]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.mbQuick;
+      closeModal('mobileBulkSheet');
+      if (act === 'sync') return syncFromCloudflareWorker(false);
+      if (act === 'print-picklist') return printOrders(filtered, 'picklist');
+      await handlePrimaryToolbarAction(act, filtered);
+    });
+  });
+
+  if (filtered.length === 0) {
+    bodyEl.innerHTML = `<div class="erp-card" style="padding:28px 16px;text-align:center;color:var(--text-muted);">Tidak ada pesanan pada tab ini untuk diproses massal.</div>`;
+    openModal('mobileBulkSheet');
+    return;
+  }
+
+  const groups = new Map();
+  for (const ord of filtered) {
+    const courier = ord.courier || 'Lainnya';
+    const storeShort = String(ord.storeName || 'Shopee').replace(/^Shopee:\s*/i, '');
+    const mkt = ord.marketplace || 'Shopee';
+    const key = `${courier}|||${storeShort}|||${mkt}`;
+    if (!groups.has(key)) groups.set(key, { courier, storeShort, mkt, list: [] });
+    groups.get(key).list.push(ord);
+  }
+
+  let groupActionLabel = 'Print Resi';
+  let groupActionKey = 'print-label';
+  if (activeStatus === 'new') { groupActionLabel = 'Bulk Pack'; groupActionKey = 'pack'; }
+  else if (activeStatus === 'in_process') { groupActionLabel = 'Bulk Ship'; groupActionKey = 'ship'; }
+  else if (activeStatus === 'to_pickup') { groupActionLabel = 'Bulk Shipped'; groupActionKey = 'ship'; }
+
+  const groupEntries = Array.from(groups.values()).sort((a, b) => b.list.length - a.list.length);
+  bodyEl.innerHTML = groupEntries.map((g, idx) => `
+    <div class="mobile-bulk-group-card">
+      <div class="mobile-bulk-group-head">${escHtml(g.courier)}</div>
+      <div class="mobile-bulk-group-row">
+        <div>
+          <div style="font-size:13.5px;font-weight:600;color:var(--text-main);display:flex;align-items:center;gap:6px;">
+            <span class="mobile-store-badge">${escHtml(g.mkt.charAt(0).toUpperCase())}</span>
+            <span>${escHtml(g.storeShort)} - ${escHtml(g.mkt)}</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">Total <strong>${g.list.length}</strong> Order</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          ${activeStatus === 'to_pickup' ? `<button type="button" class="mobile-card-act-btn secondary" data-mb-group-idx="${idx}" data-mb-group-act="return-in-process">In-Process</button>` : ''}
+          <button type="button" class="mobile-card-act-btn" data-mb-group-idx="${idx}" data-mb-group-act="${groupActionKey}">${escHtml(groupActionLabel)}</button>
+        </div>
+      </div>
+    </div>
+  `).join('');
+
+  bodyEl.querySelectorAll('[data-mb-group-idx]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.mbGroupIdx);
+      const act = btn.dataset.mbGroupAct;
+      const g = groupEntries[idx];
+      if (!g) return;
+      closeModal('mobileBulkSheet');
+      await handlePrimaryToolbarAction(act, g.list);
+    });
+  });
+
+  openModal('mobileBulkSheet');
+}
+
+function renderMobileChat() {
+  const hintEl = document.getElementById('mobileChatModeHint');
+  const toggleBtn = document.getElementById('mobileChatToggleBtn');
+  const personaEl = document.getElementById('mobileChatPersonaSummary');
+  const ctxSel = document.getElementById('mobileChatOrderCtx');
+  const a = state.aiChat || {};
+  if (hintEl) {
+    hintEl.textContent = a.enabled
+      ? `Aktif (${a.autoSendMode === 'draft_only' ? 'Simpan Draft' : 'Kirim Otomatis'})`
+      : 'Nonaktif (Manual Admin)';
+    hintEl.style.color = a.enabled ? 'var(--success)' : 'var(--text-muted)';
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = a.enabled ? 'Matikan AI' : 'Aktifkan AI';
+  }
+  if (personaEl) {
+    personaEl.textContent = `Persona: ${a.shopPersona || 'Admin Toko'} · Gaya: ${a.tone || 'ramah_sopan'}`;
+  }
+  if (ctxSel) {
+    const prevVal = ctxSel.value;
+    ctxSel.innerHTML = `<option value="">-- Tanpa konteks pesanan --</option>` +
+      state.orders.slice(0, 12).map(o => `<option value="${escHtml(o.id)}">${escHtml(o.internalNo)} · ${escHtml(o.orderSn)} (${escHtml(o.status)})</option>`).join('');
+    if (prevVal) ctxSel.value = prevVal;
+  }
+}
+
+function renderMobileMine() {
+  ensureStoresFromOrders();
+  const avatarEl = document.getElementById('mobileMineAvatar');
+  const emailEl = document.getElementById('mobileMineEmail');
+  const subEl = document.getElementById('mobileMineSub');
+  const storeCountEl = document.getElementById('mobileMineStoreCount');
+
+  const email = currentUser?.email || currentUser?.displayName || 'Akun NextSeller';
+  if (avatarEl) avatarEl.textContent = String(email).charAt(0).toUpperCase();
+  if (emailEl) emailEl.textContent = email;
+  const storesCount = (state.authorizedStores || []).length;
+  if (storeCountEl) storeCountEl.textContent = `${storesCount} Toko`;
+  if (subEl) {
+    subEl.textContent = storesCount > 0
+      ? `${storesCount} Toko Terhubung · ${state.orders.length} Order`
+      : 'Belum ada toko terhubung';
   }
 }
 
@@ -3272,6 +3740,8 @@ function renderAll() {
   renderOrdersTable();
   renderNotifications();
   if (activeModule === 'home') renderHomePage();
+  if (activeModule === 'chat') renderMobileChat();
+  if (activeModule === 'mine') renderMobileMine();
 }
 
 // --- Event Wiring ---
@@ -3372,11 +3842,11 @@ document.querySelectorAll('[data-collapse-group]').forEach(btn => {
   });
 });
 
-// Toggle Other 23 Filters
+// Toggle Other 10 Filters
 document.getElementById('toggleOtherFiltersBtn').addEventListener('click', () => {
   const grid = document.getElementById('otherFiltersGrid');
   const collapsed = grid.classList.toggle('collapsed');
-  document.getElementById('toggleOtherLabel').textContent = collapsed ? 'Expand (23 Filters)' : 'Collapse Filters';
+  document.getElementById('toggleOtherLabel').textContent = collapsed ? 'Expand (10 Filters)' : 'Collapse Filters';
 });
 
 document.querySelectorAll('#otherFiltersGrid select').forEach(sel => {
@@ -3398,9 +3868,21 @@ document.getElementById('timeRangeSelect').addEventListener('change', (e) => {
 });
 document.getElementById('customStartDate').addEventListener('change', (e) => { filters.customStart = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
 document.getElementById('customEndDate').addEventListener('change', (e) => { filters.customEnd = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('searchFieldSelect').addEventListener('change', (e) => { filters.searchField = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+document.getElementById('searchFieldSelect').addEventListener('change', (e) => {
+  filters.searchField = e.target.value;
+  const mField = document.getElementById('mobileSearchFieldSelect');
+  if (mField) mField.value = e.target.value;
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+});
 document.getElementById('searchMatchMode').addEventListener('change', (e) => { filters.searchMode = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('orderSearchInput').addEventListener('input', (e) => { filters.searchQuery = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+document.getElementById('orderSearchInput').addEventListener('input', (e) => {
+  filters.searchQuery = e.target.value;
+  const mInput = document.getElementById('mobileOrderSearchInput');
+  if (mInput) mInput.value = e.target.value;
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+});
 
 document.getElementById('saveFiltersBtn').addEventListener('click', () => {
   if (currentUser?.uid) {
@@ -3474,14 +3956,21 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
     const targets = getTargetOrdersForBulk();
     if (!targets.length) return showToast('Tidak ada pesanan dipilih.');
     for (const ord of targets) {
-      if (act === 'select-logistics') ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
+      if (act === 'return-in-process') moveOrderBackToInProcess(ord);
+      else if (act === 'select-logistics') ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
       else if (act === 'move-shipped') {
         ord.status = 'shipped';
-        if (!ord.trackingNumber) ord.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
+        setToPickupOverride(ord.orderSn || ord.id, false);
+        if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
+          ord.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
+        }
       }
       else if (act === 'add-mark') ord.marked = true;
       else if (act === 'remove-mark') ord.marked = false;
-      else if (act === 'void-order') ord.status = 'voided';
+      else if (act === 'void-order') {
+        setToPickupOverride(ord.orderSn || ord.id, false);
+        ord.status = 'voided';
+      }
       await persistOrderToFirestore(ord);
     }
     saveLocalState();
@@ -3496,13 +3985,15 @@ document.getElementById('repackBtn').addEventListener('click', async () => {
   const targets = getTargetOrdersForBulk();
   if (!targets.length) return showToast('Pilih pesanan untuk di-Repack.');
   for (const o of targets) {
-    o.status = 'in_process';
-    o.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
+    moveOrderBackToInProcess(o);
+    if (!String(o.id || '').startsWith('shopee_') && !o.trackingNumber) {
+      o.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
+    }
     await persistOrderToFirestore(o);
   }
   saveLocalState();
   renderAll();
-  showToast(`${targets.length} pesanan di-Repack dengan nomor resi baru.`);
+  showToast(`${targets.length} pesanan dipindahkan ke In-Process Orders.`);
 });
 
 document.getElementById('scanAndShipBtn').addEventListener('click', () => {
@@ -3527,6 +4018,7 @@ document.getElementById('executeScanShipBtn').addEventListener('click', async ()
     resBox.innerHTML = `<span style="color:var(--danger);font-weight:600;">Pesanan/Resi tidak ditemukan: ${escHtml(code)}</span>`;
     return;
   }
+  setToPickupOverride(match.orderSn || match.id, false);
   match.status = 'shipped';
   await persistOrderToFirestore(match);
   saveLocalState();
@@ -3888,8 +4380,168 @@ document.getElementById('testCfWorkerBtn').addEventListener('click', async () =>
   }
 });
 
-document.getElementById('mobileSidebarToggle').addEventListener('click', () => {
-  document.getElementById('erpSidebar').classList.toggle('mobile-open');
+document.getElementById('mobileSidebarToggle')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('erpSidebar')?.classList.toggle('mobile-open');
+});
+document.addEventListener('click', (e) => {
+  const sidebar = document.getElementById('erpSidebar');
+  if (sidebar?.classList.contains('mobile-open') && !sidebar.contains(e.target) && !e.target.closest('#mobileSidebarToggle')) {
+    sidebar.classList.remove('mobile-open');
+  }
+});
+
+// Mobile Navigation & Views Wiring
+document.getElementById('mobileBackBtn')?.addEventListener('click', () => {
+  switchModule('mine');
+});
+document.querySelectorAll('[data-mobile-nav]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    switchModule(btn.dataset.mobileNav);
+  });
+});
+
+document.getElementById('mobileHomeSyncIconBtn')?.addEventListener('click', () => syncFromCloudflareWorker(false));
+document.getElementById('mobileHomeFilterBtn')?.addEventListener('click', () => {
+  document.querySelector('#module-home .filter-card')?.classList.toggle('mobile-filter-open');
+});
+document.getElementById('mobileHomeMoreBtn')?.addEventListener('click', () => {
+  activeStatus = 'all';
+  switchModule('orders');
+});
+
+document.getElementById('mobileSearchFieldSelect')?.addEventListener('change', (e) => {
+  filters.searchField = e.target.value;
+  const dSel = document.getElementById('searchFieldSelect');
+  if (dSel) dSel.value = e.target.value;
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+});
+document.getElementById('mobileOrderSearchInput')?.addEventListener('input', (e) => {
+  filters.searchQuery = e.target.value;
+  const dInp = document.getElementById('orderSearchInput');
+  if (dInp) dInp.value = e.target.value;
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+});
+document.getElementById('mobileOrderScanBtn')?.addEventListener('click', () => {
+  document.getElementById('scanResultBox').innerHTML = '';
+  openModal('scanModal');
+  setTimeout(() => document.getElementById('scanTrackingInput')?.focus(), 80);
+});
+document.getElementById('mobileSortSelect')?.addEventListener('change', (e) => {
+  mobileSort = e.target.value || 'time_desc';
+  renderOrdersTable();
+});
+document.getElementById('mobileOpenFilterSheetBtn')?.addEventListener('click', openMobileFilterSheet);
+document.getElementById('mobileFilterApplyBtn')?.addEventListener('click', () => {
+  filters.marketplace = document.getElementById('mfMkt')?.value || 'All';
+  filters.store = document.getElementById('mfStore')?.value || 'All';
+  filters.logistics = document.getElementById('mfLogistics')?.value || 'All';
+  filters.paymentQuick = document.getElementById('mfPay')?.value || 'All';
+  filters.packageType = document.getElementById('mfPkg')?.value || 'All';
+  filters.timeRange = document.getElementById('mfTime')?.value || 'Order Time';
+  closeModal('mobileFilterSheet');
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+});
+document.getElementById('mobileFilterResetBtn')?.addEventListener('click', () => {
+  Object.assign(filters, createDefaultFilters());
+  const dInp = document.getElementById('orderSearchInput');
+  if (dInp) dInp.value = '';
+  const mInp = document.getElementById('mobileOrderSearchInput');
+  if (mInp) mInp.value = '';
+  closeModal('mobileFilterSheet');
+  renderAllFilterChipCounts();
+  renderOrdersTable();
+  showToast('Filter direset.');
+});
+document.getElementById('mobileBulkFab')?.addEventListener('click', openMobileBulkSheet);
+
+// Mobile Chat Actions
+document.getElementById('mobileChatToggleBtn')?.addEventListener('click', async () => {
+  state.aiChat.enabled = !state.aiChat.enabled;
+  fillAiSettingsForm();
+  renderMobileChat();
+  await persistAiSettingsToFirestore();
+  saveLocalState();
+  showToast(state.aiChat.enabled ? 'AI Balas Chat diaktifkan.' : 'AI Balas Chat dimatikan.');
+});
+document.getElementById('mobileChatOpenSettingsBtn')?.addEventListener('click', () => {
+  switchModule('setting', true, 'ai');
+});
+document.getElementById('mobileChatGenerateBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('mobileChatGenerateBtn');
+  const statusEl = document.getElementById('mobileChatStatusLine');
+  const previewEl = document.getElementById('mobileChatReplyPreview');
+  const buyerMessage = document.getElementById('mobileChatBuyerMsg')?.value.trim() || '';
+  const buyerName = document.getElementById('mobileChatBuyerName')?.value.trim() || 'Kak';
+  if (!buyerMessage) return showToast('Masukkan pesan pembeli terlebih dahulu.');
+
+  const ordId = document.getElementById('mobileChatOrderCtx')?.value || '';
+  const ord = ordId ? state.orders.find(o => o.id === ordId) : null;
+  if (btn) { btn.disabled = true; btn.textContent = 'Menyusun Balasan...'; }
+  if (statusEl) statusEl.style.display = 'none';
+
+  try {
+    const resp = await fetch(`${getApiBase()}/api/ai/shopee-chat-reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        buyerName,
+        buyerMessage,
+        orderContext: ord ? { orderSn: ord.orderSn, status: ord.status, courier: ord.courier, trackingNumber: ord.trackingNumber } : null,
+        catalogSummary: (state.products || []).map(p => `${p.sku}: ${p.variation || '-'} (${formatIDR(p.price)}, stok ${p.stock})`).join('\n'),
+        aiSettings: state.aiChat
+      })
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) throw new Error(data.error || 'Gagal menghubungi AI');
+    if (previewEl) previewEl.value = data.reply || '';
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.style.color = data.escalateToAdmin ? 'var(--danger)' : 'var(--success)';
+      statusEl.textContent = data.escalateToAdmin ? `Eskalasi Admin (${data.matchedKeywords.join(', ')})` : `Siap Kirim (${data.model || 'Gemini'})`;
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.style.color = 'var(--danger)';
+      statusEl.textContent = err.message || 'Gagal menghubungi AI';
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Buat Balasan AI'; }
+  }
+});
+document.getElementById('mobileChatCopyReplyBtn')?.addEventListener('click', () => {
+  const val = document.getElementById('mobileChatReplyPreview')?.value.trim() || '';
+  if (!val) return showToast('Belum ada teks balasan untuk disalin.');
+  copyText(val, 'Balasan AI');
+});
+
+// Mobile Mine Actions
+document.querySelectorAll('[data-mine-panel]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    switchModule('setting', true, btn.dataset.minePanel);
+  });
+});
+document.getElementById('mobileMineSyncBtn')?.addEventListener('click', () => syncFromCloudflareWorker(false));
+document.getElementById('mobileSwitchAccountBtn')?.addEventListener('click', async () => {
+  if (!firebaseReady || !auth) return;
+  try {
+    const switchProvider = new GoogleAuthProvider();
+    switchProvider.setCustomParameters({ prompt: 'select_account' });
+    await signInWithPopup(auth, switchProvider);
+    showToast('Akun Google berhasil diganti.');
+  } catch (err) {
+    if (err?.code !== 'auth/popup-closed-by-user') {
+      showToast('Gagal ganti akun: ' + (err?.message || err));
+    }
+  }
+});
+document.getElementById('mobileSignOutBtn')?.addEventListener('click', async () => {
+  if (auth) await signOut(auth);
+  showToast('Anda telah keluar.');
 });
 
 function restoreSavedFilters(uid = currentUser?.uid) {
@@ -3910,9 +4562,17 @@ function restoreSavedFilters(uid = currentUser?.uid) {
     }
     if (filters.customStart) document.getElementById('customStartDate').value = filters.customStart;
     if (filters.customEnd) document.getElementById('customEndDate').value = filters.customEnd;
-    if (filters.searchField) document.getElementById('searchFieldSelect').value = filters.searchField;
+    if (filters.searchField) {
+      document.getElementById('searchFieldSelect').value = filters.searchField;
+      const mField = document.getElementById('mobileSearchFieldSelect');
+      if (mField) mField.value = filters.searchField;
+    }
     if (filters.searchMode) document.getElementById('searchMatchMode').value = filters.searchMode;
-    if (filters.searchQuery) document.getElementById('orderSearchInput').value = filters.searchQuery;
+    if (filters.searchQuery) {
+      document.getElementById('orderSearchInput').value = filters.searchQuery;
+      const mInp = document.getElementById('mobileOrderSearchInput');
+      if (mInp) mInp.value = filters.searchQuery;
+    }
   } catch {}
 }
 

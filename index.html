@@ -53,10 +53,14 @@
         <button type="button" class="top-icon-btn" id="mobileSidebarToggle" aria-label="Toggle sidebar" style="display:none;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
+        <button type="button" class="top-icon-btn mobile-only-btn" id="mobileBackBtn" aria-label="Kembali" style="display:none;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
         <a href="/home" class="brand-logo" id="brandHomeBtn">
           <span class="brand-icon">N</span>
           <span>NextSeller</span>
         </a>
+        <span class="mobile-header-title" id="mobileHeaderTitle">Order List</span>
         <nav class="top-menu" id="topMenuNav" aria-label="Navigasi utama">
           <a href="/home" class="top-menu-btn" data-module="home">Home</a>
           <a href="/orders" class="top-menu-btn active" data-module="orders">Orders</a>
@@ -177,11 +181,28 @@
             </div>
           </div>
 
+          <!-- Mobile Home Summary Card (Visible on <= 768px) -->
+          <div class="mobile-home-hero" id="mobileHomeHero">
+            <div class="mobile-home-hero-top">
+              <div class="mobile-home-hero-title">
+                <span id="mobileHomePeriodTitle">Sales Today</span>
+                <button type="button" class="mobile-hero-icon-btn" id="mobileHomeSyncIconBtn" aria-label="Sync Shopee">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+                <button type="button" class="mobile-hero-icon-btn" id="mobileHomeFilterBtn" aria-label="Filter periode Home">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                </button>
+              </div>
+              <button type="button" class="mobile-home-more-btn" id="mobileHomeMoreBtn">Semua Order &rsaquo;</button>
+            </div>
+            <div class="mobile-home-metrics" id="mobileHomeMetrics"></div>
+          </div>
+
           <!-- Home KPI Summary -->
           <div class="kpi-grid" id="homeKpiGrid"></div>
 
           <!-- Summary Order per Status -->
-          <div class="erp-card" style="padding:14px 16px;">
+          <div class="erp-card home-status-card" style="padding:14px 16px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
               <h3 style="margin:0;font-size:13.5px;">Summary Order Berdasarkan Status</h3>
               <span id="homePeriodCaption" style="font-size:11.5px;color:var(--text-muted);"></span>
@@ -210,8 +231,39 @@
 
         <!-- Module 1: Orders Workspace -->
         <section class="module-view active" id="module-orders">
-          <!-- Multi-Criteria Filter Panel -->
-          <div class="erp-card filter-card">
+          <!-- Mobile Order Sticky Search & Status Tabs (Visible <= 768px) -->
+          <div class="mobile-order-controls" id="mobileOrderControls">
+            <div class="mobile-search-bar">
+              <select id="mobileSearchFieldSelect" class="mobile-search-select" aria-label="Pilih kolom pencarian">
+                <option value="orderNo">Order No.</option>
+                <option value="sku">SKU</option>
+                <option value="buyer">Buyer</option>
+                <option value="trackingNo">Resi</option>
+              </select>
+              <span class="mobile-search-sep"></span>
+              <input type="text" id="mobileOrderSearchInput" class="mobile-search-input" placeholder="Masukkan No. Order / SKU / Resi..." />
+              <button type="button" class="mobile-scan-trigger" id="mobileOrderScanBtn" aria-label="Scan barcode resi">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+              </button>
+            </div>
+            <div class="mobile-status-tabs" id="mobileStatusTabs"></div>
+            <div class="mobile-sort-filter-bar">
+              <select id="mobileSortSelect" class="mobile-sort-select" aria-label="Urutkan pesanan">
+                <option value="time_desc">Paid Time Desc.</option>
+                <option value="time_asc">Paid Time Asc.</option>
+                <option value="value_desc">Nilai Tertinggi</option>
+              </select>
+              <div class="mobile-sort-right">
+                <span class="mobile-count-label tabular-nums" id="mobileOrderCountLabel">Total (0)</span>
+                <button type="button" class="mobile-filter-icon-btn" id="mobileOpenFilterSheetBtn" aria-label="Filter pesanan">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Multi-Criteria Filter Panel (Desktop) -->
+          <div class="erp-card filter-card desktop-only-filter-card">
             <div class="filter-row">
               <div class="filter-label">Marketplace:</div>
               <div class="filter-chips" data-filter-group="marketplace">
@@ -274,35 +326,22 @@
                   </div>
                 </div>
                 <button type="button" class="other-toggle-btn" id="toggleOtherFiltersBtn">
-                  <span id="toggleOtherLabel">Expand (23 Filters)</span>
+                  <span id="toggleOtherLabel">Expand (10 Filters)</span>
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
                 </button>
               </div>
 
               <div class="other-grid collapsed" id="otherFiltersGrid">
                 <select class="erp-select-sm" data-adv="buyer"><option value="">Buyer: All</option><option value="repeat">Repeat Buyer</option><option value="new">New Buyer</option></select>
-                <select class="erp-select-sm" data-adv="cloudBlacklist"><option value="">Cloud Blacklist: All</option><option value="clean">Clean</option><option value="flagged">Flagged</option></select>
-                <select class="erp-select-sm" data-adv="estimatedProfit"><option value="">Estimated Profit: All</option><option value="positive">&gt; 0 Profit</option><option value="low">Margin &lt; 15%</option></select>
                 <select class="erp-select-sm" data-adv="preOrder"><option value="">Pre-order: All</option><option value="no">Ready Stock</option><option value="yes">Pre-order</option></select>
                 <select class="erp-select-sm" data-adv="notes"><option value="">Notes: All</option><option value="has">Has Buyer Note</option><option value="none">No Note</option></select>
                 <select class="erp-select-sm" id="advCodSelect" data-adv="cod"><option value="">COD or Not: All</option><option value="COD">COD</option><option value="Prepaid">Prepaid</option></select>
-                <select class="erp-select-sm" data-adv="splitMerge"><option value="">Split/Merge Orders: All</option><option value="normal">Normal</option><option value="split">Split Order</option><option value="merged">Merged</option></select>
                 <select class="erp-select-sm" data-adv="priorityDelivery"><option value="">Priority Delivery: All</option><option value="yes">Same-Day / Instant</option><option value="no">Regular</option></select>
-                <select class="erp-select-sm" data-adv="requestInvoice"><option value="">Request Invoice: All</option><option value="yes">Requested</option><option value="no">Not Requested</option></select>
                 <select class="erp-select-sm" data-adv="carryMethod"><option value="">Cargo Carry Method: All</option><option value="pickup">Pickup</option><option value="dropoff">Dropoff</option></select>
                 <select class="erp-select-sm" data-adv="productQty"><option value="">Product Quantity: All</option><option value="1">1 pcs</option><option value="2+">2+ pcs</option></select>
-                <select class="erp-select-sm" data-adv="productType"><option value="">Product Type: All</option><option value="single">Single Item</option><option value="bundle">Bundle</option></select>
-                <select class="erp-select-sm" data-adv="scanSendImage"><option value="">Scan to Send Image: All</option><option value="yes">Enabled</option><option value="no">Disabled</option></select>
+                <select class="erp-select-sm" data-adv="productType"><option value="">Product Type: All</option><option value="single">Single Item</option><option value="bundle">Multiple Items</option></select>
                 <select class="erp-select-sm" data-adv="waybillTimes"><option value="">Waybill Printed Times: All</option><option value="0">0 times</option><option value="1+">1+ times</option></select>
-                <select class="erp-select-sm" data-adv="crossBorder"><option value="">Cross-Border: All</option><option value="local">Local ID</option><option value="cb">Cross-Border</option></select>
-                <select class="erp-select-sm" data-adv="customerLevel"><option value="">Customer Level: All</option><option value="vip">VIP</option><option value="regular">Regular</option></select>
-                <select class="erp-select-sm" data-adv="confirmExchange"><option value="">Confirm to exchange?: All</option><option value="no">No</option><option value="yes">Yes</option></select>
-                <select class="erp-select-sm" data-adv="fastShipping"><option value="">Fast Shipping Orders: All</option><option value="yes">Fast Ship</option><option value="no">Standard</option></select>
-                <select class="erp-select-sm" data-adv="salesperson"><option value="">Salesperson: All</option><option value="Admin 1">Admin 1</option><option value="AI Bot">AI Bot</option></select>
                 <select class="erp-select-sm" data-adv="riskBuyer"><option value="">Risk Buyer: All</option><option value="low">Low Risk</option><option value="high">High Risk</option></select>
-                <select class="erp-select-sm" data-adv="unusualOrders"><option value="">Unusual Orders: All</option><option value="normal">Normal</option><option value="unusual">Unusual</option></select>
-                <select class="erp-select-sm" data-adv="transferStatus"><option value="">Transfer Status: All</option><option value="none">None</option><option value="done">Transferred</option></select>
-                <select class="erp-select-sm" data-adv="checkStatus"><option value="">Check Status: All</option><option value="verified">Verified</option><option value="pending">Pending</option></select>
               </div>
             </div>
 
@@ -381,6 +420,7 @@
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
                   </button>
                   <div class="dropdown-menu" id="bulkActionsMenu">
+                    <button type="button" class="dropdown-item" data-bulk-action="return-in-process">Move to In-Process Orders</button>
                     <button type="button" class="dropdown-item" data-bulk-action="select-logistics">Select Logistics (Pickup / Dropoff)</button>
                     <button type="button" class="dropdown-item" data-bulk-action="move-shipped">Move to Shipped</button>
                     <button type="button" class="dropdown-item" data-bulk-action="add-mark">Add Mark</button>
@@ -418,7 +458,7 @@
               </div>
             </div>
 
-            <!-- Structured Orders Table -->
+            <!-- Structured Orders Table (Desktop) -->
             <div class="orders-table-wrap">
               <table class="orders-table">
                 <thead>
@@ -443,6 +483,14 @@
               </table>
             </div>
           </div>
+
+          <!-- Mobile Order Cards List (Visible <= 768px) -->
+          <div class="mobile-orders-list" id="mobileOrdersList"></div>
+
+          <!-- Mobile Bulk Pack / Bulk Action FAB (Visible <= 768px) -->
+          <button type="button" class="mobile-bulk-fab" id="mobileBulkFab" aria-label="Buka Bulk Pack dan aksi massal">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          </button>
         </section>
 
         <!-- Module 2: Unified Setting Center (All Settings + AI Chat + Integration) -->
@@ -694,8 +742,146 @@
             </div>
           </div>
         </section>
+
+        <!-- Module 3: Mobile Chat (AI Balas Chat Shopee & Tester) -->
+        <section class="module-view" id="module-chat">
+          <div class="mobile-chat-wrap">
+            <div class="erp-card" style="padding:14px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div>
+                  <div style="font-weight:700;font-size:14px;color:var(--text-main);">AI Balas Chat Shopee</div>
+                  <div id="mobileChatModeHint" style="font-size:12px;color:var(--text-muted);margin-top:2px;">Memuat status AI Chat...</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="mobileChatToggleBtn">Aktifkan / Matikan</button>
+              </div>
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:12px;color:var(--text-secondary);" id="mobileChatPersonaSummary">Persona belum diatur</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="mobileChatOpenSettingsBtn">Ubah Pengaturan AI &rsaquo;</button>
+              </div>
+            </div>
+
+            <div class="erp-card" style="padding:14px;">
+              <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">Balas / Uji Chat Pembeli</div>
+              <div class="form-grid" style="gap:10px;">
+                <div class="field-group">
+                  <label class="field-label" for="mobileChatBuyerName">Nama Pembeli</label>
+                  <input type="text" id="mobileChatBuyerName" class="erp-input" placeholder="Nama pembeli (opsional)" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="mobileChatOrderCtx">Konteks Pesanan</label>
+                  <select id="mobileChatOrderCtx" class="erp-select"></select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="mobileChatBuyerMsg">Pesan Pembeli</label>
+                  <textarea id="mobileChatBuyerMsg" class="erp-textarea" style="min-height:76px;" placeholder="Ketik pesan pembeli untuk dibuatkan balasan AI..."></textarea>
+                </div>
+              </div>
+              <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" id="mobileChatGenerateBtn" style="flex:1;min-height:42px;">Buat Balasan AI</button>
+                <button type="button" class="btn btn-secondary" id="mobileChatCopyReplyBtn" style="min-height:42px;">Salin Balasan</button>
+              </div>
+              <div id="mobileChatStatusLine" style="font-size:12px;margin-top:8px;display:none;"></div>
+              <textarea id="mobileChatReplyPreview" class="erp-textarea" style="margin-top:8px;min-height:92px;background:#F9FAFB;" placeholder="Hasil balasan AI muncul di sini..."></textarea>
+            </div>
+          </div>
+        </section>
+
+        <!-- Module 4: Mobile Mine (Profil, Integrasi, Setting & Akun) -->
+        <section class="module-view" id="module-mine">
+          <div class="mobile-mine-wrap">
+            <div class="mobile-mine-profile">
+              <div class="mobile-mine-avatar" id="mobileMineAvatar">N</div>
+              <div style="min-width:0;flex:1;">
+                <div class="mobile-mine-email" id="mobileMineEmail">Akun NextSeller</div>
+                <div class="mobile-mine-sub" id="mobileMineSub">NextSeller OMS · Sinkron Aktif</div>
+              </div>
+            </div>
+
+            <div class="mobile-mine-card">
+              <button type="button" class="mobile-mine-row" data-mine-panel="stores">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 9l2-5h14l2 5"/><path d="M3 9v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9"/><path d="M9 21V12h6v9"/></svg>
+                  <span>Integrations</span>
+                </span>
+                <span class="mobile-mine-row-right">
+                  <span class="mobile-mine-meta" id="mobileMineStoreCount">0 Toko</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+                </span>
+              </button>
+              <button type="button" class="mobile-mine-row" data-mine-panel="orders">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+                  <span>Setting (Order, Auto-Pack &amp; Cetak)</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <button type="button" class="mobile-mine-row" data-mine-panel="print">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                  <span>Pengaturan Cetak PDF</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <button type="button" class="mobile-mine-row" data-mine-panel="worker">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  <span>Worker &amp; Live Webhook</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+
+            <div class="mobile-mine-card">
+              <button type="button" class="mobile-mine-row" data-mine-panel="ai">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span>Pengaturan AI Balas Chat</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <button type="button" class="mobile-mine-row" id="mobileMineSyncBtn">
+                <span class="mobile-mine-row-left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  <span>Sync Order Shopee Sekarang</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+
+            <div class="mobile-mine-card">
+              <button type="button" class="mobile-mine-row mobile-mine-center-btn" id="mobileSwitchAccountBtn" style="color:var(--erp-purple);">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                <span>Switch Account</span>
+              </button>
+              <button type="button" class="mobile-mine-row mobile-mine-center-btn" id="mobileSignOutBtn" style="color:var(--danger);">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
+
+    <!-- Mobile Bottom Navigation Bar (4 Tabs: Home, Order, Chat, Mine) -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Navigasi mobile">
+      <button type="button" class="mobile-nav-btn" data-mobile-nav="home">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span>Home</span>
+      </button>
+      <button type="button" class="mobile-nav-btn active" data-mobile-nav="orders">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>
+        <span>Order</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-mobile-nav="chat">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Chat</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-mobile-nav="mine">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>Mine</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Scan and Ship Modal -->
@@ -829,6 +1015,37 @@
         <button type="button" class="btn btn-secondary" id="printConfirmNotPrintedBtn">Belum Dicetak</button>
         <button type="button" class="btn btn-primary" style="background:var(--success);border-color:var(--success);" id="printConfirmMarkPrintedBtn">Tandai Sudah Dicetak</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Mobile Filter Bottom Sheet -->
+  <div class="modal-backdrop mobile-sheet-backdrop" id="mobileFilterSheet">
+    <div class="modal-box mobile-sheet-box">
+      <div class="mobile-sheet-handle"></div>
+      <div class="modal-head">
+        <span>Filter Pesanan</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="mobileFilterResetBtn">Reset</button>
+      </div>
+      <div class="modal-body" id="mobileFilterSheetBody" style="display:grid;gap:12px;"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" data-close-modal="mobileFilterSheet">Tutup</button>
+        <button type="button" class="btn btn-primary" id="mobileFilterApplyBtn">Terapkan Filter</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Bulk Pack / Bulk Actions Sheet (Store - Logistics Display) -->
+  <div class="modal-backdrop mobile-sheet-backdrop" id="mobileBulkSheet">
+    <div class="modal-box mobile-sheet-box mobile-bulk-fullbox">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-ghost btn-sm" data-close-modal="mobileBulkSheet">&lsaquo; Kembali</button>
+          <span id="mobileBulkSheetTitle">Bulk Pack</span>
+        </div>
+        <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Store - Logistics Display</span>
+      </div>
+      <div class="mobile-bulk-quickbar" id="mobileBulkQuickBar"></div>
+      <div class="modal-body" id="mobileBulkSheetBody" style="display:grid;gap:10px;background:var(--bg-page);"></div>
     </div>
   </div>
 
