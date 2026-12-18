@@ -11,7 +11,7 @@
         "store": { "type": "string", "minLength": 1, "maxLength": 100 },
         "status": {
           "type": "string",
-          "enum": ["new", "in_process", "to_pickup", "shipped", "platform_processing", "completed", "voided", "cancel", "unpaid"]
+          "enum": ["new", "in_process", "to_pickup", "shipped", "platform_processing", "completed", "voided", "cancel", "retur", "unpaid"]
         },
         "cancelPending": { "type": "boolean" },
         "cancelReason": { "type": "string", "maxLength": 300 },

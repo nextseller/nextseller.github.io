@@ -11,27 +11,23 @@
   <script>
     (function () {
       var suffix = (window.location.search || '') + (window.location.hash || '');
-      var ua = navigator.userAgent || '';
-      var isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) ||
-        (window.innerWidth > 0 && window.innerWidth <= 900);
       try {
         var stored = sessionStorage.getItem('nextseller_spa_redirect');
         if (stored) {
           sessionStorage.removeItem('nextseller_spa_redirect');
-          if (/^/(web|m)(/|$)/.test(stored)) {
+          if (/^\/(web|m)(\/|$)/i.test(stored)) {
             window.location.replace(stored);
             return;
           }
         }
         var sp = new URLSearchParams(window.location.search);
         var spa = sp.get('_spa');
-        if (spa && /^/(web|m)(/|$)/.test(spa)) {
+        if (spa && /^\/(web|m)(\/|$)/i.test(spa)) {
           window.location.replace(spa);
           return;
         }
       } catch (e) {}
-      var target = (isMobile ? "/m/service" : "/web/service") + suffix;
-      window.location.replace(target);
+      window.location.replace("/web/service" + suffix);
     })();
   </script>
 </head>
@@ -40,7 +36,7 @@
     <div>
       <p>Pilih tampilan NextSeller OMS:</p>
       <a href="/web/service">Versi Desktop (/web)</a> |
-      <a href="/m/service">Versi Mobile (/m)</a>
+      <a href="/m/orders">Versi Mobile (/m)</a>
     </div>
   </noscript>
 </body>

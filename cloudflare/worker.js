@@ -683,6 +683,14 @@ export default {
           list.unshift(eventRecord);
           if (list.length > 50) list.length = 50;
           await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
+          // Also archive Shopee Seller Chat push events (code 11 / 12 or chat payload)
+          if (Number(payload.code) === 11 || Number(payload.code) === 12 || payload.data?.conversation_id) {
+            const chatRaw = await env.SHOPEE_KV.get('recent_chat_events');
+            const chatList = safeJsonParse(chatRaw, []);
+            chatList.unshift(eventRecord);
+            if (chatList.length > 40) chatList.length = 40;
+            await env.SHOPEE_KV.put('recent_chat_events', JSON.stringify(chatList));
+          }
         })().catch(() => null);
         if (ctx && typeof ctx.waitUntil === 'function') {
           ctx.waitUntil(saveEventPromise);
@@ -1597,6 +1605,222 @@ export default {
         connected_shops: activeShops.length ? activeShops : shopIds,
         products: fetchedProducts,
         errors,
+      });
+    }
+
+    // 4e. Shopee Seller Chat Conversations (Inbox)
+    if (url.pathname === '/api/shopee/chat/conversations' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.', conversations: [], errors: [] }, 200);
+      }
+      const targetShop = (url.searchParams.get('shop_id') || '').trim();
+      const type = (url.searchParams.get('type') || 'all').trim();
+      const pageSize = Math.min(50, Math.max(1, Number(url.searchParams.get('page_size') || 25) || 25));
+      const shopIds = await getConnectedShopIds(env, targetShop);
+      const conversations = [];
+      const activeShops = [];
+      const errors = [];
+      let needsChatPermission = false;
+
+      for (const shopId of shopIds) {
+        const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+        if (!rawTok) continue;
+        let tok = safeJsonParse(rawTok, null);
+        if (!tok?.access_token) continue;
+        activeShops.push(shopId);
+
+        const chatQuery = { direction: 'latest', type, page_size: pageSize };
+        let res = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: chatQuery,
+        });
+
+        if (res.error && /token|auth/i.test(String(res.error)) && tok.refresh_token) {
+          const refreshed = await refreshShopToken(env, shopId, tok);
+          if (refreshed?.access_token) {
+            tok = refreshed;
+            res = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: chatQuery,
+            });
+          }
+        }
+
+        if (res.error) {
+          const errStr = `${res.error} ${res.message || ''}`;
+          if (/permission|scope|auth|forbidden|chat|not_support|error_param/i.test(errStr)) {
+            needsChatPermission = true;
+          }
+          errors.push({ shop_id: shopId, shop_name: tok.shop_name || `Shopee #${shopId}`, error: res.error, message: res.message });
+          continue;
+        }
+
+        const list = res.response?.conversations || [];
+        for (const c of list) {
+          conversations.push({
+            ...c,
+            conversation_id: String(c.conversation_id || ''),
+            shop_id: shopId,
+            shop_name: tok.shop_name || `Shopee #${shopId}`,
+          });
+        }
+      }
+
+      conversations.sort((a, b) => Number(b.last_message_timestamp || 0) - Number(a.last_message_timestamp || 0));
+      const chatEvRaw = await env.SHOPEE_KV.get('recent_chat_events').catch(() => null);
+      return jsonResponse({
+        ok: errors.length === 0 || conversations.length > 0,
+        connected_shops: activeShops.length ? activeShops : shopIds,
+        conversations,
+        recent_chat_events: safeJsonParse(chatEvRaw, []),
+        needs_chat_permission: needsChatPermission,
+        errors,
+      });
+    }
+
+    // 4f. Shopee Seller Chat Messages (Thread)
+    if (url.pathname === '/api/shopee/chat/messages' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.', messages: [] }, 400);
+      }
+      const conversationId = (url.searchParams.get('conversation_id') || '').trim();
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      const pageSize = Math.min(60, Math.max(1, Number(url.searchParams.get('page_size') || 30) || 30));
+      if (!conversationId) {
+        return jsonResponse({ ok: false, error: 'conversation_id wajib diisi.', messages: [] }, 400);
+      }
+      if (!shopId) {
+        const shopIds = await getConnectedShopIds(env);
+        shopId = shopIds[0] || '';
+      }
+      const rawTok = shopId ? await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null) : null;
+      let tok = safeJsonParse(rawTok, null);
+      if (!tok?.access_token) {
+        return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersedia.`, messages: [] }, 401);
+      }
+
+      let msgRes = await shopeeFetch(env, '/api/v2/sellerchat/get_message', {
+        method: 'GET',
+        accessToken: tok.access_token,
+        shopId,
+        query: { conversation_id: conversationId, page_size: pageSize, offset: '0' },
+      });
+
+      if (msgRes.error && /token|auth/i.test(String(msgRes.error)) && tok.refresh_token) {
+        const refreshed = await refreshShopToken(env, shopId, tok);
+        if (refreshed?.access_token) {
+          tok = refreshed;
+          msgRes = await shopeeFetch(env, '/api/v2/sellerchat/get_message', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: { conversation_id: conversationId, page_size: pageSize, offset: '0' },
+          });
+        }
+      }
+
+      if (msgRes.error) {
+        return jsonResponse({
+          ok: false,
+          shop_id: shopId,
+          error: msgRes.error,
+          message: msgRes.message || 'Gagal memuat pesan chat Shopee.',
+          messages: [],
+        }, 400);
+      }
+
+      const messages = (msgRes.response?.messages || []).slice().sort(
+        (a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)
+      );
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        shop_name: tok.shop_name || `Shopee #${shopId}`,
+        conversation_id: conversationId,
+        messages,
+      });
+    }
+
+    // 4g. Send Shopee Seller Chat Reply
+    if (url.pathname === '/api/shopee/chat/send' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const toId = Number(body.toId || body.to_id || 0);
+      const text = String(body.text || body.message || '').trim();
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      const conversationId = String(body.conversationId || body.conversation_id || '').trim();
+
+      if (!toId || !text) {
+        return jsonResponse({ ok: false, error: 'toId pembeli dan isi pesan wajib diisi.' }, 400);
+      }
+      if (!shopId) {
+        const shopIds = await getConnectedShopIds(env);
+        shopId = shopIds[0] || '';
+      }
+      const rawTok = shopId ? await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null) : null;
+      let tok = safeJsonParse(rawTok, null);
+      if (!tok?.access_token) {
+        return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersedia.` }, 401);
+      }
+
+      const sendPayload = {
+        to_id: toId,
+        message_type: 'text',
+        content: { text },
+      };
+
+      let sendRes = await shopeeFetch(env, '/api/v2/sellerchat/send_message', {
+        method: 'POST',
+        accessToken: tok.access_token,
+        shopId,
+        body: sendPayload,
+      });
+
+      if (sendRes.error && /token|auth/i.test(String(sendRes.error)) && tok.refresh_token) {
+        const refreshed = await refreshShopToken(env, shopId, tok);
+        if (refreshed?.access_token) {
+          tok = refreshed;
+          sendRes = await shopeeFetch(env, '/api/v2/sellerchat/send_message', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: sendPayload,
+          });
+        }
+      }
+
+      if (sendRes.error) {
+        return jsonResponse({
+          ok: false,
+          shop_id: shopId,
+          error: sendRes.error,
+          message: sendRes.message || 'Gagal mengirim pesan chat ke Shopee.',
+          shopee_response: sendRes,
+        }, 400);
+      }
+
+      if (conversationId && sendRes.response?.message_id) {
+        await shopeeFetch(env, '/api/v2/sellerchat/read_conversation', {
+          method: 'POST',
+          accessToken: tok.access_token,
+          shopId,
+          body: {
+            conversation_id: Number(conversationId) || conversationId,
+            last_read_message_id: String(sendRes.response.message_id),
+          },
+        }).catch(() => null);
+      }
+
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        message: sendRes.response || null,
       });
     }
 

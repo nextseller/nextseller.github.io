@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body data-surface="web" data-page-route="home">
+  <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
   <!-- Google Login Gate -->
   <main class="auth-gate" id="authGate">
     <div class="auth-card">
@@ -59,6 +60,7 @@
         <nav class="top-menu" id="topMenuNav" aria-label="Navigasi utama">
           <a href="/web/home" class="top-menu-btn active" data-module="home">Home</a>
           <a href="/web/orders" class="top-menu-btn" data-module="orders">Orders</a>
+          <a href="/web/chat" class="top-menu-btn" data-module="chat">Chat <span id="topChatUnreadBadge" class="chat-unread-pill" style="display:none;margin-left:4px;">0</span></a>
         </nav>
       </div>
 
@@ -103,7 +105,7 @@
     </header>
 
     <div class="erp-body">
-      <aside class="erp-sidebar hidden-on-page" id="erpSidebar">
+      <aside class="erp-sidebar" id="erpSidebar">
         <div class="sidebar-group" style="border-bottom:none;">
           <button type="button" class="sidebar-group-btn" data-collapse-group="processing">
             <span>Processing Orders</span>
@@ -166,6 +168,7 @@
                   <option value="completed">Completed</option>
                   <option value="unpaid">Unpaid Orders</option>
                   <option value="cancel">Cancel Order</option>
+                  <option value="retur">Retur Order</option>
                 </select>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="homeResetFiltersBtn">Reset Filter</button>
@@ -231,7 +234,6 @@
               <div class="filter-label">Warehouse:</div>
               <div class="filter-chips" data-filter-group="warehouse">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
-                <button type="button" class="filter-chip" data-val="Default Warehouse">Default Warehouse</button>
               </div>
             </div>
 
@@ -241,8 +243,8 @@
                 <button type="button" class="filter-chip active" data-val="All">All</button>
                 <button type="button" class="filter-chip" data-val="Not Printed(label)">Not Printed(label)</button>
                 <button type="button" class="filter-chip" data-val="Printed(label)">Printed(label)</button>
-                <button type="button" class="filter-chip" data-val="Not Printed(pick list)">Not Printed(pick list)</button>
-                <button type="button" class="filter-chip" data-val="Printed(pick list)">Printed(pick list)</button>
+                <button type="button" class="filter-chip" data-val="Not Printed(summary list)">Not Printed(summary list)</button>
+                <button type="button" class="filter-chip" data-val="Printed(summary list)">Printed(summary list)</button>
               </div>
             </div>
 
@@ -287,26 +289,41 @@
             </div>
 
             <div class="search-filter-bar">
-              <div class="search-group">
+              <div class="search-group" style="flex-wrap:wrap;gap:6px;">
                 <span style="font-size:12px;color:var(--text-muted);font-weight:500;">Order Mark:</span>
-                <select class="erp-select-sm" id="orderMarkSelect" style="width:110px;">
+                <select class="erp-select-sm" id="orderMarkSelect" style="width:105px;">
                   <option value="All">All</option>
                   <option value="Unmarked">Unmarked</option>
                   <option value="Marked">Marked</option>
                 </select>
 
                 <span style="font-size:12px;color:var(--text-muted);font-weight:500;margin-left:6px;">Select Time:</span>
-                <select class="erp-select-sm" id="timeRangeSelect" style="width:130px;">
-                  <option value="Order Time">Order Time</option>
-                  <option value="Today">Today</option>
-                  <option value="Yesterday">Yesterday</option>
-                  <option value="7 days">7 days</option>
-                  <option value="30 days">30 days</option>
-                  <option value="90 days">90 days</option>
-                  <option value="Custom Dates">Custom Dates</option>
-                </select>
-                <input type="date" id="customStartDate" class="erp-input-sm" style="width:122px;display:none;" />
-                <input type="date" id="customEndDate" class="erp-input-sm" style="width:122px;display:none;" />
+                <div class="time-basis-wrap" id="timeBasisWrap">
+                  <button type="button" class="time-basis-btn" id="timeBasisBtn" aria-haspopup="true" aria-expanded="false">
+                    <span id="timeBasisLabel">Order Time</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="time-basis-menu" id="timeBasisMenu">
+                    <button type="button" class="time-basis-item active" data-time-basis="order_time"><span>Order Time</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="paid_time"><span>Paid Time</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="printed_time"><span>Printed Time</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="expire_time"><span>Expire Time</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="packed_time"><span>Packed Time</span><span class="time-help-badge" title="Waktu pesanan masuk In-Process / di-pack">?</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="push_time"><span>Push Time</span><span class="time-help-badge" title="Waktu terakhir sinkronisasi / push Shopee">?</span></button>
+                    <button type="button" class="time-basis-item" data-time-basis="auto_cancel_time"><span>Auto-cancel Time</span><span class="time-help-badge" title="Estimasi batas waktu batal otomatis Shopee">?</span></button>
+                  </div>
+                </div>
+                <div class="time-range-chips" id="timeRangeChips">
+                  <button type="button" class="time-range-chip" data-time-range="Today">Today</button>
+                  <button type="button" class="time-range-chip" data-time-range="Yesterday">Yesterday</button>
+                  <button type="button" class="time-range-chip" data-time-range="7 days">7 days</button>
+                  <button type="button" class="time-range-chip" data-time-range="30 days">30 days</button>
+                  <button type="button" class="time-range-chip" data-time-range="90 days">90 days</button>
+                  <button type="button" class="time-range-chip active" data-time-range="All">All</button>
+                  <button type="button" class="time-range-chip" data-time-range="Custom Dates">Custom Dates</button>
+                </div>
+                <input type="date" id="customStartDate" class="erp-input-sm" style="width:124px;display:none;" />
+                <input type="date" id="customEndDate" class="erp-input-sm" style="width:124px;display:none;" />
               </div>
 
               <div class="search-group">
@@ -341,11 +358,12 @@
                   </button>
                   <div class="dropdown-menu" id="bulkPrintMenu">
                     <button type="button" class="dropdown-item" data-print-action="label">Print Shipping Label</button>
-                    <button type="button" class="dropdown-item" data-print-action="picklist">Print Pick List (Summary SKU)</button>
-                    <button type="button" class="dropdown-item" data-print-action="both">Print Label &amp; Pick List</button>
+                    <button type="button" class="dropdown-item" data-print-action="picklist">Print Summary List</button>
+                    <button type="button" class="dropdown-item" data-print-action="both">Print Label &amp; Summary List</button>
                     <button type="button" class="dropdown-item" data-print-action="invoice">Print Invoice</button>
                     <button type="button" class="dropdown-item" data-print-action="receipt">Print Delivery Receipt</button>
                     <div class="dropdown-sep"></div>
+                    <button type="button" class="dropdown-item" data-print-action="summary-template">Edit Template Summary List</button>
                     <button type="button" class="dropdown-item" data-print-action="settings">Print Settings</button>
                   </div>
                 </div>
@@ -359,6 +377,11 @@
                     <button type="button" class="dropdown-item" data-bulk-action="return-in-process">Move to In-Process Orders</button>
                     <button type="button" class="dropdown-item" data-bulk-action="select-logistics">Select Logistics (Pickup / Dropoff)</button>
                     <button type="button" class="dropdown-item" data-bulk-action="move-shipped">Move to Shipped</button>
+                    <div class="dropdown-sep"></div>
+                    <button type="button" class="dropdown-item" data-bulk-action="unmark-label">Unmark Cetak Resi</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="unmark-picklist">Unmark Cetak Summary List</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="unmark-all-print">Unmark Semua Status Cetak</button>
+                    <div class="dropdown-sep"></div>
                     <button type="button" class="dropdown-item" data-bulk-action="add-mark">Add Mark</button>
                     <button type="button" class="dropdown-item" data-bulk-action="remove-mark">Remove Mark</button>
                     <div class="dropdown-sep"></div>
@@ -413,6 +436,58 @@
                 </thead>
                 <tbody id="ordersTableBody"></tbody>
               </table>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- Module 3: Marketplace Chat Workspace -->
+        <section class="module-view" id="module-chat">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Chat Pembeli Marketplace</h2>
+              <p class="module-sub">Lihat percakapan pembeli Shopee yang terhubung, buat draf balasan AI, dan kirim balasan langsung.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <select id="desktopChatStoreFilter" class="erp-select-sm" style="width:185px;"><option value="All">Semua Toko Terhubung</option></select>
+              <button type="button" class="btn btn-secondary" id="desktopChatRefreshBtn">Muat Ulang Chat</button>
+              <button type="button" class="btn btn-primary" id="desktopChatOpenSettingsBtn">Pengaturan AI &amp; Info Toko</button>
+            </div>
+          </div>
+
+          <div id="desktopChatPermissionBanner" class="erp-card" style="padding:12px 14px;background:#FFFBEB;border-color:#FDE68A;color:#92400E;display:none;font-size:12.5px;line-height:1.5;"></div>
+
+          <div class="chat-workspace-grid">
+            <aside class="chat-sidebar">
+              <div class="chat-sidebar-head">
+                <input type="text" id="desktopChatSearchInput" class="erp-input-sm" placeholder="Cari nama pembeli atau pesan..." />
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="filter-chip active" data-chat-filter="all">Semua</button>
+                  <button type="button" class="filter-chip" data-chat-filter="unread">Belum Dibaca</button>
+                </div>
+              </div>
+              <div class="chat-thread-list" id="desktopChatThreadList"></div>
+            </aside>
+            <div class="chat-main">
+              <div class="chat-main-head" id="desktopChatHeader">
+                <div>
+                  <div style="font-weight:700;font-size:13.5px;color:var(--text-main);">Pilih percakapan pembeli di sebelah kiri</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">Atau klik Muat Ulang Chat untuk menyinkronkan pesan Shopee</div>
+                </div>
+              </div>
+              <div class="chat-message-list" id="desktopChatMessageList">
+                <div class="empty-state-box">Pilih salah satu chat pembeli untuk melihat riwayat pesan.</div>
+              </div>
+              <div class="chat-composer" id="desktopChatComposer">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span id="desktopChatStatusLine" style="font-size:11.5px;color:var(--text-muted);">Siap membalas chat pembeli</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="desktopChatAiDraftBtn">Buat Draft AI</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="desktopChatSendBtn">Kirim Balasan Shopee</button>
+                  </div>
+                </div>
+                <textarea id="desktopChatReplyInput" class="erp-textarea" style="min-height:70px;" placeholder="Tulis balasan ke pembeli atau klik Buat Draft AI..."></textarea>
+              </div>
             </div>
           </div>
         </section>
@@ -506,6 +581,108 @@
                 </div>
                 <div style="margin-top:14px;display:flex;justify-content:flex-end;">
                   <button type="button" class="btn btn-primary" id="saveSettingPrintBtn">Simpan Pengaturan Cetak</button>
+                </div>
+                <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                    <div>
+                      <h4 style="margin:0 0 2px;font-size:13.5px;">Editor Lengkap Template Summary List</h4>
+                      <p style="margin:0;font-size:12px;color:var(--text-muted);">Atur judul, ukuran kertas, orientasi, pengelompokan, urutan SKU, kolom tampil, catatan footer, dan tanda tangan.</p>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" id="resetSummaryTemplateBtn">Reset Default</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="testSummaryTemplatePrintBtn">Test Print PDF</button>
+                    </div>
+                  </div>
+                  <div class="summary-tpl-layout">
+                    <div style="display:flex;flex-direction:column;gap:10px;">
+                      <div class="form-grid">
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplTitleInput">Judul Dokumen Summary List</label>
+                          <input type="text" id="tplTitleInput" class="erp-input" placeholder="Contoh: SUMMARY LIST / DAFTAR AMBIL BARANG" />
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplSubtitleInput">Subjudul / Nama Gudang / Catatan Atas</label>
+                          <input type="text" id="tplSubtitleInput" class="erp-input" placeholder="Contoh: Gudang Utama · Tim Packing Shift Pagi" />
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplPaperSizeSel">Ukuran Kertas Summary List</label>
+                          <select id="tplPaperSizeSel" class="erp-select">
+                            <option value="a4">A4 (210 × 297 mm)</option>
+                            <option value="a5">A5 (148 × 210 mm)</option>
+                            <option value="letter">Letter (216 × 279 mm)</option>
+                            <option value="100x150">Thermal (100 × 150 mm)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplOrientationSel">Orientasi Kertas</label>
+                          <select id="tplOrientationSel" class="erp-select">
+                            <option value="portrait">Portrait (Tegak)</option>
+                            <option value="landscape">Landscape (Mendatar)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplFontSizeSel">Ukuran Huruf Tabel</label>
+                          <select id="tplFontSizeSel" class="erp-select">
+                            <option value="8.5">Kecil / Padat (8.5 pt)</option>
+                            <option value="9.5">Standar (9.5 pt)</option>
+                            <option value="11">Besar / Jelas (11 pt)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplSortBySel">Urutan Baris SKU</label>
+                          <select id="tplSortBySel" class="erp-select">
+                            <option value="sku_asc">SKU A → Z</option>
+                            <option value="name_asc">Nama Produk A → Z</option>
+                            <option value="qty_desc">Qty Terbanyak Dulu</option>
+                            <option value="qty_asc">Qty Paling Sedikit Dulu</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplGroupBySel">Kelompokkan Daftar Berdasarkan</label>
+                          <select id="tplGroupBySel" class="erp-select">
+                            <option value="none">Gabung Semua (Tanpa Grup)</option>
+                            <option value="store">Per Toko</option>
+                            <option value="courier">Per Kurir / Logistik</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplHeaderBgInput">Warna Header Tabel</label>
+                          <select id="tplHeaderBgInput" class="erp-select">
+                            <option value="dark">Hitam / Gelap Tegas</option>
+                            <option value="purple">Ungu NextSeller</option>
+                            <option value="light">Abu Muda Hemat Tinta</option>
+                          </select>
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label">Elemen Header, Kolom &amp; Footer yang Ditampilkan</label>
+                          <div class="summary-tpl-checks">
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowDate" checked /> Tanggal &amp; Jam Cetak</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowSummaryStats" checked /> Ringkasan Total Order &amp; Qty</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColNo" checked /> Kolom No.</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColName" checked /> Kolom Nama Produk</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColSku" checked /> Kolom SKU</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColVariation" checked /> Kolom Variasi</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColQty" checked /> Kolom Qty</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColPrice" /> Kolom Harga Satuan</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColOrderSns" checked /> Kolom Nomor Order</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColNotes" /> Kolom Catatan / Ceklis</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowSignature" /> Kotak Paraf Picker &amp; Packer</label>
+                          </div>
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplFooterInput">Catatan Footer Bawah Halaman</label>
+                          <input type="text" id="tplFooterInput" class="erp-input" placeholder="Contoh: Periksa ulang variasi &amp; jumlah sebelum packing." />
+                        </div>
+                      </div>
+                      <div style="display:flex;justify-content:flex-end;gap:8px;">
+                        <button type="button" class="btn btn-primary" id="saveSummaryTemplateBtn">Simpan Template Summary List</button>
+                      </div>
+                    </div>
+                    <div>
+                      <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Preview Tampilan Summary List</div>
+                      <div class="summary-preview-frame" id="summaryTemplatePreviewBox"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -797,7 +974,8 @@
           Pilih <strong>Tandai Sudah Dicetak</strong> jika dokumen berhasil dibuka/dicetak agar ikon hijau muncul pada baris pesanan terkait.
         </p>
       </div>
-      <div class="modal-foot">
+      <div class="modal-foot" style="flex-wrap:wrap;">
+        <button type="button" class="btn btn-danger" id="printConfirmUnmarkBtn" style="margin-right:auto;display:none;">Hapus Tanda Cetak</button>
         <button type="button" class="btn btn-secondary" id="printConfirmNotPrintedBtn">Belum Dicetak</button>
         <button type="button" class="btn btn-primary" style="background:var(--success);border-color:var(--success);" id="printConfirmMarkPrintedBtn">Tandai Sudah Dicetak</button>
       </div>

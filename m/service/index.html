@@ -2,10 +2,10 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Setting — NextSeller OMS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Service & AI Chat — NextSeller OMS</title>
   <meta name="description" content="Enterprise Omnichannel Order Management System: kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, Summary List SKU, dan AI balas chat." />
-  <meta property="og:title" content="Setting — NextSeller OMS" />
+  <meta property="og:title" content="Service & AI Chat — NextSeller OMS" />
   <meta property="og:description" content="Enterprise Omnichannel Order Management System untuk marketplace Shopee dan omni-channel." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/mobile.css" />
 </head>
 <body data-surface="mobile" data-page-route="service">
+  <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
   <!-- Google Login Gate -->
   <main class="auth-gate" id="authGate">
     <div class="auth-card">
@@ -52,7 +53,7 @@
         <button type="button" class="m-icon-btn m-back-btn visible" id="mobileBackBtn" aria-label="Kembali">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
-        <span class="m-topbar-title" id="mobileHeaderTitle">Setting</span>
+        <span class="m-topbar-title" id="mobileHeaderTitle">Service & AI Chat</span>
       </div>
       <div class="m-topbar-right">
         <div class="dropdown-wrap">
@@ -128,6 +129,7 @@
                   <option value="completed">Completed</option>
                   <option value="unpaid">Unpaid Orders</option>
                   <option value="cancel">Cancel Order</option>
+                  <option value="retur">Retur Order</option>
                 </select>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="homeResetFiltersBtn">Reset Filter</button>
@@ -160,6 +162,7 @@
             </button>
           </div>
           <div class="mobile-status-tabs" id="mobileStatusTabs"></div>
+          <div class="mobile-cancel-subtabs" id="mobileCancelSubTabs"></div>
           <div class="mobile-sort-filter-bar">
             <select id="mobileSortSelect" class="mobile-sort-select" aria-label="Urutkan pesanan">
               <option value="time_desc">Paid Time Desc.</option>
@@ -184,43 +187,53 @@
 
       <!-- Module 3: Mobile Chat -->
       <section class="module-view" id="module-chat">
-        <div class="mobile-chat-wrap">
-          <div class="erp-card" style="padding:14px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div class="mobile-chat-wrap" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="erp-card" style="padding:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div>
-                <div style="font-weight:700;font-size:14px;color:var(--text-main);">AI Balas Chat Shopee</div>
-                <div id="mobileChatModeHint" style="font-size:12px;color:var(--text-muted);margin-top:2px;">Memuat status AI Chat...</div>
+                <div style="font-weight:700;font-size:14px;color:var(--text-main);">Chat Pembeli Marketplace</div>
+                <div id="mobileChatModeHint" style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">Memuat inbox Shopee...</div>
               </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="mobileChatToggleBtn">Aktifkan / Matikan</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm" id="mobileChatRefreshBtn">Refresh</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="mobileChatOpenSettingsBtn">Atur AI &rsaquo;</button>
+              </div>
             </div>
-            <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <span style="font-size:12px;color:var(--text-secondary);" id="mobileChatPersonaSummary">Persona belum diatur</span>
-              <button type="button" class="btn btn-ghost btn-sm" id="mobileChatOpenSettingsBtn">Ubah Pengaturan AI &rsaquo;</button>
+            <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+              <select id="mobileChatStoreFilter" class="erp-select-sm" style="flex:1;"><option value="All">Semua Toko Terhubung</option></select>
+              <button type="button" class="btn btn-secondary btn-sm" id="mobileChatToggleBtn">On/Off AI</button>
             </div>
+            <div id="mobileChatPersonaSummary" style="font-size:11.5px;color:var(--text-secondary);margin-top:6px;"></div>
           </div>
 
-          <div class="erp-card" style="padding:14px;">
-            <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">Balas / Uji Chat Pembeli</div>
-            <div class="form-grid" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label" for="mobileChatBuyerName">Nama Pembeli</label>
-                <input type="text" id="mobileChatBuyerName" class="erp-input" placeholder="Nama pembeli (opsional)" />
+          <div id="mobileChatPermissionBanner" class="erp-card" style="padding:11px 12px;background:#FFFBEB;border-color:#FDE68A;color:#92400E;display:none;font-size:12px;line-height:1.45;"></div>
+
+          <div class="m-chat-card">
+            <div id="mobileChatListPane" style="display:flex;flex-direction:column;flex:1;">
+              <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center;">
+                <input type="text" id="mobileChatSearchInput" class="erp-input-sm" style="flex:1;" placeholder="Cari pembeli atau isi pesan..." />
               </div>
-              <div class="field-group">
-                <label class="field-label" for="mobileChatOrderCtx">Konteks Pesanan</label>
-                <select id="mobileChatOrderCtx" class="erp-select"></select>
+              <div id="mobileChatThreadList" style="flex:1;overflow-y:auto;"></div>
+            </div>
+
+            <div id="mobileChatThreadPane" style="display:none;flex-direction:column;flex:1;">
+              <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;background:#FAFAFC;">
+                <button type="button" class="btn btn-ghost btn-sm" id="mobileChatBackToListBtn" style="padding:0 6px;">&lsaquo; Daftar</button>
+                <div style="min-width:0;flex:1;">
+                  <div id="mobileChatThreadTitle" style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Chat Pembeli</div>
+                  <div id="mobileChatThreadSub" style="font-size:11px;color:var(--text-muted);">Shopee Seller Chat</div>
+                </div>
               </div>
-              <div class="field-group">
-                <label class="field-label" for="mobileChatBuyerMsg">Pesan Pembeli</label>
-                <textarea id="mobileChatBuyerMsg" class="erp-textarea" style="min-height:76px;" placeholder="Ketik pesan pembeli untuk dibuatkan balasan AI..."></textarea>
+              <div class="m-chat-messages" id="mobileChatMessageList"></div>
+              <div style="padding:10px 12px;border-top:1px solid var(--border);background:#FFFFFF;display:flex;flex-direction:column;gap:8px;">
+                <div id="mobileChatStatusLine" style="font-size:11.5px;color:var(--text-muted);display:none;"></div>
+                <textarea id="mobileChatReplyPreview" class="erp-textarea" style="min-height:70px;" placeholder="Ketik balasan untuk pembeli atau klik Draft AI..."></textarea>
+                <div style="display:flex;gap:8px;">
+                  <button type="button" class="btn btn-secondary" id="mobileChatGenerateBtn" style="min-height:40px;">Draft AI</button>
+                  <button type="button" class="btn btn-primary" id="mobileChatSendBtn" style="flex:1;min-height:40px;">Kirim Balasan</button>
+                </div>
               </div>
             </div>
-            <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" id="mobileChatGenerateBtn" style="flex:1;min-height:42px;">Buat Balasan AI</button>
-              <button type="button" class="btn btn-secondary" id="mobileChatCopyReplyBtn" style="min-height:42px;">Salin Balasan</button>
-            </div>
-            <div id="mobileChatStatusLine" style="font-size:12px;margin-top:8px;display:none;"></div>
-            <textarea id="mobileChatReplyPreview" class="erp-textarea" style="margin-top:8px;min-height:92px;background:#F9FAFB;" placeholder="Hasil balasan AI muncul di sini..."></textarea>
           </div>
         </div>
       </section>
@@ -311,16 +324,16 @@
         <section class="module-view active" id="module-setting">
           <div class="setting-layout">
             <aside class="setting-nav-card">
-              <button type="button" class="setting-nav-item" data-setting-nav="orders"><span>Order &amp; Auto-Pack</span></button>
+              <button type="button" class="setting-nav-item active" data-setting-nav="orders"><span>Order &amp; Auto-Pack</span></button>
               <button type="button" class="setting-nav-item" data-setting-nav="print"><span>Pengaturan Cetak</span></button>
-              <button type="button" class="setting-nav-item active" data-setting-nav="ai"><span>Service &amp; AI Chat</span></button>
+              <button type="button" class="setting-nav-item" data-setting-nav="ai"><span>Service &amp; AI Chat</span></button>
               <button type="button" class="setting-nav-item" data-setting-nav="stores"><span>Integrasi Marketplace</span></button>
               <button type="button" class="setting-nav-item" data-setting-nav="worker"><span>Worker &amp; Webhook</span></button>
             </aside>
 
             <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
               <!-- Setting Panel 1: Order & Auto-Pack -->
-              <div id="settingPanel-orders" class="erp-card" style="padding:16px;display:none;">
+              <div id="settingPanel-orders" class="erp-card" style="padding:16px;display:block;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
                   <div>
                     <h3 style="margin:0 0 2px;font-size:14.5px;">Order Settings &amp; Auto-Pack (Auto-Arrange)</h3>
@@ -393,10 +406,112 @@
                 <div style="margin-top:14px;display:flex;justify-content:flex-end;">
                   <button type="button" class="btn btn-primary" id="saveSettingPrintBtn">Simpan Pengaturan Cetak</button>
                 </div>
+                <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                    <div>
+                      <h4 style="margin:0 0 2px;font-size:13.5px;">Editor Lengkap Template Summary List</h4>
+                      <p style="margin:0;font-size:12px;color:var(--text-muted);">Atur judul, ukuran kertas, orientasi, pengelompokan, urutan SKU, kolom tampil, catatan footer, dan tanda tangan.</p>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" id="resetSummaryTemplateBtn">Reset Default</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="testSummaryTemplatePrintBtn">Test Print PDF</button>
+                    </div>
+                  </div>
+                  <div class="summary-tpl-layout">
+                    <div style="display:flex;flex-direction:column;gap:10px;">
+                      <div class="form-grid">
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplTitleInput">Judul Dokumen Summary List</label>
+                          <input type="text" id="tplTitleInput" class="erp-input" placeholder="Contoh: SUMMARY LIST / DAFTAR AMBIL BARANG" />
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplSubtitleInput">Subjudul / Nama Gudang / Catatan Atas</label>
+                          <input type="text" id="tplSubtitleInput" class="erp-input" placeholder="Contoh: Gudang Utama · Tim Packing Shift Pagi" />
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplPaperSizeSel">Ukuran Kertas Summary List</label>
+                          <select id="tplPaperSizeSel" class="erp-select">
+                            <option value="a4">A4 (210 × 297 mm)</option>
+                            <option value="a5">A5 (148 × 210 mm)</option>
+                            <option value="letter">Letter (216 × 279 mm)</option>
+                            <option value="100x150">Thermal (100 × 150 mm)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplOrientationSel">Orientasi Kertas</label>
+                          <select id="tplOrientationSel" class="erp-select">
+                            <option value="portrait">Portrait (Tegak)</option>
+                            <option value="landscape">Landscape (Mendatar)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplFontSizeSel">Ukuran Huruf Tabel</label>
+                          <select id="tplFontSizeSel" class="erp-select">
+                            <option value="8.5">Kecil / Padat (8.5 pt)</option>
+                            <option value="9.5">Standar (9.5 pt)</option>
+                            <option value="11">Besar / Jelas (11 pt)</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplSortBySel">Urutan Baris SKU</label>
+                          <select id="tplSortBySel" class="erp-select">
+                            <option value="sku_asc">SKU A → Z</option>
+                            <option value="name_asc">Nama Produk A → Z</option>
+                            <option value="qty_desc">Qty Terbanyak Dulu</option>
+                            <option value="qty_asc">Qty Paling Sedikit Dulu</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplGroupBySel">Kelompokkan Daftar Berdasarkan</label>
+                          <select id="tplGroupBySel" class="erp-select">
+                            <option value="none">Gabung Semua (Tanpa Grup)</option>
+                            <option value="store">Per Toko</option>
+                            <option value="courier">Per Kurir / Logistik</option>
+                          </select>
+                        </div>
+                        <div class="field-group">
+                          <label class="field-label" for="tplHeaderBgInput">Warna Header Tabel</label>
+                          <select id="tplHeaderBgInput" class="erp-select">
+                            <option value="dark">Hitam / Gelap Tegas</option>
+                            <option value="purple">Ungu NextSeller</option>
+                            <option value="light">Abu Muda Hemat Tinta</option>
+                          </select>
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label">Elemen Header, Kolom &amp; Footer yang Ditampilkan</label>
+                          <div class="summary-tpl-checks">
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowDate" checked /> Tanggal &amp; Jam Cetak</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowSummaryStats" checked /> Ringkasan Total Order &amp; Qty</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColNo" checked /> Kolom No.</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColName" checked /> Kolom Nama Produk</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColSku" checked /> Kolom SKU</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColVariation" checked /> Kolom Variasi</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColQty" checked /> Kolom Qty</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColPrice" /> Kolom Harga Satuan</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColOrderSns" checked /> Kolom Nomor Order</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColNotes" /> Kolom Catatan / Ceklis</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplShowSignature" /> Kotak Paraf Picker &amp; Packer</label>
+                          </div>
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label" for="tplFooterInput">Catatan Footer Bawah Halaman</label>
+                          <input type="text" id="tplFooterInput" class="erp-input" placeholder="Contoh: Periksa ulang variasi &amp; jumlah sebelum packing." />
+                        </div>
+                      </div>
+                      <div style="display:flex;justify-content:flex-end;gap:8px;">
+                        <button type="button" class="btn btn-primary" id="saveSummaryTemplateBtn">Simpan Template Summary List</button>
+                      </div>
+                    </div>
+                    <div>
+                      <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Preview Tampilan Summary List</div>
+                      <div class="summary-preview-frame" id="summaryTemplatePreviewBox"></div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <!-- Setting Panel 3: Service & AI Chat -->
-              <div id="settingPanel-ai" style="display:flex;flex-direction:column;gap:12px;">
+              <div id="settingPanel-ai" style="display:none;flex-direction:column;gap:12px;">
                 <div class="grid-2">
                   <div class="erp-card" style="padding:16px;">
                     <h3 style="margin:0 0 4px;font-size:14px;">Pengaturan AI Balas Chat Shopee</h3>
@@ -702,7 +817,8 @@
           Pilih <strong>Tandai Sudah Dicetak</strong> jika dokumen berhasil dibuka/dicetak agar ikon hijau muncul pada baris pesanan terkait.
         </p>
       </div>
-      <div class="modal-foot">
+      <div class="modal-foot" style="flex-wrap:wrap;">
+        <button type="button" class="btn btn-danger" id="printConfirmUnmarkBtn" style="margin-right:auto;display:none;">Hapus Tanda Cetak</button>
         <button type="button" class="btn btn-secondary" id="printConfirmNotPrintedBtn">Belum Dicetak</button>
         <button type="button" class="btn btn-primary" style="background:var(--success);border-color:var(--success);" id="printConfirmMarkPrintedBtn">Tandai Sudah Dicetak</button>
       </div>

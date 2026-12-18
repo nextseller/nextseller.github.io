@@ -158,6 +158,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
 
 app.get(['/web', '/web/', '/web/orders', '/web/orders/'], (_req, res) => sendHtmlFile(res, 'web/orders/index.html'));
 app.get(['/web/home', '/web/home/'], (_req, res) => sendHtmlFile(res, 'web/home/index.html'));
+app.get(['/web/chat', '/web/chat/'], (_req, res) => sendHtmlFile(res, 'web/chat/index.html'));
 app.get(['/web/setting', '/web/setting/'], (_req, res) => sendHtmlFile(res, 'web/setting/index.html'));
 app.get(['/web/integration', '/web/integration/'], (_req, res) => sendHtmlFile(res, 'web/integration/index.html'));
 app.get(['/web/service', '/web/service/'], (_req, res) => sendHtmlFile(res, 'web/service/index.html'));
@@ -172,13 +173,11 @@ app.get(['/m/service', '/m/service/'], (_req, res) => sendHtmlFile(res, 'm/servi
 
 app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
   const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase() || 'orders';
-  const mobile = isMobileUserAgent(req.get('user-agent'));
-  const webTab = cleanTab === 'chat' ? 'service' : (cleanTab === 'mine' ? 'orders' : cleanTab);
-  const destPath = mobile ? `/m/${cleanTab}` : `/web/${webTab}`;
+  const webTab = cleanTab === 'mine' ? 'orders' : cleanTab;
   const rawUrl = String(req.originalUrl || '');
   const qIdx = rawUrl.indexOf('?');
   const suffix = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
-  return res.redirect(302, destPath + suffix);
+  return res.redirect(302, `/web/${webTab}` + suffix);
 });
 
 app.use(express.static(__dirname, { index: false }));

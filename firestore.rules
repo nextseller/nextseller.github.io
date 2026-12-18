@@ -45,7 +45,7 @@ service cloud.firestore {
         && data.orderSn is string && data.orderSn.size() >= 3 && data.orderSn.size() <= 64 && data.orderSn.matches('^[a-zA-Z0-9_\\-]+$')
         && data.channel is string && data.channel in ['Shopee', 'TikTok Shop', 'Lazada']
         && data.store is string && data.store.size() >= 1 && data.store.size() <= 100
-        && data.status is string && data.status in ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'completed', 'voided', 'cancel', 'unpaid']
+        && data.status is string && data.status in ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'completed', 'voided', 'cancel', 'retur', 'unpaid']
         && data.cancelPending is bool
         && data.cancelReason is string && data.cancelReason.size() <= 300
         && data.createdAt is timestamp
