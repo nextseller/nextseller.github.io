@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NextSeller — Redirecting...</title>
+  <script>
+    (function () {
+      var path = window.location.pathname || '/';
+      var search = window.location.search || '';
+      var hash = window.location.hash || '';
+      var fullTarget = path + search + hash;
+      try {
+        sessionStorage.setItem('nextseller_spa_redirect', fullTarget);
+        window.location.replace('/');
+      } catch (e) {
+        window.location.replace('/?_spa=' + encodeURIComponent(fullTarget));
+      }
+    })();
+  </script>
+</head>
+<body></body>
+</html>

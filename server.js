@@ -146,7 +146,12 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
   }
 });
 
-app.get(['/', '/home', '/orders', '/setting', '/integration', '/service'], (_req, res) => {
+app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/'], (req, res) => {
+  const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+  const tabIndexPath = cleanTab ? path.join(__dirname, cleanTab, 'index.html') : '';
+  if (tabIndexPath && fs.existsSync(tabIndexPath)) {
+    return res.sendFile(tabIndexPath);
+  }
   const indexPath = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexPath)) {
     return res.sendFile(indexPath);
