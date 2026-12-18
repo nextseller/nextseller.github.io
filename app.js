@@ -5487,6 +5487,7 @@ function renderAll() {
   renderNotifications();
   if (activeModule === 'home') renderHomePage();
   if (activeModule === 'chat') renderChatWorkspace();
+  if (activeModule === 'marketing') initMarketingPage();
   if (activeModule === 'mine') renderMobileMine();
   updateChatUnreadBadge(chatState.conversations);
 }
@@ -5504,11 +5505,11 @@ onId('menuSignOutBtn', 'click', async () => {
 });
 onId('switchToMobileBtn', 'click', () => {
   closeAllDropdowns();
-  const targetMod = ['home', 'orders', 'chat', 'setting'].includes(activeModule) ? activeModule : 'orders';
+  const targetMod = ['home', 'orders', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
   window.location.href = `/m/${targetMod}`;
 });
 onId('mobileSwitchDesktopBtn', 'click', () => {
-  const targetMod = ['home', 'orders', 'chat', 'setting'].includes(activeModule) ? activeModule : 'orders';
+  const targetMod = ['home', 'orders', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
   window.location.href = `/web/${targetMod}`;
 });
 
@@ -6588,14 +6589,44 @@ function isStandaloneMode() {
   return window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
 }
 
-function updateOnlineOfflineUI() {
+let offlineCheckTimer = null;
+
+function setOfflineBannerVisible(visible) {
   const bar = document.getElementById('offlineToastBar');
   if (!bar) return;
-  bar.classList.toggle('show', navigator.onLine === false);
+  bar.hidden = !visible;
+  bar.classList.toggle('show', visible);
+}
+
+async function verifyReallyOffline() {
+  if (navigator.onLine === true) {
+    setOfflineBannerVisible(false);
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(`/manifest.json?_chk=${Date.now()}`, { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+    clearTimeout(t);
+    setOfflineBannerVisible(!resp.ok && navigator.onLine === false);
+  } catch {
+    setOfflineBannerVisible(navigator.onLine === false);
+  }
+}
+
+function updateOnlineOfflineUI() {
+  clearTimeout(offlineCheckTimer);
+  if (navigator.onLine !== false) {
+    setOfflineBannerVisible(false);
+    return;
+  }
+  // Delay slightly & probe so transient mobile wake-up states never flash a false banner
+  offlineCheckTimer = setTimeout(verifyReallyOffline, 1800);
 }
 window.addEventListener('online', updateOnlineOfflineUI);
 window.addEventListener('offline', updateOnlineOfflineUI);
-updateOnlineOfflineUI();
+setOfflineBannerVisible(false);
+if (navigator.onLine === false) updateOnlineOfflineUI();
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -6900,15 +6931,28 @@ async function mktFetch(path, opts = {}) {
 function populateMktStoreSelect() {
   const sel = document.getElementById('mktStoreSelect');
   if (!sel) return;
-  const shopeeStores = (state.authorizedStores || []).filter(s => String(s.marketplace || '').toLowerCase() === 'shopee' && s.shopId);
-  if (!shopeeStores.length) {
+  const normalized = [];
+  const seen = new Set();
+  for (const s of (state.authorizedStores || [])) {
+    const mkt = String(s?.marketplace || 'shopee').toLowerCase();
+    const sid = String(s?.shop_id || s?.shopId || '').trim();
+    if (!sid || (mkt && mkt !== 'shopee') || seen.has(sid)) continue;
+    seen.add(sid);
+    const label = String(s?.shop_name || s?.storeName || `Shopee #${sid}`).trim();
+    normalized.push({ shopId: sid, storeName: label });
+  }
+  const fallbackSid = String(state.shopeeConfig?.shopId || '').trim();
+  if (fallbackSid && !seen.has(fallbackSid)) {
+    normalized.push({ shopId: fallbackSid, storeName: `Shopee #${fallbackSid}` });
+  }
+  if (!normalized.length) {
     sel.innerHTML = `<option value="">Belum ada toko Shopee terhubung</option>`;
     mktState.shopId = '';
     return;
   }
-  const prev = mktState.shopId || String(shopeeStores[0].shopId);
-  sel.innerHTML = shopeeStores.map(s => `<option value="${escHtml(String(s.shopId))}">${escHtml(s.storeName || `Shopee ${s.shopId}`)}</option>`).join('');
-  sel.value = shopeeStores.some(s => String(s.shopId) === prev) ? prev : String(shopeeStores[0].shopId);
+  const prev = mktState.shopId || normalized[0].shopId;
+  sel.innerHTML = normalized.map(s => `<option value="${escHtml(s.shopId)}">${escHtml(s.storeName)}</option>`).join('');
+  sel.value = normalized.some(s => s.shopId === prev) ? prev : normalized[0].shopId;
   mktState.shopId = sel.value;
 }
 
