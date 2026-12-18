@@ -1,8 +1,8 @@
 :root {
-  --erp-purple: #5850EC;
-  --erp-purple-hover: #4C44DB;
-  --erp-purple-soft: #EEF2FF;
-  --erp-purple-border: #C7D2FE;
+  --erp-purple: #4934b2;
+  --erp-purple-hover: #3B2896;
+  --erp-purple-soft: #F3F0FF;
+  --erp-purple-border: #D4C8FA;
   --bg-page: #F5F6FA;
   --bg-card: #FFFFFF;
   --border: #E5E7EB;
@@ -10,7 +10,7 @@
   --text-main: #111827;
   --text-secondary: #4B5563;
   --text-muted: #6B7280;
-  --link-blue: #2563EB;
+  --link-blue: #4934b2;
   --success: #16A34A;
   --success-bg: #F0FDF4;
   --warning-bg: #FFFBEB;
@@ -285,8 +285,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* Home Screen */
 .mobile-home-hero {
-  background: linear-gradient(180deg, #E8E7FE 0%, #F5F5FF 100%);
-  border: 1px solid #DFDCFE;
+  background: linear-gradient(180deg, #ECE7FC 0%, #F6F3FF 100%);
+  border: 1px solid #DDD4FA;
   border-radius: 14px;
   padding: 15px 16px 16px;
 }
@@ -701,7 +701,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border: none;
   background: var(--erp-purple);
   color: #FFFFFF;
-  box-shadow: 0 8px 20px rgba(88, 80, 236, 0.35);
+  box-shadow: 0 8px 20px rgba(73, 52, 178, 0.35);
   z-index: 35;
 }
 
@@ -714,8 +714,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   gap: 12px;
 }
 .mobile-mine-profile {
-  background: linear-gradient(180deg, #E8E6FF 0%, #F4F3FF 100%);
-  border: 1px solid #DFDCFE;
+  background: linear-gradient(180deg, #ECE7FC 0%, #F6F3FF 100%);
+  border: 1px solid #DDD4FA;
   border-radius: 14px;
   padding: 18px 16px;
   display: flex;
@@ -726,7 +726,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   width: 52px;
   height: 52px;
   border-radius: 999px;
-  background: #C7D2FE;
+  background: #D4C8FA;
   color: var(--erp-purple);
   font-size: 20px;
   font-weight: 700;
@@ -1015,7 +1015,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   left: 0;
   right: 0;
   height: 3px;
-  background: rgba(88, 80, 236, 0.16);
+  background: rgba(73, 52, 178, 0.16);
   z-index: 9999;
   overflow: hidden;
   opacity: 0;
@@ -1030,7 +1030,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   left: -40%;
   width: 40%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, var(--erp-purple), #818CF8, var(--erp-purple), transparent);
+  background: linear-gradient(90deg, transparent, var(--erp-purple), #7C66DC, var(--erp-purple), transparent);
   animation: mLoadingSlide 1.05s infinite ease-in-out;
 }
 @keyframes mLoadingSlide {
@@ -1108,7 +1108,7 @@ button.is-loading {
   width: 36px;
   height: 36px;
   border-radius: 999px;
-  background: #E0E7FF;
+  background: #E9E3FC;
   color: var(--erp-purple);
   font-weight: 700;
   font-size: 13px;
@@ -1133,12 +1133,12 @@ button.is-loading {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  background: #F8FAFC;
+  background: #F1F5F9;
   min-height: 260px;
   max-height: 52dvh;
 }
 .chat-bubble-row { display: flex; flex-direction: column; max-width: 84%; }
-.chat-bubble-row.buyer { align-self: flex-start; }
+.chat-bubble-row.buyer { align-self: flex-start; align-items: flex-start; }
 .chat-bubble-row.seller { align-self: flex-end; align-items: flex-end; }
 .chat-bubble {
   padding: 9px 12px;
@@ -1150,12 +1150,13 @@ button.is-loading {
 }
 .chat-bubble-row.buyer .chat-bubble {
   background: #FFFFFF;
-  border: 1px solid var(--border);
+  border: 1px solid #CBD5E1;
   color: var(--text-main);
   border-top-left-radius: 3px;
 }
 .chat-bubble-row.seller .chat-bubble {
   background: var(--erp-purple);
+  border: 1px solid var(--erp-purple);
   color: #FFFFFF;
   border-top-right-radius: 3px;
 }
@@ -1200,3 +1201,33 @@ button.is-loading {
   border-radius: 999px;
 }
 
+.ai-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-faq-item {
+  background: #F9FAFB;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-faq-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-faq-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--erp-purple);
+}
+.ai-faq-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

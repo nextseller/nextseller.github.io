@@ -716,29 +716,31 @@ export default {
               const cShopId = String(chatPayload.shop_id || shopId || '').trim();
               const convId = String(chatPayload.conversation_id);
               const convKey = `${cShopId}:${convId}`;
+              const existingConv = inbox[convKey] || {
+                conversation_id: convId,
+                shop_id: cShopId,
+                shop_name: cShopId ? `Shopee #${cShopId}` : 'Shopee',
+                to_id: 0,
+                to_name: '',
+                unread_count: 0,
+                messages: [],
+              };
               const fromShopId = Number(chatPayload.from_shop_id || 0);
               const isSellerMsg = Boolean(
-                cShopId && ((fromShopId > 0 && String(fromShopId) === cShopId) || String(chatPayload.from_id || '') === cShopId)
+                (cShopId && fromShopId > 0 && String(fromShopId) === cShopId) ||
+                (cShopId && String(chatPayload.from_id || '') === cShopId) ||
+                (existingConv.to_id && Number(chatPayload.from_id || 0) > 0 && String(chatPayload.from_id) !== String(existingConv.to_id))
               );
-              const buyerId = Number(isSellerMsg ? (chatPayload.to_id || 0) : (chatPayload.from_id || 0));
+              const buyerId = Number(isSellerMsg ? (chatPayload.to_id || existingConv.to_id || 0) : (chatPayload.from_id || existingConv.to_id || 0));
               const buyerName = String(
                 isSellerMsg
-                  ? (chatPayload.to_user_name || `Pembeli ${buyerId || ''}`)
-                  : (chatPayload.from_user_name || `Pembeli ${buyerId || ''}`)
+                  ? (chatPayload.to_user_name || existingConv.to_name || `Pembeli ${buyerId || ''}`)
+                  : (chatPayload.from_user_name || existingConv.to_name || `Pembeli ${buyerId || ''}`)
               ).trim();
               const msgTs = normalizeChatEpochSec(chatPayload.created_timestamp || payload.timestamp) || Math.floor(Date.now() / 1000);
               const msgType = String(chatPayload.message_type || 'text');
               const msgText = chatPayload.content?.text || chatPayload.text || chatPayload.message?.text || (msgType !== 'text' ? `[${msgType}]` : '[Pesan Shopee]');
 
-              const existingConv = inbox[convKey] || {
-                conversation_id: convId,
-                shop_id: cShopId,
-                shop_name: cShopId ? `Shopee #${cShopId}` : 'Shopee',
-                to_id: buyerId,
-                to_name: buyerName || 'Pembeli Shopee',
-                unread_count: 0,
-                messages: [],
-              };
               if (buyerId) existingConv.to_id = buyerId;
               if (buyerName) existingConv.to_name = buyerName;
               existingConv.latest_message_type = msgType;
@@ -770,6 +772,33 @@ export default {
                 .sort((a, b) => Number(b[1]?.last_message_timestamp || 0) - Number(a[1]?.last_message_timestamp || 0))
                 .slice(0, 50);
               await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(Object.fromEntries(entries)));
+            }
+          }
+
+          // Instant cache update for order_status_push (code 3) so IN_CANCEL / CANCELLED / status changes reflect immediately
+          if (Number(payload.code) === 3 && shopId && orderSn && orderStatus) {
+            const validStatuses = new Set([
+              'UNPAID', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP',
+              'SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED', 'IN_CANCEL',
+              'CANCELLED', 'TO_RETURN', 'INVOICE_PENDING',
+            ]);
+            if (validStatuses.has(orderStatus)) {
+              const cKey = getOrdersCacheKey(env, shopId);
+              const rawC = await env.SHOPEE_KV.get(cKey).catch(() => null);
+              const parsedC = safeJsonParse(rawC, null);
+              if (parsedC && Array.isArray(parsedC.orders)) {
+                let touched = false;
+                for (const co of parsedC.orders) {
+                  if (co?.order_sn === orderSn) {
+                    co.order_status = orderStatus;
+                    co.in_cancel = orderStatus === 'IN_CANCEL';
+                    touched = true;
+                  }
+                }
+                if (touched) {
+                  await env.SHOPEE_KV.put(cKey, JSON.stringify(parsedC)).catch(() => null);
+                }
+              }
             }
           }
 
@@ -950,6 +979,7 @@ export default {
         const snSeen = new Set();
         const snList = [];
         const liveActiveQueueSet = new Set();
+        const liveInCancelSet = new Set();
         let shopAuthFailed = false;
         let activeQueueAuthoritative = true;
 
@@ -1023,12 +1053,18 @@ export default {
               const sn = o?.order_sn;
               if (sn) {
                 liveActiveQueueSet.add(sn);
-                if (!snSeen.has(sn) && (forceFull || !cachedBySn.has(sn) || ['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL'].includes(activeSt))) {
-                  // Only fetch full details when missing from cache, forceFull, or delta/stale mismatch; for delta mode we prioritize changed items below
-                  if (!useDeltaMode || !cachedBySn.has(sn) || cachedBySn.get(sn)?.order_status !== activeSt) {
-                    snSeen.add(sn);
-                    snList.push(sn);
-                  }
+                if (activeSt === 'IN_CANCEL') liveInCancelSet.add(sn);
+                const cachedSt = String(cachedBySn.get(sn)?.order_status || '').toUpperCase();
+                const shouldFetchDetail = (
+                  activeSt === 'IN_CANCEL' ||
+                  forceFull ||
+                  !cachedBySn.has(sn) ||
+                  !useDeltaMode ||
+                  cachedSt !== activeSt
+                );
+                if (!snSeen.has(sn) && shouldFetchDetail && snList.length < 750) {
+                  snSeen.add(sn);
+                  snList.push(sn);
                 }
               }
             }
@@ -1322,7 +1358,11 @@ export default {
               ? { return_sn: cachedMeta.return_sn || '', return_status: cachedMeta.return_status, return_reason: cachedMeta.return_reason || '' }
               : null
           );
-          let orderStatus = statusOverrideMap.get(ord.order_sn) || ord.order_status;
+          const rawDetailStatus = String(ord.order_status || '').toUpperCase();
+          let orderStatus = statusOverrideMap.get(ord.order_sn) || rawDetailStatus;
+          if (liveInCancelSet.has(ord.order_sn) && !['CANCELLED', 'COMPLETED', 'TO_RETURN'].includes(orderStatus)) {
+            orderStatus = 'IN_CANCEL';
+          }
           if (!statusOverrideMap.has(ord.order_sn) && retMeta && retMeta.return_status !== 'CANCELLED') {
             orderStatus = 'TO_RETURN';
           }
@@ -1335,6 +1375,7 @@ export default {
             ...(retMeta ? retMeta : {}),
             ...ord,
             order_status: orderStatus,
+            in_cancel: orderStatus === 'IN_CANCEL',
           };
           shopDeltaOrders.push(formatted);
         }
@@ -1989,69 +2030,149 @@ export default {
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
 
-        const chatQuery = { direction: 'latest', type, page_size: pageSize };
-        let res = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
-          method: 'GET',
-          accessToken: tok.access_token,
-          shopId,
-          query: chatQuery,
+        const typeCandidates = type && type !== 'all' ? [type] : ['all'];
+        let shopConvs = [];
+        let lastChatErr = null;
+
+        const fetchChatListWithRefresh = async (queryObj) => {
+          let r = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: queryObj,
+          });
+          if (r.error && /token|auth/i.test(String(r.error)) && tok.refresh_token) {
+            const refreshed = await refreshShopToken(env, shopId, tok);
+            if (refreshed?.access_token) {
+              tok = refreshed;
+              r = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
+                method: 'GET',
+                accessToken: tok.access_token,
+                shopId,
+                query: queryObj,
+              });
+            }
+          }
+          return r;
+        };
+
+        // IMPORTANT: In Shopee v2.sellerchat.get_conversation_list, `direction=latest` without a cursor
+        // starts at timestamp 0 (returning the OLDEST chats, e.g. Jan 2025). `direction=older` fetches newest-first.
+        const reqPageSize = Math.min(50, Math.max(pageSize, 30));
+        let res = await fetchChatListWithRefresh({
+          direction: 'older',
+          type: typeCandidates[0],
+          page_size: reqPageSize,
         });
 
-        if (res.error && /token|auth/i.test(String(res.error)) && tok.refresh_token) {
-          const refreshed = await refreshShopToken(env, shopId, tok);
-          if (refreshed?.access_token) {
-            tok = refreshed;
-            res = await shopeeFetch(env, '/api/v2/sellerchat/get_conversation_list', {
-              method: 'GET',
-              accessToken: tok.access_token,
-              shopId,
-              query: chatQuery,
-            });
-          }
+        // Fallback if Shopee requires explicit next_timestamp_nano cursor
+        if (res.error && /next_timestamp|timestamp|param|cursor/i.test(`${res.error} ${res.message || ''}`)) {
+          res = await fetchChatListWithRefresh({
+            direction: 'older',
+            type: typeCandidates[0],
+            page_size: reqPageSize,
+            next_timestamp_nano: String(Math.floor((Date.now() + 60000) * 1e6)),
+          });
         }
 
         if (res.error) {
-          const errStr = `${res.error} ${res.message || ''}`;
+          lastChatErr = res;
+        } else {
+          const list = res.response?.conversations || res.response?.conversation_list || [];
+          shopConvs.push(...list);
+
+          // Walk backward 1 more page if caller asked for larger inbox or cursor provided
+          const nextCursorNano = res.response?.page_result?.next_cursor?.next_message_time_nano;
+          if (res.response?.page_result?.more && nextCursorNano && shopConvs.length < 60) {
+            const page2 = await fetchChatListWithRefresh({
+              direction: 'older',
+              type: typeCandidates[0],
+              page_size: 30,
+              next_timestamp_nano: String(nextCursorNano),
+            }).catch(() => null);
+            if (page2 && !page2.error) {
+              shopConvs.push(...(page2.response?.conversations || page2.response?.conversation_list || []));
+            }
+          }
+        }
+
+        // Safety check: if newest item returned is >14 days old or empty, also probe forward from (now - 45d) with direction=latest
+        const maxFoundSec = shopConvs.reduce((mx, c) => {
+          const s = normalizeChatEpochSec(c.last_message_timestamp || c.latest_message_timestamp || c.last_message_time || c.update_time);
+          return s > mx ? s : mx;
+        }, 0);
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (!lastChatErr && (shopConvs.length === 0 || maxFoundSec < nowSec - 14 * 86400)) {
+          let cursorNano = String(Math.max(0, Math.floor((Date.now() - 45 * 86400 * 1000) * 1e6)));
+          for (let hop = 0; hop < 3; hop++) {
+            const fwdRes = await fetchChatListWithRefresh({
+              direction: 'latest',
+              type: typeCandidates[0],
+              page_size: 50,
+              next_timestamp_nano: cursorNano,
+            }).catch(() => null);
+            if (!fwdRes || fwdRes.error) break;
+            const fwdList = fwdRes.response?.conversations || fwdRes.response?.conversation_list || [];
+            if (fwdList.length === 0) break;
+            shopConvs.push(...fwdList);
+            const nextFwd = fwdRes.response?.page_result?.next_cursor?.next_message_time_nano;
+            if (!fwdRes.response?.page_result?.more || !nextFwd || String(nextFwd) === cursorNano) break;
+            cursorNano = String(nextFwd);
+          }
+        }
+
+        if (lastChatErr && shopConvs.length === 0) {
+          const errStr = `${lastChatErr.error} ${lastChatErr.message || ''}`;
           if (/permission|scope|auth|forbidden|chat|not_support|error_param/i.test(errStr)) {
             needsChatPermission = true;
           }
-          errors.push({ shop_id: shopId, shop_name: tok.shop_name || `Shopee #${shopId}`, error: res.error, message: res.message });
+          errors.push({ shop_id: shopId, shop_name: tok.shop_name || `Shopee #${shopId}`, error: lastChatErr.error, message: lastChatErr.message });
           continue;
         }
 
-        const list = res.response?.conversations || res.response?.conversation_list || [];
-        for (const c of list) {
+        const dedupShopMap = new Map();
+        for (const c of shopConvs) {
+          const cid = String(c.conversation_id || '');
+          if (!cid) continue;
           const normSec = normalizeChatEpochSec(c.last_message_timestamp || c.latest_message_timestamp || c.last_message_time || c.update_time);
-          conversations.push({
+          const item = {
             ...c,
             last_message_timestamp: normSec,
-            conversation_id: String(c.conversation_id || ''),
+            conversation_id: cid,
             shop_id: shopId,
             shop_name: tok.shop_name || `Shopee #${shopId}`,
-          });
+          };
+          const prev = dedupShopMap.get(cid);
+          if (!prev || item.last_message_timestamp >= prev.last_message_timestamp) {
+            dedupShopMap.set(cid, item);
+          }
         }
+        conversations.push(...dedupShopMap.values());
       }
 
       const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
       const inbox = safeJsonParse(inboxRaw, {});
-      const seenKeys = new Set(conversations.map((c) => `${c.shop_id}:${c.conversation_id}`));
+      const convByKey = new Map(conversations.map((c) => [`${c.shop_id}:${c.conversation_id}`, c]));
       for (const [k, pushConv] of Object.entries(inbox)) {
         if (!pushConv || !pushConv.conversation_id) continue;
         if (targetShop && String(pushConv.shop_id || '') !== targetShop) continue;
-        if (!seenKeys.has(k)) {
+        const pushTs = normalizeChatEpochSec(pushConv.last_message_timestamp);
+        const existing = convByKey.get(k);
+        if (!existing || pushTs > existing.last_message_timestamp) {
           const { messages: _omitted, ...summary } = pushConv;
-          summary.last_message_timestamp = normalizeChatEpochSec(summary.last_message_timestamp);
-          conversations.push(summary);
-          seenKeys.add(k);
+          summary.last_message_timestamp = pushTs;
+          convByKey.set(k, existing ? { ...existing, ...summary } : summary);
         }
       }
 
-      conversations.sort((a, b) => normalizeChatEpochSec(b.last_message_timestamp) - normalizeChatEpochSec(a.last_message_timestamp));
+      const finalConversations = Array.from(convByKey.values())
+        .sort((a, b) => normalizeChatEpochSec(b.last_message_timestamp) - normalizeChatEpochSec(a.last_message_timestamp))
+        .slice(0, Math.max(pageSize, 50));
       const chatEvRaw = await env.SHOPEE_KV.get('recent_chat_events').catch(() => null);
       return jsonResponse({
-        ok: errors.length === 0 || conversations.length > 0,
+        ok: errors.length === 0 || finalConversations.length > 0,
         connected_shops: activeShops.length ? activeShops : shopIds,
-        conversations,
+        conversations: finalConversations,
         recent_chat_events: safeJsonParse(chatEvRaw, []),
         needs_chat_permission: needsChatPermission,
         errors,
@@ -2065,6 +2186,7 @@ export default {
       }
       const conversationId = (url.searchParams.get('conversation_id') || '').trim();
       let shopId = (url.searchParams.get('shop_id') || '').trim();
+      const buyerIdParam = (url.searchParams.get('to_id') || '').trim();
       const pageSize = Math.min(60, Math.max(1, Number(url.searchParams.get('page_size') || 30) || 30));
       const offsetParam = (url.searchParams.get('offset') || '').trim();
       if (!conversationId) {
@@ -2106,10 +2228,31 @@ export default {
         }
       }
 
+      const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
+      const inbox = safeJsonParse(inboxRaw, {});
+      const cachedConv = inbox[`${shopId}:${conversationId}`] || Object.values(inbox).find((c) => String(c.conversation_id) === conversationId);
+      const resolvedBuyerId = buyerIdParam || String(cachedConv?.to_id || '').trim();
+
+      const normalizeChatMsg = (m) => {
+        const fromId = String(m.from_id || '').trim();
+        const toId = String(m.to_id || '').trim();
+        const fromShopId = String(m.from_shop_id || '').trim();
+        const isSeller = Boolean(
+          m.isSeller ||
+          String(m.source_type || '').toLowerCase() === 'seller' ||
+          (shopId && fromShopId && Number(fromShopId) > 0 && fromShopId === shopId) ||
+          (shopId && fromId && fromId === shopId) ||
+          (resolvedBuyerId && Number(resolvedBuyerId) > 0 && fromId !== resolvedBuyerId && (toId === resolvedBuyerId || (fromId && Number(fromId) > 0)))
+        );
+        return {
+          ...m,
+          isSeller,
+          source_type: isSeller ? 'seller' : 'buyer',
+          created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp),
+        };
+      };
+
       if (msgRes.error) {
-        const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
-        const inbox = safeJsonParse(inboxRaw, {});
-        const cachedConv = inbox[`${shopId}:${conversationId}`] || Object.values(inbox).find((c) => String(c.conversation_id) === conversationId);
         if (cachedConv && Array.isArray(cachedConv.messages) && cachedConv.messages.length > 0) {
           cachedConv.unread_count = 0;
           await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(inbox)).catch(() => null);
@@ -2120,7 +2263,7 @@ export default {
             shop_name: tok.shop_name || cachedConv.shop_name || `Shopee #${shopId}`,
             conversation_id: conversationId,
             messages: cachedConv.messages
-              .map((m) => ({ ...m, created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp) }))
+              .map(normalizeChatMsg)
               .sort((a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)),
           });
         }
@@ -2135,7 +2278,7 @@ export default {
 
       const rawMsgs = msgRes.response?.messages || msgRes.response?.message_list || [];
       const messages = rawMsgs
-        .map((m) => ({ ...m, created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp) }))
+        .map(normalizeChatMsg)
         .sort((a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0));
       return jsonResponse({
         ok: true,
@@ -2261,7 +2404,7 @@ export default {
       return jsonResponse({ timestamp, baseString, sign, sandbox: !body.partnerKey && !env.SHOPEE_PARTNER_KEY });
     }
 
-    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini API with LOW thinking & 25s timeout)
+    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini Interactions API: gemini-4-hydrogen -> gemini-3.5-flash-lite)
     if (url.pathname === '/api/ai/shopee-chat-reply' && request.method === 'POST') {
       if (!env.GEMINI_API_KEY) {
         return jsonResponse({ error: 'GEMINI_API_KEY secret belum diset di Cloudflare Worker.' }, 503);
@@ -2280,17 +2423,52 @@ export default {
         .map((k) => k.trim().toLowerCase())
         .filter((k) => k && buyerMessage.toLowerCase().includes(k));
 
-      const toneInstruction = {
+      const legacyToneMap = {
         ramah_sopan: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
         cepat_ringkas: 'Gunakan bahasa Indonesia yang singkat, jelas, langsung ke inti jawaban, maksimal 2-3 kalimat.',
         persuasif_promo: 'Gunakan bahasa Indonesia yang antusias, ramah, dan tawarkan rekomendasi checkout hari ini.',
-      }[aiSettings.tone] || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
+      };
+      const rawTone = String(aiSettings.tone || '').trim().slice(0, 600);
+      const toneInstruction = legacyToneMap[rawTone]
+        || rawTone
+        || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
+
+      const msgTokens = buyerMessage.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      const rawFaqs = Array.isArray(aiSettings.faqs) ? aiSettings.faqs : [];
+      const normalizedFaqs = rawFaqs
+        .map((f, idx) => {
+          const q = String(f?.question || '').trim().slice(0, 500);
+          const a = String(f?.answer || '').trim().slice(0, 2000);
+          if (!q && !a) return null;
+          const hay = `${q} ${a}`.toLowerCase();
+          const score = msgTokens.reduce((s, tok) => s + (hay.includes(tok) ? 1 : 0), 0);
+          return { num: idx + 1, q, a, score };
+        })
+        .filter(Boolean);
+
+      let faqSection = '';
+      if (normalizedFaqs.length > 0) {
+        const orderedFaqs = [...normalizedFaqs].sort((a, b) => (b.score - a.score) || (a.num - b.num));
+        const blocks = [];
+        let charCount = 0;
+        for (const item of orderedFaqs) {
+          const block = `[FAQ ${item.num}]\nPertanyaan / Topik: ${item.q || '-'}\nPanduan Jawaban: ${item.a || '-'}`;
+          if (charCount + block.length > 24000 && blocks.length >= 5) break;
+          blocks.push(block);
+          charCount += block.length + 2;
+        }
+        faqSection = `Daftar Panduan FAQ Toko (Total ${normalizedFaqs.length} FAQ):\n${blocks.join('\n\n')}`;
+      } else if (aiSettings.storeKnowledge) {
+        faqSection = `Panduan Toko:\n${String(aiSettings.storeKnowledge).slice(0, 2000)}`;
+      }
 
       const systemInstruction = [
         `Anda adalah ${String(aiSettings.shopPersona || 'Admin Toko').slice(0, 120)}, asisten layanan pelanggan toko marketplace Shopee.`,
-        toneInstruction,
-        'Jawab berdasarkan info toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar info toko.',
-        aiSettings.storeKnowledge ? `Info Toko & FAQ:\n${String(aiSettings.storeKnowledge).slice(0, 2000)}` : '',
+        `Gaya Bahasa Balasan yang Wajib Diikuti:\n${toneInstruction}`,
+        normalizedFaqs.length > 0
+          ? 'Tugas Utama Pencocokan FAQ: Analisis pertanyaan pembeli, cocokkan dengan FAQ 1..N di bawah, lalu jawab dengan mengikuti Panduan Jawaban dari FAQ yang paling relevan dan terapkan Gaya Bahasa Balasan di atas. Jika tidak ada FAQ yang cocok, jawab dengan sopan berdasarkan konteks pesanan atau katalog jika tersedia, tanpa mengarang nomor resi atau kebijakan di luar panduan.'
+          : 'Jawab berdasarkan panduan toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar panduan toko.',
+        faqSection,
         catalogSummary ? `Ringkasan Katalog Produk:\n${catalogSummary}` : '',
         orderContext ? `Konteks Pesanan Pembeli:\n${JSON.stringify(orderContext).slice(0, 800)}` : '',
         matchedKeywords.length > 0
@@ -2298,19 +2476,27 @@ export default {
           : '',
       ].filter(Boolean).join('\n\n');
 
-      const callGemini = async (modelName, withThinkingLow = false, timeoutMs = 11000) => {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+      const userPrompt = `Nama Pembeli: ${buyerName}\nPesan Pembeli: ${buyerMessage.slice(0, 1000)}`;
+
+      const callGeminiInteraction = async (modelName, thinkingLevel = null, apiVer = 'v1', timeoutMs = 11000) => {
+        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/interactions`;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const payload = {
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: 'user', parts: [{ text: `Nama Pembeli: ${buyerName}\nPesan Pembeli: ${buyerMessage.slice(0, 1000)}` }] }],
-            ...(withThinkingLow ? { generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } } } : {}),
+            model: modelName,
+            input: userPrompt,
+            system_instruction: systemInstruction,
+            store: false,
+            ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
           };
           const resp = await fetch(endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': String(env.GEMINI_API_KEY).trim(),
+              'User-Agent': 'aistudio-build',
+            },
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
@@ -2321,36 +2507,76 @@ export default {
         }
       };
 
+      const extractInteractionText = (parsed) => {
+        if (!parsed || typeof parsed !== 'object') return '';
+        if (typeof parsed.output_text === 'string' && parsed.output_text.trim()) {
+          return parsed.output_text.trim();
+        }
+        if (Array.isArray(parsed.outputs)) {
+          const txt = parsed.outputs
+            .filter((o) => o && typeof o.text === 'string' && o.type !== 'thought')
+            .map((o) => o.text)
+            .join('')
+            .trim();
+          if (txt) return txt;
+        }
+        if (Array.isArray(parsed.steps)) {
+          const txt = parsed.steps
+            .filter((s) => s?.type === 'model_output')
+            .flatMap((s) => s.content || [])
+            .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+            .map((c) => c.text)
+            .join('')
+            .trim();
+          if (txt) return txt;
+        }
+        if (Array.isArray(parsed.candidates)) {
+          return (
+            parsed.candidates[0]?.content?.parts
+              ?.filter((p) => !p?.thought && typeof p?.text === 'string')
+              .map((p) => p.text)
+              .join('') || ''
+          ).trim();
+        }
+        return '';
+      };
+
       try {
         let usedModel = 'gemini-4-hydrogen';
         let result;
         try {
-          result = await callGemini(usedModel, true, 10000);
-          if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
-            result = await callGemini(usedModel, false, 10000);
+          result = await callGeminiInteraction(usedModel, 'low', 'v1', 10000);
+          if (!result.resp.ok && result.resp.status === 404) {
+            result = await callGeminiInteraction(usedModel, 'low', 'v1beta', 10000);
           }
-          if (!result.resp.ok && (result.resp.status === 404 || /not found|unsupported/i.test(result.rawText || ''))) {
-            usedModel = 'gemini-2.5-flash';
-            result = await callGemini(usedModel, false, 12000);
+          if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
+            result = await callGeminiInteraction(usedModel, null, 'v1', 10000);
+          }
+          if (!result.resp.ok && /not found|unsupported|no longer available|not available|404/i.test(result.rawText || String(result.resp.status))) {
+            usedModel = 'gemini-3.5-flash-lite';
+            result = await callGeminiInteraction(usedModel, 'minimal', 'v1', 12000);
+            if (!result.resp.ok && result.resp.status === 404) {
+              result = await callGeminiInteraction(usedModel, 'minimal', 'v1beta', 12000);
+            }
+            if (!result.resp.ok && result.resp.status === 400 && /thinking|generation_config/i.test(result.rawText || '')) {
+              result = await callGeminiInteraction(usedModel, null, 'v1', 12000);
+            }
           }
         } catch (primaryErr) {
           if (primaryErr?.name === 'AbortError' || /abort|timeout/i.test(String(primaryErr?.message || ''))) {
-            usedModel = 'gemini-2.5-flash';
-            result = await callGemini(usedModel, false, 12000);
+            usedModel = 'gemini-3.5-flash-lite';
+            result = await callGeminiInteraction(usedModel, 'minimal', 'v1', 12000);
           } else {
             throw primaryErr;
           }
         }
         if (!result.resp.ok) {
-          const errMsg = result.parsed?.error?.message || result.rawText?.slice(0, 200) || `Gemini HTTP ${result.resp.status}`;
+          const errMsg = result.parsed?.error?.message || result.rawText?.slice(0, 220) || `Gemini HTTP ${result.resp.status}`;
           return jsonResponse({ error: errMsg }, result.resp.status || 502);
         }
-        const replyText = result.parsed?.candidates?.[0]?.content?.parts
-          ?.filter((p) => !p?.thought && typeof p?.text === 'string')
-          .map((p) => p.text)
-          .join('') || result.parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const replyText = extractInteractionText(result.parsed);
         return jsonResponse({
-          reply: replyText.trim(),
+          reply: replyText,
           escalateToAdmin: matchedKeywords.length > 0,
           matchedKeywords,
           autoSendEligible: Boolean(aiSettings.enabled) && aiSettings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,

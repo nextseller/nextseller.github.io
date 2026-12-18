@@ -1,8 +1,8 @@
 :root {
-  --erp-purple: #5850EC;
-  --erp-purple-hover: #4C44DB;
-  --erp-purple-soft: #EEF2FF;
-  --erp-purple-border: #C7D2FE;
+  --erp-purple: #4934b2;
+  --erp-purple-hover: #3B2896;
+  --erp-purple-soft: #F3F0FF;
+  --erp-purple-border: #D4C8FA;
   --bg-page: #F4F5F7;
   --bg-card: #FFFFFF;
   --bg-header-row: #F7F8FA;
@@ -12,7 +12,7 @@
   --text-main: #111827;
   --text-secondary: #4B5563;
   --text-muted: #6B7280;
-  --link-blue: #2563EB;
+  --link-blue: #4934b2;
   --success: #16A34A;
   --success-bg: #F0FDF4;
   --warning-bg: #FFFBEB;
@@ -724,11 +724,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   font-size: 12px;
   background: #FFFFFF;
 }
-.order-body-row:hover td { background: #F5F7FF; }
+.order-body-row:hover td { background: #F7F5FF; }
 .order-body-row:hover td.col-sticky-cb,
 .order-body-row:hover td.col-sticky-item,
 .order-body-row:hover td.col-sticky-print,
-.order-body-row:hover td.col-sticky-op { background: #F5F7FF; }
+.order-body-row:hover td.col-sticky-op { background: #F7F5FF; }
 
 .item-line {
   display: flex;
@@ -1047,7 +1047,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   font-weight: 600;
 }
 .integration-hero-card {
-  background: linear-gradient(135deg, #EEF2FF 0%, #FFFFFF 70%);
+  background: linear-gradient(135deg, #F3F0FF 0%, #FFFFFF 70%);
   border: 1px solid var(--erp-purple-border);
   border-radius: 6px;
   padding: 16px 18px;
@@ -1102,7 +1102,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   position: relative;
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
-.mkt-tile:hover { border-color: var(--erp-purple); background: #FAFAFF; }
+.mkt-tile:hover { border-color: var(--erp-purple); background: #F9F7FF; }
 .mkt-tile.active {
   border-color: var(--erp-purple);
   background: var(--erp-purple-soft);
@@ -1165,7 +1165,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .home-status-tile:hover {
   border-color: var(--erp-purple);
-  background: #FAFAFF;
+  background: #F9F7FF;
 }
 
 @media (max-width: 960px) {
@@ -1188,7 +1188,7 @@ body.modal-open {
   left: 0;
   right: 0;
   height: 3px;
-  background: rgba(88, 80, 236, 0.15);
+  background: rgba(73, 52, 178, 0.16);
   z-index: 9999;
   overflow: hidden;
   opacity: 0;
@@ -1205,7 +1205,7 @@ body.modal-open {
   left: -40%;
   width: 40%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, var(--erp-purple), #818CF8, var(--erp-purple), transparent);
+  background: linear-gradient(90deg, transparent, var(--erp-purple), #7C66DC, var(--erp-purple), transparent);
   animation: erpLoadingSlide 1.05s infinite ease-in-out;
 }
 @keyframes erpLoadingSlide {
@@ -1387,7 +1387,7 @@ button.is-loading {
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: #E0E7FF;
+  background: #E9E3FC;
   color: var(--erp-purple);
   font-weight: 700;
   font-size: 13px;
@@ -1427,14 +1427,14 @@ button.is-loading {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #F8FAFC;
+  background: #F1F5F9;
 }
 .chat-bubble-row {
   display: flex;
   flex-direction: column;
   max-width: 78%;
 }
-.chat-bubble-row.buyer { align-self: flex-start; }
+.chat-bubble-row.buyer { align-self: flex-start; align-items: flex-start; }
 .chat-bubble-row.seller { align-self: flex-end; align-items: flex-end; }
 .chat-bubble {
   padding: 9px 12px;
@@ -1446,12 +1446,13 @@ button.is-loading {
 }
 .chat-bubble-row.buyer .chat-bubble {
   background: #FFFFFF;
-  border: 1px solid var(--border);
+  border: 1px solid #CBD5E1;
   color: var(--text-main);
   border-top-left-radius: 2px;
 }
 .chat-bubble-row.seller .chat-bubble {
   background: var(--erp-purple);
+  border: 1px solid var(--erp-purple);
   color: #FFFFFF;
   border-top-right-radius: 2px;
 }
@@ -1547,3 +1548,33 @@ button.is-loading {
   border-radius: 999px;
 }
 
+.ai-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-faq-item {
+  background: #F9FAFB;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-faq-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-faq-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--erp-purple);
+}
+.ai-faq-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

@@ -140,11 +140,22 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && data.enabled is bool
         && data.autoSendMode is string && data.autoSendMode in ['auto_send', 'draft_only']
-        && data.tone is string && data.tone in ['ramah_sopan', 'cepat_ringkas', 'persuasif_promo']
+        && data.tone is string && data.tone.size() <= 600
         && data.shopPersona is string && data.shopPersona.size() >= 1 && data.shopPersona.size() <= 200
         && data.storeKnowledge is string && data.storeKnowledge.size() <= 2000
         && data.handoffKeywords is string && data.handoffKeywords.size() <= 300
         && data.replyDelaySeconds is int && data.replyDelaySeconds >= 0 && data.replyDelaySeconds <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiChatFaq(data) {
+      return data.keys().hasAll(['ownerId', 'orderIndex', 'question', 'answer', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'orderIndex', 'question', 'answer', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.orderIndex is int && data.orderIndex >= 1 && data.orderIndex <= 10000
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 500
+        && data.answer is string && data.answer.size() >= 1 && data.answer.size() <= 2000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -167,7 +178,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && !(existing().status in ['completed', 'voided'])
-        && !(existing().status == 'cancel' && existing().cancelPending == false)
+        && !(existing().status == 'cancel' && existing().cancelPending == false && !(incoming().status == 'cancel' && incoming().cancelPending == true))
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'cancelPending', 'shippingMethod', 'pickupSlot', 'pickupAddress',
@@ -265,6 +276,47 @@ service cloud.firestore {
           'storeKnowledge', 'handoffKeywords', 'replyDelaySeconds', 'updatedAt'
         ]);
       allow delete: if false;
+
+      match /faqs/{faqId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(faqId)
+          && userId == request.auth.uid
+          && exists(/databases/$(database)/documents/aiChatSettings/$(userId))
+          && get(/databases/$(database)/documents/aiChatSettings/$(userId)).data.ownerId == request.auth.uid
+          && (resource == null || isOwner(existing().ownerId));
+        allow list: if isSignedIn()
+          && userId == request.auth.uid
+          && existing().ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(faqId)
+          && userId == request.auth.uid
+          && isValidAiChatFaq(incoming())
+          && exists(/databases/$(database)/documents/aiChatSettings/$(userId))
+          && get(/databases/$(database)/documents/aiChatSettings/$(userId)).data.ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(faqId)
+          && userId == request.auth.uid
+          && isValidAiChatFaq(incoming())
+          && exists(/databases/$(database)/documents/aiChatSettings/$(userId))
+          && get(/databases/$(database)/documents/aiChatSettings/$(userId)).data.ownerId == request.auth.uid
+          && isOwner(existing().ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'question', 'answer', 'updatedAt']);
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(faqId)
+          && userId == request.auth.uid
+          && exists(/databases/$(database)/documents/aiChatSettings/$(userId))
+          && get(/databases/$(database)/documents/aiChatSettings/$(userId)).data.ownerId == request.auth.uid
+          && isOwner(existing().ownerId);
+      }
     }
   }
 }

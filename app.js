@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
-import { getFirestore, collection, deleteDoc, doc, getDoc, getDocFromServer, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+import { getFirestore, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
 const LEGACY_FICTIONAL_SKUS = new Set(['PUSH-TEST']);
 
@@ -152,11 +152,12 @@ function defaultState() {
     aiChat: {
       enabled: true,
       autoSendMode: 'auto_send',
-      tone: 'ramah_sopan',
+      tone: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
       replyDelaySeconds: '',
       shopPersona: '',
       handoffKeywords: '',
-      storeKnowledge: ''
+      storeKnowledge: '',
+      faqs: [{ id: 'faq_1', question: '', answer: '' }]
     },
     shopeeConfig: {
       cfWorkerUrl: '',
@@ -327,6 +328,7 @@ function loadLocalState(uid = currentUser?.uid) {
       : [];
     const cleanStores = Array.isArray(parsed.authorizedStores) ? parsed.authorizedStores : [];
     const parsedAutomation = (parsed.automation && typeof parsed.automation === 'object') ? parsed.automation : {};
+    const parsedAiChat = (parsed.aiChat && typeof parsed.aiChat === 'object') ? parsed.aiChat : {};
     return {
       ...base,
       ...parsed,
@@ -337,6 +339,12 @@ function loadLocalState(uid = currentUser?.uid) {
         ...base.automation,
         ...parsedAutomation,
         summaryTemplate: normalizeSummaryTemplate(parsedAutomation.summaryTemplate)
+      },
+      aiChat: {
+        ...base.aiChat,
+        ...parsedAiChat,
+        tone: normalizeAiToneDescription(parsedAiChat.tone),
+        faqs: normalizeAiFaqs(parsedAiChat.faqs, parsedAiChat.storeKnowledge)
       },
       shopeeConfig: {
         cfWorkerUrl: localStorage.getItem(`nextseller_cf_worker_url_${uid}`)
@@ -707,12 +715,14 @@ async function initFirebase() {
     db = getFirestore(firebaseApp, cfg.firestoreDatabaseId);
     googleProvider = new GoogleAuthProvider();
     firebaseReady = true;
+    testFirestoreConnection();
 
     onAuthStateChanged(auth, async (user) => {
       authReady = true;
       stopWorkerAutoSync();
       if (unsubOrders) { unsubOrders(); unsubOrders = null; }
       firestoreDocsCache.clear();
+      pendingSyncOverrides.clear();
       selectedOrderIds.clear();
       clearLegacyGlobalStorage();
       currentUser = user;
@@ -869,7 +879,82 @@ async function handleLoginClick() {
   }
 }
 
+const LEGACY_AI_TONE_DESCRIPTIONS = {
+  ramah_sopan: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
+  cepat_ringkas: 'Gunakan bahasa Indonesia yang singkat, jelas, langsung ke inti jawaban, maksimal 2-3 kalimat.',
+  persuasif_promo: 'Gunakan bahasa Indonesia yang antusias, ramah, dan tawarkan rekomendasi checkout hari ini.'
+};
+
+function normalizeAiToneDescription(rawTone) {
+  const clean = String(rawTone || '').trim();
+  if (!clean) return LEGACY_AI_TONE_DESCRIPTIONS.ramah_sopan;
+  return LEGACY_AI_TONE_DESCRIPTIONS[clean] || clean;
+}
+
+function normalizeAiFaqs(faqsRaw, legacyStoreKnowledge = '') {
+  const out = [];
+  if (Array.isArray(faqsRaw)) {
+    faqsRaw.forEach((f, idx) => {
+      if (!f || typeof f !== 'object') return;
+      const cleanId = String(f.id || `faq_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `faq_${idx + 1}`;
+      out.push({
+        id: cleanId,
+        question: String(f.question || '').slice(0, 500),
+        answer: String(f.answer || '').slice(0, 2000)
+      });
+    });
+  }
+  const cleanLegacy = String(legacyStoreKnowledge || '').trim();
+  if (out.length === 0 && cleanLegacy) {
+    out.push({
+      id: 'faq_1',
+      question: 'Pertanyaan Umum Toko & Produk',
+      answer: cleanLegacy.slice(0, 2000)
+    });
+  }
+  if (out.length === 0) {
+    out.push({ id: 'faq_1', question: '', answer: '' });
+  }
+  return out;
+}
+
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write'
+};
+
+function reportFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth?.currentUser?.uid || null,
+      email: auth?.currentUser?.email || null,
+      emailVerified: auth?.currentUser?.emailVerified ?? null
+    },
+    operationType,
+    path
+  };
+  console.warn('Firestore Error:', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+async function testFirestoreConnection() {
+  if (!db) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
 const firestoreDocsCache = new Map();
+const pendingSyncOverrides = new Map();
 
 function buildFirestoreCreateOrder(order, uid) {
   const cleanSn = String(order.orderSn || order.id || 'ORD001').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -944,7 +1029,11 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
       }
     }
 
-    if (cached.status === 'completed' || cached.status === 'voided' || (cached.status === 'cancel' && !cached.cancelPending)) {
+    if (
+      cached.status === 'completed' ||
+      cached.status === 'voided' ||
+      (cached.status === 'cancel' && !cached.cancelPending && !(order.status === 'cancel' && order.cancelPending))
+    ) {
       return;
     }
 
@@ -978,22 +1067,23 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
     }
     firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
   } catch (err) {
-    console.warn('Firestore order write warning:', err.message);
+    reportFirestoreError(err, OperationType.WRITE, `orders/${safeId}`);
   }
 }
 
 async function persistAiSettingsToFirestore() {
   if (!currentUser || !db) return;
   try {
-    const ref = doc(db, 'aiChatSettings', currentUser.uid);
+    const uid = currentUser.uid;
+    const ref = doc(db, 'aiChatSettings', uid);
     let snap = null;
     try { snap = await getDoc(ref); } catch {}
     const payload = {
       enabled: Boolean(state.aiChat.enabled),
       autoSendMode: ['auto_send', 'draft_only'].includes(state.aiChat.autoSendMode) ? state.aiChat.autoSendMode : 'auto_send',
-      tone: ['ramah_sopan', 'cepat_ringkas', 'persuasif_promo'].includes(state.aiChat.tone) ? state.aiChat.tone : 'ramah_sopan',
+      tone: String(state.aiChat.tone || '').trim().slice(0, 600),
       shopPersona: String(state.aiChat.shopPersona || '').trim().slice(0, 200) || 'Toko',
-      storeKnowledge: String(state.aiChat.storeKnowledge || '').slice(0, 2000),
+      storeKnowledge: '',
       handoffKeywords: String(state.aiChat.handoffKeywords || '').slice(0, 300),
       replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 0)))),
       updatedAt: serverTimestamp()
@@ -1002,14 +1092,82 @@ async function persistAiSettingsToFirestore() {
       await updateDoc(ref, payload);
     } else {
       try {
-        await setDoc(ref, { ownerId: currentUser.uid, ...payload, createdAt: serverTimestamp() });
+        await setDoc(ref, { ownerId: uid, ...payload, createdAt: serverTimestamp() });
       } catch (createErr) {
         if (!snap) await updateDoc(ref, payload);
         else throw createErr;
       }
     }
+
+    const faqsColRef = collection(db, 'aiChatSettings', uid, 'faqs');
+    let existingDocs = [];
+    try {
+      const existingSnap = await getDocs(query(faqsColRef, where('ownerId', '==', uid), limit(500)));
+      existingDocs = existingSnap.docs;
+    } catch (listErr) {
+      reportFirestoreError(listErr, OperationType.LIST, `aiChatSettings/${uid}/faqs`);
+    }
+    const existingIds = new Map(existingDocs.map(d => [d.id, d.data()]));
+
+    const validFaqs = normalizeAiFaqs(state.aiChat.faqs)
+      .map(f => ({
+        question: String(f.question || '').trim().slice(0, 500),
+        answer: String(f.answer || '').trim().slice(0, 2000)
+      }))
+      .filter(f => f.question || f.answer)
+      .map((f, idx) => ({
+        id: `faq_${idx + 1}`,
+        orderIndex: idx + 1,
+        question: f.question || `Topik FAQ ${idx + 1}`,
+        answer: f.answer || '-'
+      }));
+
+    const keptIds = new Set(validFaqs.map(f => f.id));
+    const ops = [];
+    for (const f of validFaqs) {
+      const fRef = doc(db, 'aiChatSettings', uid, 'faqs', f.id);
+      if (existingIds.has(f.id)) {
+        ops.push({
+          type: 'update',
+          ref: fRef,
+          data: {
+            orderIndex: f.orderIndex,
+            question: f.question,
+            answer: f.answer,
+            updatedAt: serverTimestamp()
+          }
+        });
+      } else {
+        ops.push({
+          type: 'set',
+          ref: fRef,
+          data: {
+            ownerId: uid,
+            orderIndex: f.orderIndex,
+            question: f.question,
+            answer: f.answer,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          }
+        });
+      }
+    }
+    for (const oldDoc of existingDocs) {
+      if (!keptIds.has(oldDoc.id)) {
+        ops.push({ type: 'delete', ref: doc(db, 'aiChatSettings', uid, 'faqs', oldDoc.id) });
+      }
+    }
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + 400)) {
+        if (op.type === 'set') batch.set(op.ref, op.data);
+        else if (op.type === 'update') batch.update(op.ref, op.data);
+        else if (op.type === 'delete') batch.delete(op.ref);
+      }
+      await batch.commit();
+    }
   } catch (err) {
-    console.warn('AI settings Firestore save warning:', err.message);
+    reportFirestoreError(err, OperationType.WRITE, `aiChatSettings/${currentUser?.uid || ''}`);
   }
 }
 
@@ -1114,11 +1272,26 @@ async function attachFirestoreSync(user) {
       const toPickupSet = getToPickupOverrideSet(user.uid);
       const snVal = data.orderSn || d.id;
       const remoteStatus = data.status || 'in_process';
-      const resolvedSnapshotStatus = (remoteStatus === 'in_process' && (toPickupSet.has(snVal) || prev?.status === 'to_pickup'))
+      let resolvedSnapshotStatus = (remoteStatus === 'in_process' && (toPickupSet.has(snVal) || prev?.status === 'to_pickup'))
         ? 'to_pickup'
         : remoteStatus;
+      let resolvedCancelPending = Boolean(data.cancelPending);
+      let resolvedTracking = data.trackingNumber || '';
+      let resolvedMethod = data.shippingMethod || '';
       if (remoteStatus !== 'in_process' && remoteStatus !== 'to_pickup') {
         setToPickupOverride(snVal, false, user.uid);
+      }
+
+      const ov = pendingSyncOverrides.get(d.id);
+      if (ov) {
+        if (ov.expiresAt > Date.now() && (ov.status !== resolvedSnapshotStatus || Boolean(ov.cancelPending) !== resolvedCancelPending)) {
+          resolvedSnapshotStatus = ov.status;
+          resolvedCancelPending = Boolean(ov.cancelPending);
+          if (ov.trackingNumber) resolvedTracking = ov.trackingNumber;
+          if (ov.shippingMethod) resolvedMethod = ov.shippingMethod;
+        } else {
+          pendingSyncOverrides.delete(d.id);
+        }
       }
 
       remoteOrders.push({
@@ -1131,15 +1304,16 @@ async function attachFirestoreSync(user) {
         marketplace: data.channel || 'Shopee',
         storeName: prev?.storeName && !isPlaceholderShopName(prev.storeName, shopIdMatch) ? prev.storeName : storeLabel,
         status: resolvedSnapshotStatus,
-        cancelPending: Boolean(data.cancelPending),
+        shopeeOrderStatus: prev?.shopeeOrderStatus || '',
+        cancelPending: resolvedCancelPending,
         buyerUsername: data.buyerName || '',
         recipientMasked: prev?.recipientMasked || data.buyerName || '',
         province: prev?.province || 'Indonesia',
         country: 'Indonesia',
         address: data.buyerAddress || '',
         courier: data.courier || 'Shopee-ID-SPX',
-        shippingMethod: data.shippingMethod || '',
-        trackingNumber: data.trackingNumber || '',
+        shippingMethod: resolvedMethod,
+        trackingNumber: resolvedTracking,
         paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
         warehouse: prev?.warehouse || 'Default Warehouse',
         labelPrinted: decodedFlags.labelPrinted,
@@ -1180,7 +1354,7 @@ async function attachFirestoreSync(user) {
     renderIntegrationPage();
     renderAll();
   }, (err) => {
-    console.warn('Firestore orders listener warning:', err?.message || err);
+    reportFirestoreError(err, OperationType.LIST, 'orders');
   });
 
   const readFreshDoc = async (ref) => {
@@ -1192,12 +1366,27 @@ async function attachFirestoreSync(user) {
   };
 
   try {
-    const [aiSnap, autoSnap] = await Promise.all([
+    const [aiSnap, faqSnap, autoSnap] = await Promise.all([
       readFreshDoc(doc(db, 'aiChatSettings', user.uid)),
+      getDocs(query(collection(db, 'aiChatSettings', user.uid, 'faqs'), where('ownerId', '==', user.uid), limit(500))).catch(() => null),
       readFreshDoc(doc(db, 'automationSettings', user.uid))
     ]);
+    const remoteFaqs = faqSnap
+      ? faqSnap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => Number(a.orderIndex || 0) - Number(b.orderIndex || 0))
+      : [];
     if (aiSnap.exists()) {
-      state.aiChat = { ...state.aiChat, ...aiSnap.data() };
+      const aiData = aiSnap.data();
+      state.aiChat = {
+        ...state.aiChat,
+        ...aiData,
+        tone: normalizeAiToneDescription(aiData.tone),
+        faqs: normalizeAiFaqs(remoteFaqs.length ? remoteFaqs : state.aiChat.faqs, aiData.storeKnowledge)
+      };
+      fillAiSettingsForm();
+    } else if (remoteFaqs.length > 0) {
+      state.aiChat.faqs = normalizeAiFaqs(remoteFaqs);
       fillAiSettingsForm();
     }
     if (autoSnap.exists()) {
@@ -2229,7 +2418,7 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
     cursorX += c.mmW;
   }
 
-  const hdrFill = tpl.headerBg === 'purple' ? [108, 71, 255] : (tpl.headerBg === 'dark' ? [17, 24, 39] : [243, 244, 246]);
+  const hdrFill = tpl.headerBg === 'purple' ? [73, 52, 178] : (tpl.headerBg === 'dark' ? [17, 24, 39] : [243, 244, 246]);
   const hdrTxt = tpl.headerBg === 'light' ? [17, 24, 39] : [255, 255, 255];
 
   let y = margin + 4;
@@ -3123,8 +3312,11 @@ async function syncFromCloudflareWorker(silent = false) {
     if (forceFullSync) {
       const activeToVerify = (state.orders || []).filter(o =>
         String(o.id || '').startsWith('shopee_') &&
-        ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'retur'].includes(o.status) &&
-        o.orderSn
+        o.orderSn &&
+        (
+          ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'retur'].includes(o.status) ||
+          (o.status === 'cancel' && (o.cancelPending || Number(o.createdTs || 0) >= (Date.now() - 15 * 86400 * 1000)))
+        )
       );
       for (const o of activeToVerify) {
         const sid = String(o.shopId || targetShopId || '').trim();
@@ -3199,7 +3391,9 @@ async function syncFromCloudflareWorker(silent = false) {
         ? sname
         : (matchedStore && !isPlaceholderShopName(matchedStore.shop_name, sid) ? matchedStore.shop_name : '');
 
-      let status = SHOPEE_STATUS_MAP[ord.order_status] || 'in_process';
+      const rawShopeeStatus = cleanText(ord.order_status || '').toUpperCase();
+      const isInCancel = rawShopeeStatus === 'IN_CANCEL' || Boolean(ord.in_cancel);
+      let status = SHOPEE_STATUS_MAP[rawShopeeStatus] || 'in_process';
       const retStatus = cleanText(ord.return_status || '').toUpperCase();
       if (retStatus && retStatus !== 'CANCELLED') status = 'retur';
       const retNote = ord.return_sn || ord.return_reason
@@ -3246,7 +3440,8 @@ async function syncFromCloudflareWorker(silent = false) {
         marketplace: 'Shopee',
         storeName: resolvedShopTitle ? `Shopee: ${resolvedShopTitle}` : `Shopee: Shop #${sid}`,
         status,
-        cancelPending: ord.order_status === 'IN_CANCEL',
+        shopeeOrderStatus: rawShopeeStatus,
+        cancelPending: isInCancel,
         buyerUsername: cleanText(ord.buyer_username || ''),
         recipientMasked: cleanText(addr.name || ord.buyer_username || ''),
         province: cleanText(addr.state || addr.city || 'Indonesia'),
@@ -3351,6 +3546,15 @@ async function syncFromCloudflareWorker(silent = false) {
         state.orders[idx] = target;
         if (changed) updatedCount++;
         const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        if (firestoreChanged) {
+          pendingSyncOverrides.set(docSafeId, {
+            status: target.status,
+            cancelPending: Boolean(target.cancelPending),
+            trackingNumber: target.trackingNumber || '',
+            shippingMethod: target.shippingMethod || '',
+            expiresAt: Date.now() + 20000
+          });
+        }
         if (firestoreChanged || !firestoreDocsCache.has(docSafeId)) {
           toPersist.push(target);
         }
@@ -3359,6 +3563,13 @@ async function syncFromCloudflareWorker(silent = false) {
         addedCount++;
         changed = true;
         const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        pendingSyncOverrides.set(docSafeId, {
+          status: target.status,
+          cancelPending: Boolean(target.cancelPending),
+          trackingNumber: target.trackingNumber || '',
+          shippingMethod: target.shippingMethod || '',
+          expiresAt: Date.now() + 20000
+        });
         if (!firestoreDocsCache.has(docSafeId)) {
           toPersist.push(target);
         }
@@ -4254,7 +4465,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
   const groups = aggregateSummaryGroups(sampleOrders, tpl);
   const totalSku = groups.reduce((s, g) => s + g.rows.length, 0);
   const totalItems = groups.reduce((s, g) => s + g.totalItems, 0);
-  const hdrBgCss = tpl.headerBg === 'purple' ? '#5850EC' : (tpl.headerBg === 'dark' ? '#111827' : '#F1F5F9');
+  const hdrBgCss = tpl.headerBg === 'purple' ? '#4934b2' : (tpl.headerBg === 'dark' ? '#111827' : '#F1F5F9');
   const hdrColorCss = tpl.headerBg === 'light' ? '#111827' : '#FFFFFF';
   const maxPaperWidth = tpl.paperSize === '100x150' ? '340px' : (tpl.orientation === 'landscape' ? '100%' : '540px');
 
@@ -4441,6 +4652,24 @@ function updateChatUnreadBadge(allConvs) {
   }
 }
 
+function isSellerChatMessage(m, conv) {
+  if (!m || typeof m !== 'object') return false;
+  if (Boolean(m.isSeller) || String(m.source_type || '').toLowerCase() === 'seller') return true;
+  const fromId = String(m.from_id || '').trim();
+  const toId = String(m.to_id || '').trim();
+  const fromShopId = String(m.from_shop_id || '').trim();
+  const convShopId = String(conv?.shop_id || '').trim();
+  const buyerId = String(conv?.to_id || '').trim();
+  if (convShopId && fromShopId && Number(fromShopId) > 0 && fromShopId === convShopId) return true;
+  if (convShopId && fromId && fromId === convShopId) return true;
+  if (buyerId && Number(buyerId) > 0) {
+    if (fromId === buyerId) return false;
+    if (toId === buyerId && fromId && fromId !== buyerId) return true;
+    if (fromId && Number(fromId) > 0 && fromId !== buyerId) return true;
+  }
+  return false;
+}
+
 function renderChatMessagesHtml(conv) {
   if (!conv) return `<div class="empty-state-box">Pilih percakapan pembeli untuk melihat riwayat pesan.</div>`;
   const msgs = chatState.messagesByConv[conv.convKey] || [];
@@ -4475,13 +4704,13 @@ function renderChatMessagesHtml(conv) {
       ? `<div class="chat-date-divider"><span>${escHtml(curDateLbl)}</span></div>`
       : '';
     if (curDateLbl) lastDateLbl = curDateLbl;
-    const isSeller = String(m.from_id || '') === String(conv.shop_id || '') || Boolean(m.isSeller) || (m.source_type === 'seller');
+    const isSeller = isSellerChatMessage(m, conv);
     const txt = m.content?.text || m.text || (m.message_type ? `[${m.message_type}]` : '[Pesan]');
     return `
       ${dividerHtml}
       <div class="chat-bubble-row ${isSeller ? 'seller' : 'buyer'}">
         <div class="chat-bubble">${escHtml(txt)}</div>
-        <div class="chat-bubble-meta">${isSeller ? 'Penjual' : escHtml(conv.to_name || 'Pembeli')} · ${escHtml(fmtChatTs(tsVal))}</div>
+        <div class="chat-bubble-meta">${isSeller ? 'Toko Anda' : escHtml(conv.to_name || 'Pembeli')} · ${escHtml(fmtChatTs(tsVal))}</div>
       </div>
     `;
   }).join('');
@@ -4594,7 +4823,11 @@ function renderChatWorkspace() {
     hintEl.style.color = a.enabled ? 'var(--success)' : 'var(--text-muted)';
   }
   if (toggleBtn) toggleBtn.textContent = a.enabled ? 'Matikan AI' : 'Aktifkan AI';
-  if (personaEl) personaEl.textContent = `Persona: ${a.shopPersona || 'Admin Toko'} · Gaya: ${a.tone || 'ramah_sopan'}`;
+  if (personaEl) {
+    const tonePreview = normalizeAiToneDescription(a.tone);
+    const faqCount = normalizeAiFaqs(a.faqs, a.storeKnowledge).filter(f => f.question.trim() || f.answer.trim()).length;
+    personaEl.textContent = `Persona: ${a.shopPersona || 'Admin Toko'} · ${faqCount} FAQ · ${tonePreview.slice(0, 48)}${tonePreview.length > 48 ? '...' : ''}`;
+  }
 
   const mListEl = document.getElementById('mobileChatThreadList');
   if (mListEl) {
@@ -4662,6 +4895,7 @@ async function openChatConversation(convKey, isMobile = false) {
     const qp = new URLSearchParams({
       conversation_id: conv.conversation_id,
       shop_id: conv.shop_id || '',
+      to_id: String(conv.to_id || ''),
       page_size: '40'
     });
     const resp = await fetch(`${cfBase}/api/shopee/chat/messages?${qp.toString()}`);
@@ -4765,7 +4999,7 @@ async function draftAiForActiveChat(surface = 'desktop') {
   if (!conv) return showToast('Pilih percakapan pembeli terlebih dahulu.');
 
   const msgs = chatState.messagesByConv[conv.convKey] || [];
-  const lastBuyerMsg = [...msgs].reverse().find(m => !(String(m.from_id || '') === String(conv.shop_id || '') || m.isSeller));
+  const lastBuyerMsg = [...msgs].reverse().find(m => !isSellerChatMessage(m, conv));
   const buyerText = lastBuyerMsg?.content?.text || lastBuyerMsg?.text || conv.latest_message_content?.text || 'Halo kak, apakah stok produk masih tersedia dan kapan dikirim?';
   const matchedOrd = state.orders.find(o => (conv.orderSn && o.orderSn === conv.orderSn) || (o.buyerUsername || '').toLowerCase() === String(conv.to_name || '').toLowerCase());
 
@@ -4997,6 +5231,60 @@ function renderIntegrationPage() {
   });
 }
 
+function readAiFaqsFromDom() {
+  const container = document.getElementById('aiFaqListContainer');
+  if (!container) return normalizeAiFaqs(state.aiChat.faqs, state.aiChat.storeKnowledge);
+  const rows = Array.from(container.querySelectorAll('.ai-faq-item'));
+  if (!rows.length) return [];
+  return rows.map((row, idx) => ({
+    id: row.dataset.faqId || `faq_${idx + 1}`,
+    question: row.querySelector('.ai-faq-question')?.value.slice(0, 500) || '',
+    answer: row.querySelector('.ai-faq-answer')?.value.slice(0, 2000) || ''
+  }));
+}
+
+function renderAiFaqList() {
+  const container = document.getElementById('aiFaqListContainer');
+  if (!container) return;
+  const faqs = normalizeAiFaqs(state.aiChat.faqs, state.aiChat.storeKnowledge);
+  state.aiChat.faqs = faqs;
+  container.innerHTML = faqs.map((faq, idx) => `
+    <div class="ai-faq-item" data-faq-id="${escHtml(faq.id || `faq_${idx + 1}`)}" data-faq-index="${idx}">
+      <div class="ai-faq-item-head">
+        <span class="ai-faq-title">FAQ ${idx + 1}</span>
+        <button type="button" class="btn btn-secondary btn-sm ai-faq-remove-btn" data-faq-remove="${idx}" style="color:var(--danger);border-color:#FECACA;padding:2px 8px;min-height:26px;">Hapus</button>
+      </div>
+      <div class="ai-faq-fields">
+        <input type="text" class="erp-input ai-faq-question" value="${escHtml(faq.question || '')}" placeholder="Pertanyaan / Topik pembeli (misal: Kapan pesanan dikirim?)" />
+        <textarea class="erp-textarea ai-faq-answer" style="min-height:64px;" placeholder="Panduan jawaban AI untuk FAQ ${idx + 1}...">${escHtml(faq.answer || '')}</textarea>
+      </div>
+    </div>
+  `).join('');
+
+  container.querySelectorAll('.ai-faq-item').forEach((row) => {
+    const idx = Number(row.dataset.faqIndex);
+    const qEl = row.querySelector('.ai-faq-question');
+    const aEl = row.querySelector('.ai-faq-answer');
+    const syncRowToState = () => {
+      if (!state.aiChat.faqs[idx]) return;
+      state.aiChat.faqs[idx].question = qEl?.value || '';
+      state.aiChat.faqs[idx].answer = aEl?.value || '';
+    };
+    qEl?.addEventListener('input', syncRowToState);
+    aEl?.addEventListener('input', syncRowToState);
+  });
+
+  container.querySelectorAll('[data-faq-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.faqRemove);
+      const current = readAiFaqsFromDom();
+      current.splice(idx, 1);
+      state.aiChat.faqs = current.length ? current : [{ id: 'faq_1', question: '', answer: '' }];
+      renderAiFaqList();
+    });
+  });
+}
+
 function fillAiSettingsForm() {
   const a = state.aiChat;
   const elEnabled = document.getElementById('aiChatEnabled');
@@ -5004,15 +5292,15 @@ function fillAiSettingsForm() {
   const elMode = document.getElementById('aiAutoSendMode');
   if (elMode) elMode.value = a.autoSendMode || 'auto_send';
   const elTone = document.getElementById('aiTone');
-  if (elTone) elTone.value = a.tone || 'ramah_sopan';
+  if (elTone) elTone.value = normalizeAiToneDescription(a.tone);
   const elDelay = document.getElementById('aiReplyDelay');
   if (elDelay) elDelay.value = (a.replyDelaySeconds === '' || a.replyDelaySeconds === undefined || a.replyDelaySeconds === null) ? '' : String(a.replyDelaySeconds);
   const elPersona = document.getElementById('aiShopPersona');
   if (elPersona) elPersona.value = a.shopPersona || '';
   const elKw = document.getElementById('aiHandoffKeywords');
   if (elKw) elKw.value = a.handoffKeywords || '';
-  const elKnow = document.getElementById('aiStoreKnowledge');
-  if (elKnow) elKnow.value = a.storeKnowledge || '';
+  state.aiChat.faqs = normalizeAiFaqs(a.faqs, a.storeKnowledge);
+  renderAiFaqList();
 
   const statusEl = document.getElementById('aiReplyStatusLine');
   if (statusEl) statusEl.style.display = 'none';
@@ -5783,21 +6071,41 @@ document.querySelectorAll('[data-close-modal]').forEach(btn => {
 });
 
 // AI Chat Panel
+onId('addAiFaqBtn', 'click', () => {
+  const current = readAiFaqsFromDom();
+  const nextNum = current.length + 1;
+  current.push({ id: `faq_${Date.now()}_${nextNum}`, question: '', answer: '' });
+  state.aiChat.faqs = current;
+  renderAiFaqList();
+  const inputs = document.querySelectorAll('#aiFaqListContainer .ai-faq-question');
+  if (inputs.length) inputs[inputs.length - 1].focus();
+});
+
 onId('saveAiChatSettingsBtn', 'click', async () => {
   await withButtonLoading('saveAiChatSettingsBtn', 'Menyimpan...', async () => {
     const delayRaw = document.getElementById('aiReplyDelay')?.value ?? '';
+    const liveFaqs = readAiFaqsFromDom();
+    const cleanedFaqs = liveFaqs
+      .map((f, idx) => ({
+        id: `faq_${idx + 1}`,
+        question: String(f.question || '').trim().slice(0, 500),
+        answer: String(f.answer || '').trim().slice(0, 2000)
+      }))
+      .filter(f => f.question || f.answer);
     state.aiChat = {
       enabled: (document.getElementById('aiChatEnabled')?.value ?? 'true') === 'true',
       autoSendMode: document.getElementById('aiAutoSendMode')?.value || 'auto_send',
-      tone: document.getElementById('aiTone')?.value || 'ramah_sopan',
+      tone: document.getElementById('aiTone')?.value.trim().slice(0, 600) || LEGACY_AI_TONE_DESCRIPTIONS.ramah_sopan,
       replyDelaySeconds: delayRaw === '' ? '' : Number(delayRaw),
       shopPersona: document.getElementById('aiShopPersona')?.value.trim() || '',
       handoffKeywords: document.getElementById('aiHandoffKeywords')?.value.trim() || '',
-      storeKnowledge: document.getElementById('aiStoreKnowledge')?.value.trim() || ''
+      storeKnowledge: '',
+      faqs: cleanedFaqs.length ? cleanedFaqs : [{ id: 'faq_1', question: '', answer: '' }]
     };
     await persistAiSettingsToFirestore();
     saveLocalState();
-    showToast('Pengaturan AI Balas Chat Shopee disimpan.');
+    renderAiFaqList();
+    showToast('Pengaturan AI Balas Chat & FAQ Shopee disimpan.');
   });
 });
 
@@ -5811,14 +6119,20 @@ onId('generateAiReplyBtn', 'click', async () => {
   const ordId = document.getElementById('testOrderContext')?.value || '';
   const ord = ordId ? state.orders.find(o => o.id === ordId) : null;
   const delayRaw = document.getElementById('aiReplyDelay')?.value ?? '';
+  const liveFaqs = readAiFaqsFromDom()
+    .map(f => ({
+      question: String(f.question || '').trim().slice(0, 500),
+      answer: String(f.answer || '').trim().slice(0, 2000)
+    }))
+    .filter(f => f.question || f.answer);
   const aiSettings = {
     enabled: (document.getElementById('aiChatEnabled')?.value ?? 'true') === 'true',
     autoSendMode: document.getElementById('aiAutoSendMode')?.value || 'auto_send',
-    tone: document.getElementById('aiTone')?.value || 'ramah_sopan',
+    tone: document.getElementById('aiTone')?.value.trim().slice(0, 600) || LEGACY_AI_TONE_DESCRIPTIONS.ramah_sopan,
     replyDelaySeconds: delayRaw === '' ? 0 : Number(delayRaw),
     shopPersona: document.getElementById('aiShopPersona')?.value.trim() || '',
     handoffKeywords: document.getElementById('aiHandoffKeywords')?.value.trim() || '',
-    storeKnowledge: document.getElementById('aiStoreKnowledge')?.value.trim() || ''
+    faqs: liveFaqs
   };
 
   if (statusEl) statusEl.style.display = 'none';

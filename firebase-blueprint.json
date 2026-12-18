@@ -110,7 +110,7 @@
         "ownerId": { "type": "string", "maxLength": 128 },
         "enabled": { "type": "boolean" },
         "autoSendMode": { "type": "string", "enum": ["auto_send", "draft_only"] },
-        "tone": { "type": "string", "enum": ["ramah_sopan", "cepat_ringkas", "persuasif_promo"] },
+        "tone": { "type": "string", "maxLength": 600 },
         "shopPersona": { "type": "string", "minLength": 1, "maxLength": 200 },
         "storeKnowledge": { "type": "string", "maxLength": 2000 },
         "handoffKeywords": { "type": "string", "maxLength": 300 },
@@ -122,6 +122,20 @@
         "ownerId", "enabled", "autoSendMode", "tone", "shopPersona",
         "storeKnowledge", "handoffKeywords", "replyDelaySeconds", "createdAt", "updatedAt"
       ]
+    },
+    "AiChatFaq": {
+      "title": "AiChatFaq",
+      "description": "Seller FAQ entry matched by AI when replying to buyer chat messages.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "orderIndex": { "type": "integer" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orderIndex", "question", "answer", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -144,6 +158,10 @@
     "/aiChatSettings/{userId}": {
       "schema": { "$ref": "#/entities/AiChatSettings" },
       "description": "Per-user AI Shopee chat reply configuration keyed by user UID."
+    },
+    "/aiChatSettings/{userId}/faqs/{faqId}": {
+      "schema": { "$ref": "#/entities/AiChatFaq" },
+      "description": "Unlimited ordered FAQ guides belonging to a user's AI chat settings."
     }
   }
 }

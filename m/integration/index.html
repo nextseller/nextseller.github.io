@@ -533,15 +533,11 @@
                           <option value="draft_only">Simpan sebagai Draft</option>
                         </select>
                       </div>
-                      <div class="field-group">
-                        <label class="field-label" for="aiTone">Gaya Bahasa Balasan</label>
-                        <select id="aiTone" class="erp-select">
-                          <option value="ramah_sopan">Ramah &amp; Sopan (Sapaan Kak)</option>
-                          <option value="cepat_ringkas">Cepat &amp; Ringkas</option>
-                          <option value="persuasif_promo">Persuasif &amp; Ajak Checkout</option>
-                        </select>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <label class="field-label" for="aiTone">Gaya Bahasa Balasan (Deskripsi)</label>
+                        <textarea id="aiTone" class="erp-textarea" style="min-height:68px;" placeholder="Jelaskan gaya bahasa AI, misalnya: Gunakan bahasa Indonesia yang ramah, santai tapi sopan, sapa pembeli dengan Kak, jelaskan singkat namun jelas."></textarea>
                       </div>
-                      <div class="field-group">
+                      <div class="field-group" style="grid-column:1 / -1;">
                         <label class="field-label" for="aiReplyDelay">Jeda Balas (Detik)</label>
                         <input type="number" id="aiReplyDelay" class="erp-input" min="0" max="60" value="" placeholder="Masukkan jeda dalam detik" />
                       </div>
@@ -554,8 +550,14 @@
                         <input type="text" id="aiHandoffKeywords" class="erp-input" value="" placeholder="Pisahkan kata kunci dengan koma" />
                       </div>
                       <div class="field-group" style="grid-column:1 / -1;">
-                        <label class="field-label" for="aiStoreKnowledge">Info Toko &amp; FAQ Produk</label>
-                        <textarea id="aiStoreKnowledge" class="erp-textarea" placeholder="Masukkan informasi toko dan FAQ produk"></textarea>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                          <div>
+                            <label class="field-label" style="margin:0;">Daftar FAQ Toko (FAQ 1 s/d Unlimited)</label>
+                            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">AI akan mencocokkan pertanyaan pembeli ke FAQ yang sesuai dan menjawab mengikuti panduan FAQ.</div>
+                          </div>
+                          <button type="button" class="btn btn-secondary btn-sm" id="addAiFaqBtn">+ Tambah FAQ</button>
+                        </div>
+                        <div id="aiFaqListContainer" class="ai-faq-list"></div>
                       </div>
                     </div>
                     <div style="margin-top:12px;display:flex;justify-content:flex-end;">
