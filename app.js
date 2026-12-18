@@ -1700,6 +1700,7 @@ function renderOrdersTable() {
               <button type="button" class="dropdown-item" data-row-act="print-receipt" data-id="${ord.id}">Print Delivery Receipt</button>
               ${(ord.labelPrinted || ord.pickListPrinted || ord.invoicePrinted || ord.receiptPrinted) ? `<button type="button" class="dropdown-item" data-row-act="unmark-print" data-id="${ord.id}">Unmark Status Cetak</button>` : ''}
               <div class="dropdown-sep"></div>
+              ${(ord.status === 'cancel' && ord.cancelPending) ? `<button type="button" class="dropdown-item" data-row-act="accept-cancel" data-id="${ord.id}">Accept Cancel Request</button><button type="button" class="dropdown-item" data-row-act="refuse-cancel" data-id="${ord.id}" style="color:var(--danger);">Refuse Cancel Request</button>` : ''}
               <button type="button" class="dropdown-item" data-row-act="ship" data-id="${ord.id}">${ord.status === 'in_process' ? 'Ship (Move to To Pickup)' : 'Move to Shipped'}</button>
               ${ord.status === 'to_pickup' ? `<button type="button" class="dropdown-item" data-row-act="return-in-process" data-id="${ord.id}">Move to In-Process</button>` : ''}
               <button type="button" class="dropdown-item" data-row-act="toggle-method" data-id="${ord.id}">Ubah Pickup / Dropoff</button>
@@ -1915,26 +1916,59 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
         setToPickupOverride(ord.orderSn || ord.id, false);
         ord.status = 'completed';
         updatedCount++;
-      } else if (action === 'accept-cancel') {
+      } else if (action === 'accept-cancel' || action === 'refuse-cancel') {
         if (!(ord.status === 'cancel' && ord.cancelPending)) {
-          failedErrors.push(`${ord.orderSn}: Pesanan sudah Canceled dari Shopee / bukan Cancel Request.`);
+          failedErrors.push(`${ord.orderSn}: ${action === 'accept-cancel' ? 'Pesanan sudah Canceled dari Shopee / bukan Cancel Request.' : 'Tidak bisa Refuse Request karena pesanan sudah Canceled dari Shopee.'}`);
           continue;
         }
-        setToPickupOverride(ord.orderSn || ord.id, false);
-        ord.status = 'voided';
-        ord.cancelPending = false;
-        updatedCount++;
-        await persistOrderToFirestore(ord, 'cancel');
-        continue;
-      } else if (action === 'refuse-cancel') {
-        if (!(ord.status === 'cancel' && ord.cancelPending)) {
-          failedErrors.push(`${ord.orderSn}: Tidak bisa Refuse Request karena pesanan sudah Canceled dari Shopee.`);
-          continue;
+        const operation = action === 'accept-cancel' ? 'ACCEPT' : 'REJECT';
+        const isRealShopee = String(ord.id || '').startsWith('shopee_') || Boolean(ord.shopId);
+        let newRealStatus = '';
+        if (isRealShopee) {
+          if (!cfBase) {
+            failedErrors.push(`${ord.orderSn}: Hubungkan toko Shopee di Setting > Integrasi terlebih dahulu.`);
+            continue;
+          }
+          const inferredShop = ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig.shopId;
+          try {
+            showToast(`${operation === 'ACCEPT' ? 'Menyetujui' : 'Menolak'} permintaan batal ${ord.orderSn} di Shopee...`);
+            const cResp = await fetch(`${cfBase}/api/shopee/handle-cancellation`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                shopId: inferredShop,
+                orderSn: ord.orderSn,
+                operation
+              })
+            });
+            const cData = await cResp.json().catch(() => ({}));
+            if (cResp.status === 404 || ((cData.service === 'SellerHub Shopee Worker' || cData.service === 'NextSeller Shopee Worker') && cData.ok === undefined)) {
+              failedErrors.push('Worker belum di-deploy ulang dengan versi terbaru (/api/shopee/handle-cancellation belum ada).');
+              continue;
+            }
+            if (!cResp.ok || !cData.ok) {
+              const reason = cData.shopee_response?.message || cData.message || cData.error || `Gagal ${operation} pembatalan di Shopee`;
+              failedErrors.push(`${ord.orderSn}: ${reason}`);
+              continue;
+            }
+            newRealStatus = String(cData.new_order_status || '').toUpperCase();
+          } catch (err) {
+            failedErrors.push(`${ord.orderSn}: ${err.message}`);
+            continue;
+          }
         }
+
         setToPickupOverride(ord.orderSn || ord.id, false);
-        ord.status = 'in_process';
         ord.cancelPending = false;
-        ord.packedTs = ord.packedTs || Date.now();
+        if (operation === 'ACCEPT') {
+          ord.status = 'cancel';
+          ord.shopeeOrderStatus = 'CANCELLED';
+        } else {
+          const mappedBack = SHOPEE_STATUS_MAP[newRealStatus] || 'in_process';
+          ord.status = (mappedBack === 'cancel') ? 'in_process' : mappedBack;
+          ord.shopeeOrderStatus = newRealStatus || 'PROCESSED';
+          if (ord.status === 'in_process') ord.packedTs = ord.packedTs || Date.now();
+        }
         updatedCount++;
         await persistOrderToFirestore(ord, 'cancel');
         continue;
@@ -1980,6 +2014,7 @@ async function handleSingleRowAction(act, id) {
   if (act === 'print-invoice') return printOrders([ord], 'invoice');
   if (act === 'print-receipt') return printOrders([ord], 'receipt');
   if (act === 'unmark-print') return unmarkOrderPrint([ord], 'all');
+  if (act === 'accept-cancel' || act === 'refuse-cancel') return handlePrimaryToolbarAction(act, [ord]);
   beginGlobalLoad();
   try {
     if (act === 'ship') {
@@ -2673,6 +2708,7 @@ function openOrderDetailModal(id) {
   if (footEl) {
     const hasPrintMark = Boolean(ord.labelPrinted || ord.pickListPrinted || ord.invoicePrinted || ord.receiptPrinted);
     footEl.innerHTML = `
+      ${(ord.status === 'cancel' && ord.cancelPending) ? `<button type="button" class="btn btn-primary btn-sm" id="detailAcceptCancelBtn">Accept Request</button><button type="button" class="btn btn-danger btn-sm" id="detailRefuseCancelBtn">Refuse Request</button>` : ''}
       ${ord.status === 'to_pickup' ? `<button type="button" class="btn btn-secondary btn-sm" id="detailReturnInProcBtn">Kembalikan ke In-Process</button>` : ''}
       ${ord.status === 'in_process' ? `<button type="button" class="btn btn-secondary btn-sm" id="detailShipToPickupBtn">Pindah ke To Pickup</button>` : ''}
       <button type="button" class="btn btn-secondary btn-sm" id="detailPrintLabelBtn">Cetak Resi</button>
@@ -2681,6 +2717,14 @@ function openOrderDetailModal(id) {
       ${hasPrintMark ? `<button type="button" class="btn btn-danger btn-sm" id="detailUnmarkPrintBtn">Unmark Cetak</button>` : ''}
       <button type="button" class="btn btn-primary btn-sm" data-close-modal="detailModal">Tutup</button>
     `;
+    footEl.querySelector('#detailAcceptCancelBtn')?.addEventListener('click', async (e) => {
+      await handlePrimaryToolbarAction('accept-cancel', [ord], e.currentTarget);
+      closeModal('detailModal');
+    });
+    footEl.querySelector('#detailRefuseCancelBtn')?.addEventListener('click', async (e) => {
+      await handlePrimaryToolbarAction('refuse-cancel', [ord], e.currentTarget);
+      closeModal('detailModal');
+    });
     footEl.querySelector('#detailReturnInProcBtn')?.addEventListener('click', async () => {
       moveOrderBackToInProcess(ord);
       await persistOrderToFirestore(ord);
@@ -3952,6 +3996,10 @@ function openMobileBulkSheet() {
   if (activeStatus === 'to_pickup') {
     quickActions.push({ id: 'ship', label: `Move to Shipped (${filtered.length})`, cls: 'btn-primary' });
     quickActions.push({ id: 'return-in-process', label: `Move to In-Process (${filtered.length})`, cls: 'btn-secondary' });
+  }
+  if (activeStatus === 'cancel' && cancelTab === 'cancel_request') {
+    quickActions.push({ id: 'accept-cancel', label: `Accept Semua (${filtered.length})`, cls: 'btn-primary' });
+    quickActions.push({ id: 'refuse-cancel', label: `Refuse Semua (${filtered.length})`, cls: 'btn-danger' });
   }
   quickActions.push({ id: 'print-label', label: 'Print Resi PDF', cls: 'btn-secondary' });
   quickActions.push({ id: 'print-picklist', label: 'Print Summary List', cls: 'btn-secondary' });

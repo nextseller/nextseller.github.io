@@ -683,13 +683,76 @@ export default {
           list.unshift(eventRecord);
           if (list.length > 50) list.length = 50;
           await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
-          // Also archive Shopee Seller Chat push events (code 11 / 12 or chat payload)
-          if (Number(payload.code) === 11 || Number(payload.code) === 12 || payload.data?.conversation_id) {
+          // Also archive Shopee Webchat Push events (code 10 = webchat_push, or chat payload)
+          const chatPayload = payload.data?.content && payload.data?.content?.conversation_id
+            ? payload.data.content
+            : (payload.data?.conversation_id ? payload.data : null);
+          if (Number(payload.code) === 10 || Number(payload.code) === 11 || chatPayload) {
             const chatRaw = await env.SHOPEE_KV.get('recent_chat_events');
             const chatList = safeJsonParse(chatRaw, []);
             chatList.unshift(eventRecord);
             if (chatList.length > 40) chatList.length = 40;
             await env.SHOPEE_KV.put('recent_chat_events', JSON.stringify(chatList));
+
+            if (chatPayload && chatPayload.conversation_id) {
+              const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1');
+              const inbox = safeJsonParse(inboxRaw, {});
+              const cShopId = String(chatPayload.shop_id || shopId || '').trim();
+              const convId = String(chatPayload.conversation_id);
+              const convKey = `${cShopId}:${convId}`;
+              const fromShopId = Number(chatPayload.from_shop_id || 0);
+              const isSellerMsg = cShopId && fromShopId > 0 && String(fromShopId) === cShopId;
+              const buyerId = Number(isSellerMsg ? (chatPayload.to_id || 0) : (chatPayload.from_id || 0));
+              const buyerName = String(
+                isSellerMsg
+                  ? (chatPayload.to_user_name || `Pembeli ${buyerId || ''}`)
+                  : (chatPayload.from_user_name || `Pembeli ${buyerId || ''}`)
+              ).trim();
+              const msgTs = Number(chatPayload.created_timestamp || payload.timestamp || Math.floor(Date.now() / 1000));
+              const msgType = String(chatPayload.message_type || 'text');
+              const msgText = chatPayload.content?.text || (msgType !== 'text' ? `[${msgType}]` : '[Pesan Shopee]');
+
+              const existingConv = inbox[convKey] || {
+                conversation_id: convId,
+                shop_id: cShopId,
+                shop_name: cShopId ? `Shopee #${cShopId}` : 'Shopee',
+                to_id: buyerId,
+                to_name: buyerName || 'Pembeli Shopee',
+                unread_count: 0,
+                messages: [],
+              };
+              if (buyerId) existingConv.to_id = buyerId;
+              if (buyerName) existingConv.to_name = buyerName;
+              existingConv.latest_message_type = msgType;
+              existingConv.latest_message_content = { text: msgText };
+              existingConv.last_message_timestamp = msgTs;
+              existingConv.source = 'webchat_push';
+              if (!isSellerMsg) existingConv.unread_count = Number(existingConv.unread_count || 0) + 1;
+
+              const msgs = Array.isArray(existingConv.messages) ? existingConv.messages : [];
+              const newMsg = {
+                message_id: String(chatPayload.message_id || `push_${msgTs}`),
+                from_id: chatPayload.from_id,
+                to_id: chatPayload.to_id,
+                isSeller: isSellerMsg,
+                source_type: isSellerMsg ? 'seller' : 'buyer',
+                message_type: msgType,
+                content: chatPayload.content || { text: msgText },
+                created_timestamp: msgTs,
+              };
+              if (!msgs.some((m) => String(m.message_id) === newMsg.message_id)) {
+                msgs.push(newMsg);
+                if (msgs.length > 40) msgs.splice(0, msgs.length - 40);
+              }
+              existingConv.messages = msgs;
+              inbox[convKey] = existingConv;
+
+              // Keep max 50 most recent conversations in KV
+              const entries = Object.entries(inbox)
+                .sort((a, b) => Number(b[1]?.last_message_timestamp || 0) - Number(a[1]?.last_message_timestamp || 0))
+                .slice(0, 50);
+              await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(Object.fromEntries(entries)));
+            }
           }
         })().catch(() => null);
         if (ctx && typeof ctx.waitUntil === 'function') {
@@ -718,7 +781,7 @@ export default {
       const callbackUrl = String(body.callback_url || `${url.origin}/api/shopee/webhook`).trim();
       const pushOn = Array.isArray(body.set_push_config_on) && body.set_push_config_on.length
         ? body.set_push_config_on
-        : [1, 2, 3, 4, 15, 30];
+        : [1, 2, 3, 4, 10, 15, 30];
       const reqPayload = {
         callback_url: callbackUrl,
         set_push_config_on: pushOn,
@@ -1468,6 +1531,92 @@ export default {
       return jsonResponse({ ok: Boolean(result.arranged), shop_id: shopId, order_sn: orderSn, ...result });
     }
 
+    // 4c2. Handle Shopee Buyer Cancellation Request (ACCEPT or REJECT)
+    if (url.pathname === '/api/shopee/handle-cancellation' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) {
+        return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang di Worker.' }, 400);
+      }
+      const body = await request.json().catch(() => ({}));
+      const orderSn = String(body.orderSn || body.order_sn || '').trim();
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      const opRaw = String(body.operation || body.action || '').trim().toUpperCase();
+      const operation = opRaw === 'ACCEPT' ? 'ACCEPT' : (opRaw === 'REJECT' || opRaw === 'REFUSE' ? 'REJECT' : '');
+
+      if (!orderSn) {
+        return jsonResponse({ ok: false, error: 'orderSn wajib diisi.' }, 400);
+      }
+      if (!operation) {
+        return jsonResponse({ ok: false, error: 'operation wajib ACCEPT atau REJECT.' }, 400);
+      }
+      if (!shopId) {
+        const shopIds = await getConnectedShopIds(env);
+        shopId = shopIds[0] || '';
+      }
+      if (!shopId) {
+        return jsonResponse({ ok: false, error: 'shopId tidak ditemukan di KV.' }, 400);
+      }
+
+      const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+      let tok = safeJsonParse(rawTok, null);
+      if (!tok?.access_token) {
+        return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersimpan. Hubungkan toko Shopee terlebih dahulu.` }, 401);
+      }
+
+      let res = await shopeeFetch(env, '/api/v2/order/handle_buyer_cancellation', {
+        method: 'POST',
+        accessToken: tok.access_token,
+        shopId,
+        body: { order_sn: orderSn, operation },
+      });
+
+      if (res.error && /token|auth/i.test(String(res.error)) && tok.refresh_token) {
+        const refreshed = await refreshShopToken(env, shopId, tok);
+        if (refreshed?.access_token) {
+          tok = refreshed;
+          res = await shopeeFetch(env, '/api/v2/order/handle_buyer_cancellation', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: { order_sn: orderSn, operation },
+          });
+        }
+      }
+
+      if (res.error) {
+        return jsonResponse({
+          ok: false,
+          shop_id: shopId,
+          order_sn: orderSn,
+          operation,
+          error: res.error,
+          message: res.message || `Gagal ${operation} pembatalan di Shopee.`,
+          shopee_response: res,
+        }, 400);
+      }
+
+      // Check updated order_status from Shopee so UI moves the order to the exact real status
+      let newOrderStatus = operation === 'ACCEPT' ? 'CANCELLED' : '';
+      try {
+        const detRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+          method: 'GET',
+          accessToken: tok.access_token,
+          shopId,
+          query: { order_sn_list: orderSn },
+        });
+        const detOrder = detRes?.response?.order_list?.[0];
+        if (detOrder?.order_status) newOrderStatus = String(detOrder.order_status).toUpperCase();
+      } catch {}
+
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        order_sn: orderSn,
+        operation,
+        new_order_status: newOrderStatus,
+        shopee_response: res,
+      });
+    }
+
     // 4d. Fetch real products & SKU variations from connected Shopee shops in KV
     if (url.pathname === '/api/shopee/products' && request.method === 'GET') {
       if (!env.SHOPEE_KV) {
@@ -1670,6 +1819,19 @@ export default {
         }
       }
 
+      const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
+      const inbox = safeJsonParse(inboxRaw, {});
+      const seenKeys = new Set(conversations.map((c) => `${c.shop_id}:${c.conversation_id}`));
+      for (const [k, pushConv] of Object.entries(inbox)) {
+        if (!pushConv || !pushConv.conversation_id) continue;
+        if (targetShop && String(pushConv.shop_id || '') !== targetShop) continue;
+        if (!seenKeys.has(k)) {
+          const { messages: _omitted, ...summary } = pushConv;
+          conversations.push(summary);
+          seenKeys.add(k);
+        }
+      }
+
       conversations.sort((a, b) => Number(b.last_message_timestamp || 0) - Number(a.last_message_timestamp || 0));
       const chatEvRaw = await env.SHOPEE_KV.get('recent_chat_events').catch(() => null);
       return jsonResponse({
@@ -1724,6 +1886,23 @@ export default {
       }
 
       if (msgRes.error) {
+        const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
+        const inbox = safeJsonParse(inboxRaw, {});
+        const cachedConv = inbox[`${shopId}:${conversationId}`] || Object.values(inbox).find((c) => String(c.conversation_id) === conversationId);
+        if (cachedConv && Array.isArray(cachedConv.messages) && cachedConv.messages.length > 0) {
+          cachedConv.unread_count = 0;
+          await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(inbox)).catch(() => null);
+          return jsonResponse({
+            ok: true,
+            source: 'webchat_push',
+            shop_id: shopId || cachedConv.shop_id,
+            shop_name: tok.shop_name || cachedConv.shop_name || `Shopee #${shopId}`,
+            conversation_id: conversationId,
+            messages: cachedConv.messages.slice().sort(
+              (a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0)
+            ),
+          });
+        }
         return jsonResponse({
           ok: false,
           shop_id: shopId,
@@ -1805,16 +1984,38 @@ export default {
         }, 400);
       }
 
-      if (conversationId && sendRes.response?.message_id) {
-        await shopeeFetch(env, '/api/v2/sellerchat/read_conversation', {
-          method: 'POST',
-          accessToken: tok.access_token,
-          shopId,
-          body: {
-            conversation_id: Number(conversationId) || conversationId,
-            last_read_message_id: String(sendRes.response.message_id),
-          },
-        }).catch(() => null);
+      if (conversationId) {
+        if (sendRes.response?.message_id) {
+          await shopeeFetch(env, '/api/v2/sellerchat/read_conversation', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: {
+              conversation_id: Number(conversationId) || conversationId,
+              last_read_message_id: String(sendRes.response.message_id),
+            },
+          }).catch(() => null);
+        }
+        const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
+        const inbox = safeJsonParse(inboxRaw, {});
+        const convKey = `${shopId}:${conversationId}`;
+        if (inbox[convKey]) {
+          const sentTs = Math.floor(Date.now() / 1000);
+          inbox[convKey].unread_count = 0;
+          inbox[convKey].latest_message_type = 'text';
+          inbox[convKey].latest_message_content = { text };
+          inbox[convKey].last_message_timestamp = sentTs;
+          inbox[convKey].messages = Array.isArray(inbox[convKey].messages) ? inbox[convKey].messages : [];
+          inbox[convKey].messages.push({
+            message_id: String(sendRes.response?.message_id || `sent_${sentTs}`),
+            isSeller: true,
+            source_type: 'seller',
+            message_type: 'text',
+            content: { text },
+            created_timestamp: sentTs,
+          });
+          await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(inbox)).catch(() => null);
+        }
       }
 
       return jsonResponse({
