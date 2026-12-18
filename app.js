@@ -215,7 +215,9 @@ function loadLocalState(uid = currentUser?.uid) {
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}_${uid}`) || localStorage.getItem(`${LEGACY_STORAGE_KEY_PREFIX}_${uid}`);
     const parsed = raw ? JSON.parse(raw) : {};
-    const cleanOrders = Array.isArray(parsed.orders) ? parsed.orders.filter(o => !isFictionalOrder(o)) : [];
+    const cleanOrders = Array.isArray(parsed.orders)
+      ? parsed.orders.filter(o => !isFictionalOrder(o)).map(o => normalizeOrderDisplayTimes(o))
+      : [];
     const cleanProducts = Array.isArray(parsed.products)
       ? parsed.products.filter(p => !LEGACY_FICTIONAL_SKUS.has(String(p.sku || '')))
       : [];
@@ -338,6 +340,11 @@ async function copyText(val, label = 'Teks') {
 function parseOrderTimeMs(rawStr, fallbackMs = Date.now()) {
   const s = String(rawStr || '').trim();
   if (!s) return fallbackMs;
+  const wibMatch = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?\s+WIB$/i);
+  if (wibMatch) {
+    const ms = Date.parse(`${wibMatch[1]}T${wibMatch[2]}:${wibMatch[3] || '00'}+07:00`);
+    if (!Number.isNaN(ms)) return ms;
+  }
   const m = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?$/);
   if (m) {
     const iso = `${m[1]}T${m[2]}:${m[3] || '00'}Z`;
@@ -346,6 +353,21 @@ function parseOrderTimeMs(rawStr, fallbackMs = Date.now()) {
   }
   const parsed = Date.parse(s);
   return Number.isNaN(parsed) ? fallbackMs : parsed;
+}
+
+function normalizeOrderDisplayTimes(ord) {
+  if (!ord || typeof ord !== 'object') return ord;
+  let next = ord;
+  const hasWib = (v) => /\bWIB\b/i.test(String(v || ''));
+  if (ord.createdAt && !hasWib(ord.createdAt)) {
+    const ms = ord.createdTs ? Number(ord.createdTs) : parseOrderTimeMs(ord.createdAt, 0);
+    if (ms > 0) next = { ...next, createdAt: fmtShopeeTs(Math.floor(ms / 1000)), createdTs: ms };
+  }
+  if (ord.paidAt && ord.paidAt !== 'Unpaid' && !hasWib(ord.paidAt)) {
+    const pMs = parseOrderTimeMs(ord.paidAt, Number(next.createdTs || 0));
+    if (pMs > 0) next = { ...next, paidAt: fmtShopeeTs(Math.floor(pMs / 1000)) };
+  }
+  return next;
 }
 
 function getOrderTimestampMs(ord) {
@@ -877,9 +899,11 @@ async function attachFirestoreSync(user) {
         note: data.cancelReason || data.dropoffNote || '',
         riskBuyer: prev?.riskBuyer || 'low',
         priorityDelivery: prev ? Boolean(prev.priorityDelivery) : false,
-        createdAt: data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000)),
+        createdAt: fmtShopeeTs(Math.floor(tsMs / 1000)),
         expireNote: data.shipBy || '',
-        paidAt: data.status === 'unpaid' ? 'Unpaid' : (data.orderTime || fmtShopeeTs(Math.floor(tsMs / 1000))),
+        paidAt: data.status === 'unpaid'
+          ? 'Unpaid'
+          : (prev?.paidAt && /\bWIB\b/i.test(prev.paidAt) ? prev.paidAt : fmtShopeeTs(Math.floor(tsMs / 1000))),
         createdTs: tsMs,
         items: enrichedItems
       });
@@ -1506,7 +1530,7 @@ async function handlePrimaryToolbarAction(action) {
     } else if (action === 'mark-paid') {
       ord.status = 'in_process';
       ord.shippingMethod = state.automation.defaultMethod;
-      ord.paidAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      ord.paidAt = fmtShopeeTs();
       if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
       updatedCount++;
     } else if (action === 'restore') {
@@ -2064,9 +2088,24 @@ function cleanText(val, fallback = '') {
   return s.replace(/[<>]/g, '').trim();
 }
 
+const JAKARTA_ORDER_DTF = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23'
+});
+
 function fmtShopeeTs(sec) {
   const ms = sec ? Number(sec) * 1000 : Date.now();
-  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+  const parts = {};
+  for (const p of JAKARTA_ORDER_DTF.formatToParts(new Date(ms))) {
+    if (p.type !== 'literal') parts[p.type] = p.value;
+  }
+  const hr = parts.hour === '24' ? '00' : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day} ${hr}:${parts.minute} WIB`;
 }
 
 let isSyncingWorker = false;
@@ -2485,7 +2524,7 @@ async function syncFromCloudflareWorker(silent = false) {
           printedAt: prev.printedAt || '',
           marked: prev.marked
         };
-        changed = (
+        const firestoreChanged = (
           prev.status !== target.status ||
           (prev.trackingNumber || '') !== (target.trackingNumber || '') ||
           (prev.shippingMethod || '') !== (target.shippingMethod || '') ||
@@ -2494,16 +2533,25 @@ async function syncFromCloudflareWorker(silent = false) {
           (prev.buyerUsername || '') !== (target.buyerUsername || '') ||
           (prev.address || '') !== (target.address || '')
         );
+        const timeChanged = (
+          (prev.createdAt || '') !== (target.createdAt || '') ||
+          (prev.paidAt || '') !== (target.paidAt || '')
+        );
+        changed = firestoreChanged || timeChanged;
         state.orders[idx] = target;
         if (changed) updatedCount++;
+        const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        if (firestoreChanged || !firestoreDocsCache.has(docSafeId)) {
+          toPersist.push(target);
+        }
       } else {
         state.orders.unshift(mapped);
         addedCount++;
         changed = true;
-      }
-      const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-      if (changed || !firestoreDocsCache.has(docSafeId)) {
-        toPersist.push(target);
+        const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        if (!firestoreDocsCache.has(docSafeId)) {
+          toPersist.push(target);
+        }
       }
     }
     const storesAdded = ensureStoresFromOrders();
@@ -3577,9 +3625,9 @@ document.getElementById('saveManualOrderBtn').addEventListener('click', async ()
     note: 'Manual Entry',
     riskBuyer: 'low',
     priorityDelivery: false,
-    createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    createdAt: fmtShopeeTs(),
     expireNote: '',
-    paidAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    paidAt: fmtShopeeTs(),
     createdTs: Date.now(),
     items: [{
       sku: sku.sku,
