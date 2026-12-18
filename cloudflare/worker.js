@@ -74,7 +74,9 @@ function getShopsIndexKey(env) {
 
 async function getConnectedShopIds(env, preferredShopId = '') {
   const cleanPreferred = String(preferredShopId || '').trim();
-  if (cleanPreferred) return [cleanPreferred];
+  if (cleanPreferred) {
+    return cleanPreferred.split(',').map((s) => s.trim()).filter(Boolean);
+  }
   if (!env.SHOPEE_KV) return [];
 
   const idxKey = getShopsIndexKey(env);
@@ -565,7 +567,7 @@ export default {
       return jsonResponse({ events: safeJsonParse(raw, []) });
     }
 
-    // 4b. Fetch orders from connected Shopee shops in KV (for SellerHub OMS sync)
+    // 4b. Fetch orders from connected Shopee shops in KV (for NextSeller OMS sync)
     if (url.pathname === '/api/shopee/orders' && request.method === 'GET') {
       if (!env.SHOPEE_KV) {
         return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', orders: [], events: [] }, 200);
@@ -573,21 +575,32 @@ export default {
       const targetShop = (url.searchParams.get('shop_id') || '').trim();
       const shouldAutoPack = url.searchParams.get('auto_pack') === '1' && env.AUTO_ARRANGE_ENABLED === 'true';
       const includeEvents = url.searchParams.get('include_events') !== '0';
+      const daysParam = Math.min(90, Math.max(1, Number(url.searchParams.get('days') || 30) || 30));
       const shopIds = await getConnectedShopIds(env, targetShop);
       const nowSec = Math.floor(Date.now() / 1000);
-      const fromSec = nowSec - 14 * 86400;
+      const oldestSec = nowSec - daysParam * 86400;
+      const chunkSpanSec = 15 * 86400;
+      const windows = [];
+      for (let wEnd = nowSec; wEnd > oldestSec && windows.length < 4; wEnd -= chunkSpanSec) {
+        const wStart = Math.max(oldestSec, wEnd - chunkSpanSec);
+        windows.push({ time_from: wStart, time_to: wEnd });
+      }
+
       const fetchedOrders = [];
       const autoPackResults = [];
       const activeShops = [];
       const errors = [];
+      let subrequestBudget = 44;
 
       for (const shopId of shopIds) {
+        if (subrequestBudget <= 2) break;
         const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!rawTok) continue;
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
-        if (!tok.shop_name) {
+        if (!tok.shop_name && subrequestBudget > 4) {
+          subrequestBudget--;
           const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
             method: 'GET',
             accessToken: tok.access_token,
@@ -608,76 +621,109 @@ export default {
           }
         }
 
-        let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
-          method: 'GET',
-          accessToken: tok.access_token,
-          shopId,
-          query: {
-            time_range_field: 'create_time',
-            time_from: fromSec,
-            time_to: nowSec,
-            page_size: 50,
-          },
-        });
+        const snSeen = new Set();
+        const snList = [];
+        let shopAuthFailed = false;
 
-        if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token) {
-          const refreshed = await refreshShopToken(env, shopId, tok);
-          if (refreshed?.access_token) {
-            tok = refreshed;
-            listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+        for (const win of windows) {
+          if (shopAuthFailed || subrequestBudget <= 2 || snList.length >= 400) break;
+          let cursor = '';
+          let pageGuard = 0;
+          do {
+            if (subrequestBudget <= 2 || pageGuard >= 6) break;
+            pageGuard++;
+            subrequestBudget--;
+            const query = {
+              time_range_field: 'create_time',
+              time_from: win.time_from,
+              time_to: win.time_to,
+              page_size: 100,
+              ...(cursor ? { cursor } : {}),
+            };
+            let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
               method: 'GET',
               accessToken: tok.access_token,
               shopId,
-              query: {
-                time_range_field: 'create_time',
-                time_from: fromSec,
-                time_to: nowSec,
-                page_size: 50,
-              },
+              query,
             });
-          } else {
-            errors.push({
-              shop_id: shopId,
-              step: 'refresh_token',
-              error: refreshed?.error || listRes.error,
-              message: `${refreshed?.message || listRes.message} — Silakan otorisasi ulang lewat /api/shopee/auth-url?open=1`,
-            });
+
+            if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token && subrequestBudget > 2) {
+              subrequestBudget--;
+              const refreshed = await refreshShopToken(env, shopId, tok);
+              if (refreshed?.access_token) {
+                tok = refreshed;
+                subrequestBudget--;
+                listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+                  method: 'GET',
+                  accessToken: tok.access_token,
+                  shopId,
+                  query,
+                });
+              } else {
+                errors.push({
+                  shop_id: shopId,
+                  step: 'refresh_token',
+                  error: refreshed?.error || listRes.error,
+                  message: `${refreshed?.message || listRes.message} — Silakan otorisasi ulang lewat /api/shopee/auth-url?open=1`,
+                });
+                shopAuthFailed = true;
+                break;
+              }
+            }
+
+            if (listRes.error) {
+              errors.push({ shop_id: shopId, step: 'get_order_list', error: listRes.error, message: listRes.message });
+              break;
+            }
+
+            const pageOrders = listRes.response?.order_list || [];
+            for (const o of pageOrders) {
+              const sn = o?.order_sn;
+              if (sn && !snSeen.has(sn)) {
+                snSeen.add(sn);
+                snList.push(sn);
+              }
+            }
+
+            const hasMore = Boolean(listRes.response?.more);
+            const nextCursor = String(listRes.response?.next_cursor || '').trim();
+            cursor = hasMore && nextCursor ? nextCursor : '';
+          } while (cursor);
+        }
+
+        if (shopAuthFailed || snList.length === 0) continue;
+
+        const orderDetails = [];
+        for (let i = 0; i < snList.length; i += 50) {
+          if (subrequestBudget <= 0) break;
+          subrequestBudget--;
+          const batchSns = snList.slice(i, i + 50);
+          const detailRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: {
+              order_sn_list: batchSns.join(','),
+              response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
+            },
+          });
+          if (detailRes.error) {
+            errors.push({ shop_id: shopId, step: 'get_order_detail', error: detailRes.error, message: detailRes.message });
             continue;
           }
+          const batchDetails = detailRes.response?.order_list || [];
+          for (const d of batchDetails) orderDetails.push(d);
         }
 
-        if (listRes.error) {
-          errors.push({ shop_id: shopId, step: 'get_order_list', error: listRes.error, message: listRes.message });
-          continue;
-        }
-
-        const snList = (listRes.response?.order_list || []).map((o) => o.order_sn).filter(Boolean);
-        if (snList.length === 0) continue;
-
-        const detailRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
-          method: 'GET',
-          accessToken: tok.access_token,
-          shopId,
-          query: {
-            order_sn_list: snList.slice(0, 50).join(','),
-            response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
-          },
-        });
-
-        if (detailRes.error) {
-          errors.push({ shop_id: shopId, step: 'get_order_detail', error: detailRes.error, message: detailRes.message });
-          continue;
-        }
-
-        const orderDetails = detailRes.response?.order_list || [];
         let trackingCalls = 0;
         let autoPackCalls = 0;
         for (const ord of orderDetails) {
           let trackingNumber = '';
           let orderStatus = ord.order_status;
 
-          if (shouldAutoPack && orderStatus === 'READY_TO_SHIP' && autoPackCalls < 10) {
+          if (shouldAutoPack && orderStatus === 'READY_TO_SHIP' && autoPackCalls < 8 && subrequestBudget > 3) {
             autoPackCalls++;
+            subrequestBudget -= 2;
             const packRes = await autoArrangeOrder(env, shopId, ord.order_sn);
             autoPackResults.push({ shop_id: shopId, order_sn: ord.order_sn, ...packRes });
             if (packRes.arranged) {
@@ -696,10 +742,12 @@ export default {
 
           if (
             !trackingNumber &&
-            trackingCalls < 8 &&
-            (orderStatus === 'PROCESSED' || orderStatus === 'SHIPPED')
+            trackingCalls < 10 &&
+            subrequestBudget > 1 &&
+            (orderStatus === 'PROCESSED' || orderStatus === 'SHIPPED' || orderStatus === 'TO_CONFIRM_RECEIVE')
           ) {
             trackingCalls++;
+            subrequestBudget--;
             const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
               method: 'GET',
               accessToken: tok.access_token,

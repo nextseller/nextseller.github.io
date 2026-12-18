@@ -2859,7 +2859,7 @@
 
     // --- Filtering & Rendering ---
     function getFilteredOrders(options = {}) {
-      const { ignoreFilterGroup = null, ignoreSubTab = false } = options;
+      const { ignoreFilterGroup = null, ignoreSubTab = false, ignoreAllFilterChips = false } = options;
       const now = new Date();
       const startTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
       const startYesterdayMs = startTodayMs - 86400 * 1000;
@@ -2872,20 +2872,22 @@
           if (activeSubTab === 'to_get_label' && ord.trackingNumber) return false;
         }
 
-        if (ignoreFilterGroup !== 'marketplace' && filters.marketplace !== 'All' && ord.marketplace !== filters.marketplace) return false;
-        if (ignoreFilterGroup !== 'store' && filters.store !== 'All' && ord.storeName !== filters.store) return false;
-        if (ignoreFilterGroup !== 'logistics' && filters.logistics !== 'All' && ord.courier !== filters.logistics) return false;
-        if (ignoreFilterGroup !== 'warehouse' && filters.warehouse !== 'All' && ord.warehouse !== filters.warehouse) return false;
+        if (!ignoreAllFilterChips) {
+          if (ignoreFilterGroup !== 'marketplace' && filters.marketplace !== 'All' && ord.marketplace !== filters.marketplace) return false;
+          if (ignoreFilterGroup !== 'store' && filters.store !== 'All' && ord.storeName !== filters.store) return false;
+          if (ignoreFilterGroup !== 'logistics' && filters.logistics !== 'All' && ord.courier !== filters.logistics) return false;
+          if (ignoreFilterGroup !== 'warehouse' && filters.warehouse !== 'All' && ord.warehouse !== filters.warehouse) return false;
 
-        if (ignoreFilterGroup !== 'printStatus') {
-          if (filters.printStatus === 'Not Printed(label)' && ord.labelPrinted) return false;
-          if (filters.printStatus === 'Printed(label)' && !ord.labelPrinted) return false;
-          if (filters.printStatus === 'Not Printed(pick list)' && ord.pickListPrinted) return false;
-          if (filters.printStatus === 'Printed(pick list)' && !ord.pickListPrinted) return false;
+          if (ignoreFilterGroup !== 'printStatus') {
+            if (filters.printStatus === 'Not Printed(label)' && ord.labelPrinted) return false;
+            if (filters.printStatus === 'Printed(label)' && !ord.labelPrinted) return false;
+            if (filters.printStatus === 'Not Printed(pick list)' && ord.pickListPrinted) return false;
+            if (filters.printStatus === 'Printed(pick list)' && !ord.pickListPrinted) return false;
+          }
+
+          if (ignoreFilterGroup !== 'packageType' && filters.packageType !== 'All' && getPackageType(ord) !== filters.packageType) return false;
+          if (ignoreFilterGroup !== 'paymentQuick' && filters.paymentQuick !== 'All' && ord.paymentMethod !== filters.paymentQuick) return false;
         }
-
-        if (ignoreFilterGroup !== 'packageType' && filters.packageType !== 'All' && getPackageType(ord) !== filters.packageType) return false;
-        if (ignoreFilterGroup !== 'paymentQuick' && filters.paymentQuick !== 'All' && ord.paymentMethod !== filters.paymentQuick) return false;
         if (filters.orderMark === 'Marked' && !ord.marked) return false;
         if (filters.orderMark === 'Unmarked' && ord.marked) return false;
 
@@ -3915,10 +3917,12 @@
       PROCESSED: 'in_process',
       RETRY_SHIP: 'to_pickup',
       SHIPPED: 'shipped',
-      TO_CONFIRM_RECEIVE: 'completed',
+      TO_CONFIRM_RECEIVE: 'shipped',
       COMPLETED: 'completed',
       IN_CANCEL: 'cancel',
-      CANCELLED: 'cancel'
+      CANCELLED: 'cancel',
+      TO_RETURN: 'cancel',
+      INVOICE_PENDING: 'platform_processing'
     };
 
     function cleanText(val, fallback = '') {
@@ -3936,7 +3940,7 @@
     let workerVisibilityBound = false;
     let workerAutoSyncActive = false;
 
-    function scheduleNextWorkerSync(delayMs = 1500) {
+    function scheduleNextWorkerSync(delayMs = 15000) {
       if (workerAutoSyncTimer) {
         clearTimeout(workerAutoSyncTimer);
         workerAutoSyncTimer = null;
@@ -3964,7 +3968,7 @@
           }
         });
       }
-      scheduleNextWorkerSync(1500);
+      scheduleNextWorkerSync(3500);
     }
 
     function stopWorkerAutoSync() {
@@ -4102,7 +4106,8 @@
         }
         const qp = new URLSearchParams();
         if (state.automation?.autoArrangeEnabled) qp.set('auto_pack', '1');
-        qp.set('shop_id', targetShopId);
+        qp.set('shop_id', ownedShops.length ? ownedShops.join(',') : targetShopId);
+        qp.set('days', silent ? '15' : '45');
         if (silent) qp.set('include_events', '0');
         const qs = qp.toString() ? `?${qp.toString()}` : '';
         const resp = await fetch(`${cfBase}/api/shopee/orders${qs}`);
@@ -4216,6 +4221,7 @@
             marketplace: 'Shopee',
             storeName: resolvedShopTitle ? `Shopee: ${resolvedShopTitle}` : `Shopee: Shop #${sid}`,
             status,
+            cancelPending: ord.order_status === 'IN_CANCEL',
             buyerUsername: cleanText(ord.buyer_username || ''),
             recipientMasked: cleanText(addr.name || ord.buyer_username || ''),
             province: cleanText(addr.state || addr.city || 'Indonesia'),
@@ -4325,6 +4331,7 @@
         }
 
         if (addedCount > 0 || updatedCount > 0 || productsUpdated || storesAdded || namesApplied || state.orders.length !== beforeLen) {
+          state.orders.sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
           saveLocalState();
           renderAll();
           if (activeModule === 'setting') renderIntegrationPage();
@@ -4371,7 +4378,7 @@
         if (bannerBtn) { bannerBtn.disabled = false; bannerBtn.textContent = 'Sync Shopee'; }
         if (homeSyncBtn) { homeSyncBtn.disabled = false; homeSyncBtn.textContent = 'Sync Shopee'; }
         if (settingSyncBtn) { settingSyncBtn.disabled = false; settingSyncBtn.textContent = 'Sync Order Shopee'; }
-        if (workerAutoSyncActive) scheduleNextWorkerSync(document.visibilityState === 'visible' ? 1500 : 5000);
+        if (workerAutoSyncActive) scheduleNextWorkerSync(document.visibilityState === 'visible' ? 15000 : 30000);
       }
     }
 
@@ -4926,10 +4933,13 @@
     }
 
     function renderAllFilterChipCounts() {
+      const statusBasePool = getFilteredOrders({ ignoreAllFilterChips: true, ignoreSubTab: true });
+      const totalAllOrdersInStatus = statusBasePool.length;
+
       const dynamicSpecs = [
-        { key: 'marketplace', field: 'marketplace' },
-        { key: 'store', field: 'storeName' },
-        { key: 'logistics', field: 'courier' }
+        { key: 'marketplace', field: 'marketplace', allAsDistinctCount: true },
+        { key: 'store', field: 'storeName', allAsDistinctCount: true },
+        { key: 'logistics', field: 'courier', allAsDistinctCount: false }
       ];
 
       for (const spec of dynamicSpecs) {
@@ -4948,9 +4958,13 @@
         }
         if (!orderedVals.includes(filters[spec.key])) filters[spec.key] = 'All';
 
+        const distinctActiveCount = Array.from(counts.values()).filter(c => c > 0).length;
+
         wrap.innerHTML = '';
         for (const val of orderedVals) {
-          const cnt = val === 'All' ? pool.length : (counts.get(val) || 0);
+          const cnt = val === 'All'
+            ? (spec.allAsDistinctCount ? distinctActiveCount : totalAllOrdersInStatus)
+            : (counts.get(val) || 0);
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `filter-chip${filters[spec.key] === val ? ' active' : ''}`;
@@ -4971,13 +4985,20 @@
         const group = document.querySelector(`[data-filter-group="${key}"]`);
         if (!group) continue;
         const pool = getFilteredOrders({ ignoreFilterGroup: key, ignoreSubTab: true });
+        const distinctWarehouses = key === 'warehouse'
+          ? new Set(pool.map(o => o.warehouse || 'Default Warehouse').filter(Boolean)).size
+          : 0;
+
         group.querySelectorAll('.filter-chip').forEach(chip => {
           const val = chip.dataset.val;
           if (!chip.dataset.label) chip.dataset.label = val;
           const baseLabel = chip.dataset.label;
-          const cnt = val === 'All'
-            ? pool.length
-            : pool.filter(o => matchesChipValue(o, key, val)).length;
+          let cnt = 0;
+          if (val === 'All') {
+            cnt = key === 'warehouse' ? distinctWarehouses : totalAllOrdersInStatus;
+          } else {
+            cnt = pool.filter(o => matchesChipValue(o, key, val)).length;
+          }
           chip.textContent = `${baseLabel} (${cnt})`;
           chip.classList.toggle('active', filters[key] === val);
         });
@@ -5363,19 +5384,27 @@
     });
     document.getElementById('printConfirmMarkPrintedBtn').addEventListener('click', async () => {
       if (!pendingPrintConfirm) return clearPrintConfirm();
-      const { targetOrders, flagsToMark } = pendingPrintConfirm;
-      for (const ord of targetOrders) {
-        if (flagsToMark.label) ord.labelPrinted = true;
-        if (flagsToMark.picklist) ord.pickListPrinted = true;
-        if (flagsToMark.invoice) ord.invoicePrinted = true;
-        if (flagsToMark.receipt) ord.receiptPrinted = true;
-        ord.printedAt = encodePrintedAt(ord);
-        await persistOrderToFirestore(ord, 'print');
+      const btn = document.getElementById('printConfirmMarkPrintedBtn');
+      const { orderIds = [], flagsToMark = {} } = pendingPrintConfirm;
+      const targetIdSet = new Set(orderIds);
+      const targets = state.orders.filter(o => targetIdSet.has(o.id));
+      if (btn) btn.disabled = true;
+      try {
+        for (const ord of targets) {
+          if (flagsToMark.labelPrinted || flagsToMark.label) ord.labelPrinted = true;
+          if (flagsToMark.pickListPrinted || flagsToMark.picklist) ord.pickListPrinted = true;
+          if (flagsToMark.invoicePrinted || flagsToMark.invoice) ord.invoicePrinted = true;
+          if (flagsToMark.receiptPrinted || flagsToMark.receipt) ord.receiptPrinted = true;
+          ord.printedAt = encodePrintedAt(ord);
+          await persistOrderToFirestore(ord, 'print');
+        }
+        saveLocalState();
+        renderAll();
+        clearPrintConfirm();
+        showToast(`${targets.length} pesanan ditandai sudah dicetak.`);
+      } finally {
+        if (btn) btn.disabled = false;
       }
-      saveLocalState();
-      renderAll();
-      clearPrintConfirm();
-      showToast(`${targetOrders.length} pesanan ditandai sudah dicetak.`);
     });
 
     document.querySelectorAll('[data-close-modal]').forEach(btn => {
