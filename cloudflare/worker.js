@@ -751,6 +751,7 @@ export default {
       const daysParam = Math.min(90, Math.max(1, Number(postBody.days || url.searchParams.get('days') || 30) || 30));
       const sinceParam = Math.max(0, Number(postBody.since ?? url.searchParams.get('since') ?? 0) || 0);
       const forceFull = postBody.full === true || postBody.full === '1' || url.searchParams.get('full') === '1';
+      const verifySnsRaw = postBody.verify_sns || null;
       const skipTrackingRaw = postBody.skip_tracking ?? url.searchParams.get('skip_tracking') ?? '';
       const skipTrackingSet = new Set(
         Array.isArray(skipTrackingRaw)
@@ -832,7 +833,10 @@ export default {
 
         const windows = useDeltaMode
           ? [{ time_from: deltaSinceSec, time_to: nowSec, time_range_field: 'update_time' }]
-          : fullWindows.map((w) => ({ ...w, time_range_field: 'create_time' }));
+          : [
+              { time_from: nowSec - maxDeltaWindowSec, time_to: nowSec, time_range_field: 'update_time' },
+              ...fullWindows.map((w) => ({ ...w, time_range_field: 'create_time' })),
+            ];
 
         if (!canClientDelta) {
           allShopsIncrementalForClient = false;
@@ -843,11 +847,11 @@ export default {
         let shopAuthFailed = false;
 
         for (const win of windows) {
-          if (shopAuthFailed || subrequestBudget <= 2 || snList.length >= 400) break;
+          if (shopAuthFailed || subrequestBudget <= 2 || snList.length >= 750) break;
           let cursor = '';
           let pageGuard = 0;
           do {
-            if (subrequestBudget <= 2 || pageGuard >= 6) break;
+            if (subrequestBudget <= 2 || pageGuard >= 8 || snList.length >= 750) break;
             pageGuard++;
             subrequestBudget--;
             const query = {
@@ -909,6 +913,18 @@ export default {
         }
 
         if (shopAuthFailed) continue;
+
+        // Reconcile any older active orders supplied by client that fell outside list windows
+        const rawShopVerify = verifySnsRaw && typeof verifySnsRaw === 'object' && !Array.isArray(verifySnsRaw)
+          ? (verifySnsRaw[shopId] || [])
+          : (Array.isArray(verifySnsRaw) ? verifySnsRaw : []);
+        for (const vSnRaw of rawShopVerify) {
+          const vSn = String(vSnRaw || '').trim();
+          if (vSn && !snSeen.has(vSn) && snList.length < 800) {
+            snSeen.add(vSn);
+            snList.push(vSn);
+          }
+        }
 
         const orderDetails = [];
         if (snList.length > 0) {
@@ -1050,11 +1066,11 @@ export default {
           }
           mergedShopOrders = Array.from(mergedMap.values())
             .sort((a, b) => Number(b.create_time || 0) - Number(a.create_time || 0))
-            .slice(0, 500);
+            .slice(0, 800);
         } else {
           mergedShopOrders = shopDeltaOrders
             .sort((a, b) => Number(b.create_time || 0) - Number(a.create_time || 0))
-            .slice(0, 500);
+            .slice(0, 800);
         }
 
         if (!useDeltaMode || shopDeltaOrders.length > 0 || (nowSec - Number(cacheObj?.lastSyncSec || 0)) > 120) {

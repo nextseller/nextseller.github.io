@@ -2270,15 +2270,30 @@ async function syncFromCloudflareWorker(silent = false) {
 
     const knownTrackedSns = (state.orders || [])
       .filter(o => o.trackingNumber && o.orderSn)
-      .slice(0, 500)
+      .slice(0, 1000)
       .map(o => o.orderSn);
 
+    const reconcileKey = `nextseller_reconcile_v3_${uid}`;
+    const needsReconcile = !localStorage.getItem(reconcileKey);
     const isInitialEmpty = state.orders.length === 0;
     const savedLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
-    const nowSecClient = Math.floor(Date.now() / 1000);
-    const effectiveSince = savedLastSyncSec > 0
-      ? (silent ? savedLastSyncSec : Math.min(savedLastSyncSec, nowSecClient - 3600))
-      : 0;
+    const forceFullSync = !silent || isInitialEmpty || needsReconcile || savedLastSyncSec <= 0;
+    const effectiveSince = forceFullSync ? 0 : savedLastSyncSec;
+
+    const verifyByShop = {};
+    if (forceFullSync) {
+      const activeToVerify = (state.orders || []).filter(o =>
+        String(o.id || '').startsWith('shopee_') &&
+        ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing'].includes(o.status) &&
+        o.orderSn
+      );
+      for (const o of activeToVerify) {
+        const sid = String(o.shopId || targetShopId || '').trim();
+        if (!sid) continue;
+        if (!verifyByShop[sid]) verifyByShop[sid] = [];
+        if (verifyByShop[sid].length < 150) verifyByShop[sid].push(o.orderSn);
+      }
+    }
 
     const resp = await fetch(`${cfBase}/api/shopee/orders`, {
       method: 'POST',
@@ -2286,10 +2301,12 @@ async function syncFromCloudflareWorker(silent = false) {
       body: JSON.stringify({
         shop_id: ownedShops.length ? ownedShops.join(',') : targetShopId,
         auto_pack: Boolean(state.automation?.autoArrangeEnabled),
-        days: silent ? (isInitialEmpty ? 30 : 15) : 45,
+        days: forceFullSync ? 60 : 15,
+        full: forceFullSync,
         include_events: !silent,
         since: effectiveSince,
-        skip_tracking: knownTrackedSns
+        skip_tracking: knownTrackedSns,
+        ...(forceFullSync && Object.keys(verifyByShop).length ? { verify_sns: verifyByShop } : {})
       })
     });
     let data = await resp.json().catch(() => ({}));
@@ -2304,8 +2321,10 @@ async function syncFromCloudflareWorker(silent = false) {
       throw new Error(data.error || `HTTP ${resp.status}`);
     }
 
-    if (data.last_sync_sec && (!Array.isArray(data.errors) || data.errors.length === 0)) {
+    const hasFatalSyncErr = Array.isArray(data.errors) && data.errors.some(e => e.step !== 'auto_pack');
+    if (data.last_sync_sec && !hasFatalSyncErr && !workerNeedsRedeploy) {
       localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
+      if (forceFullSync) localStorage.setItem(reconcileKey, String(Date.now()));
     }
 
     const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
