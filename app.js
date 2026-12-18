@@ -54,6 +54,8 @@ function defaultState() {
     automation: {
       autoArrangeEnabled: true,
       defaultMethod: 'pickup',
+      pickupDatePref: 'farthest',
+      pickupTimePref: 'farthest',
       defaultPickupAddress: '',
       printPaperSize: '100x150',
       autoUpdatePrinted: true
@@ -753,17 +755,21 @@ async function persistAutomationToFirestore() {
       r: String(s.region || 'ID').slice(0, 10),
       st: String(s.status || 'Connected').slice(0, 20)
     }));
+    const pickupDatePref = state.automation?.pickupDatePref === 'nearest' ? 'nearest' : 'farthest';
+    const pickupTimePref = state.automation?.pickupTimePref === 'nearest' ? 'nearest' : 'farthest';
     const courierRulesPayload = {
       cfWorkerUrl: String(state.shopeeConfig?.cfWorkerUrl || '').slice(0, 240),
       printPaperSize: String(state.automation?.printPaperSize || '100x150').slice(0, 20),
       autoUpdatePrinted: Boolean(state.automation?.autoUpdatePrinted ?? true),
+      pickupDatePref,
+      pickupTimePref,
       storesJson: JSON.stringify(compactStores)
     };
     const payload = {
       enabled: Boolean(state.automation.autoArrangeEnabled),
       defaultMode: ['pickup', 'dropoff', 'rule'].includes(state.automation.defaultMethod) ? state.automation.defaultMethod : 'pickup',
       targetStatus: 'in_process',
-      pickupSlot: '',
+      pickupSlot: `${pickupDatePref}:${pickupTimePref}`,
       pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
       dropoffBranch: '',
       courierRules: courierRulesPayload,
@@ -884,10 +890,13 @@ async function attachFirestoreSync(user) {
     if (autoSnap.exists()) {
       const d = autoSnap.data();
       const cr = (d.courierRules && typeof d.courierRules === 'object') ? d.courierRules : {};
+      const slotParts = String(d.pickupSlot || '').split(':');
       state.automation = {
         ...state.automation,
         autoArrangeEnabled: d.enabled !== undefined ? Boolean(d.enabled) : state.automation.autoArrangeEnabled,
         defaultMethod: d.defaultMode || state.automation.defaultMethod,
+        pickupDatePref: cr.pickupDatePref || (slotParts[0] === 'nearest' ? 'nearest' : state.automation.pickupDatePref || 'farthest'),
+        pickupTimePref: cr.pickupTimePref || (slotParts[1] === 'nearest' ? 'nearest' : state.automation.pickupTimePref || 'farthest'),
         defaultPickupAddress: d.pickupAddress ?? state.automation.defaultPickupAddress,
         printPaperSize: cr.printPaperSize || state.automation.printPaperSize || '100x150',
         autoUpdatePrinted: cr.autoUpdatePrinted !== undefined ? Boolean(cr.autoUpdatePrinted) : state.automation.autoUpdatePrinted
@@ -1295,7 +1304,7 @@ function renderOrdersTable() {
               <button type="button" class="dropdown-item" data-row-act="print-invoice" data-id="${ord.id}">Print Invoice</button>
               <button type="button" class="dropdown-item" data-row-act="print-receipt" data-id="${ord.id}">Print Delivery Receipt</button>
               <div class="dropdown-sep"></div>
-              <button type="button" class="dropdown-item" data-row-act="ship" data-id="${ord.id}">Move to Shipped</button>
+              <button type="button" class="dropdown-item" data-row-act="ship" data-id="${ord.id}">${ord.status === 'in_process' ? 'Ship (Move to To Pickup)' : 'Move to Shipped'}</button>
               <button type="button" class="dropdown-item" data-row-act="toggle-method" data-id="${ord.id}">Ubah Pickup / Dropoff</button>
               <button type="button" class="dropdown-item" data-row-act="mark" data-id="${ord.id}">${ord.marked ? 'Remove Mark' : 'Add Mark'}</button>
               <button type="button" class="dropdown-item" data-row-act="void" data-id="${ord.id}" style="color:var(--danger);">Void Order</button>
@@ -1409,7 +1418,9 @@ async function handlePrimaryToolbarAction(action) {
             body: JSON.stringify({
               shopId: inferredShop,
               orderSn: ord.orderSn,
-              shippingMethod: state.automation.defaultMethod || 'pickup'
+              shippingMethod: state.automation.defaultMethod || 'pickup',
+              pickupDatePref: state.automation.pickupDatePref || 'farthest',
+              pickupTimePref: state.automation.pickupTimePref || 'farthest'
             })
           });
           const shipData = await shipResp.json().catch(() => ({}));
@@ -1438,8 +1449,14 @@ async function handlePrimaryToolbarAction(action) {
         updatedCount++;
       }
     } else if (action === 'ship') {
-      ord.status = 'shipped';
-      if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+      if (ord.status === 'in_process' || activeStatus === 'in_process') {
+        ord.status = 'to_pickup';
+      } else {
+        ord.status = 'shipped';
+      }
+      if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
+        ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+      }
       updatedCount++;
     } else if (action === 'complete') {
       ord.status = 'completed';
@@ -1492,8 +1509,14 @@ async function handleSingleRowAction(act, id) {
   if (act === 'print-invoice') return printOrders([ord], 'invoice');
   if (act === 'print-receipt') return printOrders([ord], 'receipt');
   if (act === 'ship') {
-    ord.status = 'shipped';
-    if (!ord.trackingNumber) ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+    if (ord.status === 'in_process') {
+      ord.status = 'to_pickup';
+    } else {
+      ord.status = 'shipped';
+    }
+    if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
+      ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
+    }
   } else if (act === 'toggle-method') {
     ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
   } else if (act === 'mark') {
@@ -2059,7 +2082,9 @@ async function syncAutoArrangeToWorker() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         enabled: Boolean(state.automation?.autoArrangeEnabled ?? true),
-        defaultMethod: state.automation?.defaultMethod === 'dropoff' ? 'dropoff' : 'pickup'
+        defaultMethod: state.automation?.defaultMethod === 'dropoff' ? 'dropoff' : 'pickup',
+        pickupDatePref: state.automation?.pickupDatePref === 'nearest' ? 'nearest' : 'farthest',
+        pickupTimePref: state.automation?.pickupTimePref === 'nearest' ? 'nearest' : 'farthest'
       })
     });
   } catch {}
@@ -2374,9 +2399,11 @@ async function syncFromCloudflareWorker(silent = false) {
       if (idx >= 0) {
         const prev = state.orders[idx];
         const mergedItems = enrichOrderItemImages(mapped.items, imgLookup, prev.items || []);
+        const preserveToPickup = prev.status === 'to_pickup' && mapped.status === 'in_process';
         target = {
           ...prev,
           ...mapped,
+          status: preserveToPickup ? 'to_pickup' : mapped.status,
           items: mergedItems,
           labelPrinted: prev.labelPrinted,
           pickListPrinted: prev.pickListPrinted,
@@ -2842,6 +2869,10 @@ function fillSettingPageForm() {
   if (elAuto) elAuto.value = String(Boolean(a.autoArrangeEnabled));
   const elMethod = document.getElementById('settingDefaultShipMethodSel');
   if (elMethod) elMethod.value = a.defaultMethod || 'pickup';
+  const elDatePref = document.getElementById('settingPickupDatePrefSel');
+  if (elDatePref) elDatePref.value = a.pickupDatePref === 'nearest' ? 'nearest' : 'farthest';
+  const elTimePref = document.getElementById('settingPickupTimePrefSel');
+  if (elTimePref) elTimePref.value = a.pickupTimePref === 'nearest' ? 'nearest' : 'farthest';
   const elAddr = document.getElementById('settingDefaultPickupAddrInput');
   if (elAddr) elAddr.value = a.defaultPickupAddress || '';
   const elPaper = document.getElementById('settingPrintPaperSizeSel');
@@ -3047,43 +3078,37 @@ function matchesChipValue(ord, groupKey, val) {
 
 function renderAllFilterChipCounts() {
   const statusBasePool = getFilteredOrders({ ignoreAllFilterChips: true, ignoreSubTab: true });
-  const totalAllOrdersInStatus = statusBasePool.length;
 
   const dynamicSpecs = [
-    { key: 'marketplace', field: 'marketplace', allAsDistinctCount: true },
-    { key: 'store', field: 'storeName', allAsDistinctCount: true },
-    { key: 'logistics', field: 'courier', allAsDistinctCount: false }
+    { key: 'marketplace', field: 'marketplace' },
+    { key: 'store', field: 'storeName' },
+    { key: 'logistics', field: 'courier' }
   ];
 
   for (const spec of dynamicSpecs) {
     const wrap = document.querySelector(`[data-filter-group="${spec.key}"]`);
     if (!wrap) continue;
-    const pool = getFilteredOrders({ ignoreFilterGroup: spec.key, ignoreSubTab: true });
     const counts = new Map();
     const orderedVals = ['All'];
     for (const ord of state.orders) {
       const v = ord[spec.field];
       if (v && !orderedVals.includes(v)) orderedVals.push(v);
     }
-    for (const ord of pool) {
+    for (const ord of statusBasePool) {
       const v = ord[spec.field];
       if (v) counts.set(v, (counts.get(v) || 0) + 1);
     }
     if (!orderedVals.includes(filters[spec.key])) filters[spec.key] = 'All';
 
-    const distinctActiveCount = Array.from(counts.values()).filter(c => c > 0).length;
-
     wrap.innerHTML = '';
     for (const val of orderedVals) {
-      const cnt = val === 'All'
-        ? (spec.allAsDistinctCount ? distinctActiveCount : totalAllOrdersInStatus)
-        : (counts.get(val) || 0);
+      const cnt = counts.get(val) || 0;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `filter-chip${filters[spec.key] === val ? ' active' : ''}`;
       btn.dataset.val = val;
       btn.dataset.label = val;
-      btn.textContent = `${val} (${cnt})`;
+      btn.textContent = val === 'All' ? 'All' : `${val} (${cnt})`;
       btn.addEventListener('click', () => {
         filters[spec.key] = val;
         renderAllFilterChipCounts();
@@ -3097,22 +3122,17 @@ function renderAllFilterChipCounts() {
   for (const key of staticKeys) {
     const group = document.querySelector(`[data-filter-group="${key}"]`);
     if (!group) continue;
-    const pool = getFilteredOrders({ ignoreFilterGroup: key, ignoreSubTab: true });
-    const distinctWarehouses = key === 'warehouse'
-      ? new Set(pool.map(o => o.warehouse || 'Default Warehouse').filter(Boolean)).size
-      : 0;
 
     group.querySelectorAll('.filter-chip').forEach(chip => {
       const val = chip.dataset.val;
       if (!chip.dataset.label) chip.dataset.label = val;
       const baseLabel = chip.dataset.label;
-      let cnt = 0;
       if (val === 'All') {
-        cnt = key === 'warehouse' ? distinctWarehouses : totalAllOrdersInStatus;
+        chip.textContent = baseLabel;
       } else {
-        cnt = pool.filter(o => matchesChipValue(o, key, val)).length;
+        const cnt = statusBasePool.filter(o => matchesChipValue(o, key, val)).length;
+        chip.textContent = `${baseLabel} (${cnt})`;
       }
-      chip.textContent = `${baseLabel} (${cnt})`;
       chip.classList.toggle('active', filters[key] === val);
     });
   }
@@ -3418,6 +3438,8 @@ const saveAutomationFromSetting = async (msg) => {
   state.automation = {
     autoArrangeEnabled: document.getElementById('settingAutoArrangeSel').value === 'true',
     defaultMethod: document.getElementById('settingDefaultShipMethodSel').value,
+    pickupDatePref: document.getElementById('settingPickupDatePrefSel')?.value === 'nearest' ? 'nearest' : 'farthest',
+    pickupTimePref: document.getElementById('settingPickupTimePrefSel')?.value === 'nearest' ? 'nearest' : 'farthest',
     defaultPickupAddress: document.getElementById('settingDefaultPickupAddrInput').value.trim(),
     printPaperSize: document.getElementById('settingPrintPaperSizeSel').value,
     autoUpdatePrinted: document.getElementById('settingAutoUpdatePrintedSel').value === 'true'

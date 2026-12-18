@@ -488,6 +488,20 @@
                       <option value="dropoff">Drop Off (Antar ke Counter)</option>
                     </select>
                   </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingPickupDatePrefSel">Jadwal Tanggal Pickup (Auto-Pack)</label>
+                    <select id="settingPickupDatePrefSel" class="erp-select">
+                      <option value="farthest">Tanggal Terjauh</option>
+                      <option value="nearest">Tanggal Terdekat</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingPickupTimePrefSel">Jadwal Jam Pickup (Auto-Pack)</label>
+                    <select id="settingPickupTimePrefSel" class="erp-select">
+                      <option value="farthest">Jam Terjauh (Paling Akhir)</option>
+                      <option value="nearest">Jam Terdekat (Paling Awal)</option>
+                    </select>
+                  </div>
                   <div class="field-group" style="grid-column:1 / -1;">
                     <label class="field-label" for="settingDefaultPickupAddrInput">Alamat Pickup Default</label>
                     <input type="text" id="settingDefaultPickupAddrInput" class="erp-input" value="" placeholder="Masukkan alamat pickup" />

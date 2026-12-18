@@ -139,17 +139,123 @@ function getAutoArrangeConfigKey(env) {
 async function getAutoArrangeConfig(env) {
   const fallbackEnabled = env.AUTO_ARRANGE_ENABLED !== 'false';
   const fallbackMethod = env.DEFAULT_SHIPPING_METHOD === 'dropoff' ? 'dropoff' : 'pickup';
-  if (!env.SHOPEE_KV) return { enabled: fallbackEnabled, defaultMethod: fallbackMethod };
+  const fallbackDatePref = env.PICKUP_DATE_PREF === 'nearest' ? 'nearest' : 'farthest';
+  const fallbackTimePref = env.PICKUP_TIME_PREF === 'nearest' ? 'nearest' : 'farthest';
+  if (!env.SHOPEE_KV) {
+    return {
+      enabled: fallbackEnabled,
+      defaultMethod: fallbackMethod,
+      pickupDatePref: fallbackDatePref,
+      pickupTimePref: fallbackTimePref,
+    };
+  }
   const raw = await env.SHOPEE_KV.get(getAutoArrangeConfigKey(env)).catch(() => null);
   const parsed = safeJsonParse(raw, null);
   if (!parsed || typeof parsed !== 'object') {
-    return { enabled: fallbackEnabled, defaultMethod: fallbackMethod };
+    return {
+      enabled: fallbackEnabled,
+      defaultMethod: fallbackMethod,
+      pickupDatePref: fallbackDatePref,
+      pickupTimePref: fallbackTimePref,
+    };
   }
   return {
     enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : fallbackEnabled,
     defaultMethod: parsed.defaultMethod === 'dropoff' ? 'dropoff' : (parsed.defaultMethod === 'pickup' ? 'pickup' : fallbackMethod),
+    pickupDatePref: parsed.pickupDatePref === 'nearest' ? 'nearest' : (parsed.pickupDatePref === 'farthest' ? 'farthest' : fallbackDatePref),
+    pickupTimePref: parsed.pickupTimePref === 'nearest' ? 'nearest' : (parsed.pickupTimePref === 'farthest' ? 'farthest' : fallbackTimePref),
     updatedAt: parsed.updatedAt || '',
   };
+}
+
+function pickPreferredPickupAddress(addressList) {
+  if (!Array.isArray(addressList) || addressList.length === 0) return null;
+  const flagged = addressList.find(
+    (a) => Array.isArray(a?.address_flag) && a.address_flag.includes('pickup_address')
+  );
+  return flagged || addressList[0];
+}
+
+function extractSlotDateValue(slot, idx) {
+  const rawDate = Number(slot?.date || 0);
+  if (rawDate > 0) {
+    const sec = rawDate > 1e12 ? Math.floor(rawDate / 1000) : rawDate;
+    // Group by calendar day in WIB (UTC+7) so slots on the same day always match
+    return Math.floor((sec + 7 * 3600) / 86400);
+  }
+  const rawStart = Number(slot?.start_time || 0);
+  if (rawStart > 1e9) {
+    const sec = rawStart > 1e12 ? Math.floor(rawStart / 1000) : rawStart;
+    return Math.floor((sec + 7 * 3600) / 86400);
+  }
+  const txt = String(slot?.time_text || '');
+  const isoMatch = txt.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return Number(isoMatch[1]) * 10000 + Number(isoMatch[2]) * 100 + Number(isoMatch[3]);
+  }
+  const dmyMatch = txt.match(/(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?/);
+  if (dmyMatch) {
+    const yr = dmyMatch[3] ? Number(dmyMatch[3].length === 2 ? `20${dmyMatch[3]}` : dmyMatch[3]) : 2000;
+    return yr * 10000 + Number(dmyMatch[2]) * 100 + Number(dmyMatch[1]);
+  }
+  return idx;
+}
+
+function extractSlotTimeBounds(slot, idx) {
+  const txt = String(slot?.time_text || '');
+  const matches = Array.from(txt.matchAll(/\b(\d{1,2})[:.](\d{2})\b/g)).map(
+    (m) => Number(m[1]) * 60 + Number(m[2])
+  );
+  if (matches.length > 0) {
+    return {
+      startMin: matches[0],
+      endMin: matches[matches.length - 1],
+      idx,
+    };
+  }
+  const s = Number(slot?.start_time || 0);
+  const e = Number(slot?.end_time || 0);
+  if (s > 0 || e > 0) {
+    const toMinOfDay = (ts) => {
+      if (!ts) return 0;
+      const sec = ts > 1e12 ? Math.floor(ts / 1000) : ts;
+      return Math.floor(((sec + 7 * 3600) % 86400) / 60);
+    };
+    const startMin = s > 0 ? toMinOfDay(s) : toMinOfDay(e);
+    const endMin = e > 0 ? toMinOfDay(e) : startMin;
+    return { startMin, endMin, idx };
+  }
+  return { startMin: idx, endMin: idx, idx };
+}
+
+function selectPickupSlot(timeSlotList, datePref = 'farthest', timePref = 'farthest') {
+  if (!Array.isArray(timeSlotList) || timeSlotList.length === 0) return null;
+  const enriched = timeSlotList.map((slot, idx) => ({
+    slot,
+    idx,
+    dateVal: extractSlotDateValue(slot, idx),
+    time: extractSlotTimeBounds(slot, idx),
+  }));
+
+  const targetDateVal = datePref === 'nearest'
+    ? Math.min(...enriched.map((x) => x.dateVal))
+    : Math.max(...enriched.map((x) => x.dateVal));
+
+  const sameDateSlots = enriched.filter((x) => x.dateVal === targetDateVal);
+  const candidates = sameDateSlots.length > 0 ? sameDateSlots : enriched;
+
+  candidates.sort((a, b) => {
+    if (timePref === 'nearest') {
+      if (a.time.startMin !== b.time.startMin) return a.time.startMin - b.time.startMin;
+      if (a.time.endMin !== b.time.endMin) return a.time.endMin - b.time.endMin;
+      return a.idx - b.idx;
+    }
+    if (b.time.endMin !== a.time.endMin) return b.time.endMin - a.time.endMin;
+    if (b.time.startMin !== a.time.startMin) return b.time.startMin - a.time.startMin;
+    return b.idx - a.idx;
+  });
+
+  return candidates[0]?.slot || timeSlotList[0];
 }
 
 async function shopeeFetchRaw(env, apiPath, { method = 'GET', accessToken = '', shopId = '', query = null, body = null } = {}) {
@@ -215,7 +321,13 @@ async function refreshShopToken(env, shopId, saved) {
   return { error: refreshed?.error || 'refresh_failed', message: refreshed?.message || 'Gagal refresh token' };
 }
 
-async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, { skipTracking = false } = {}) {
+async function autoArrangeOrder(
+  env,
+  shopId,
+  orderSn,
+  preferredOverride = null,
+  { skipTracking = false, pickupDatePref = null, pickupTimePref = null } = {}
+) {
   if (!env.SHOPEE_KV) {
     return { arranged: false, skipped: true, reason: 'SHOPEE_KV binding not configured yet' };
   }
@@ -260,6 +372,9 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, 
     };
   }
 
+  const resolvedDatePref = pickupDatePref === 'nearest' ? 'nearest' : 'farthest';
+  const resolvedTimePref = pickupTimePref === 'nearest' ? 'nearest' : 'farthest';
+
   const preferredMethod = preferredOverride === 'dropoff'
     ? 'dropoff'
     : preferredOverride === 'pickup'
@@ -270,8 +385,8 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, 
   const shipBody = { order_sn: orderSn };
 
   if (preferredMethod === 'pickup' && info.pickup?.address_list?.length) {
-    const addr = info.pickup.address_list[0];
-    const slot = addr.time_slot_list?.[0];
+    const addr = pickPreferredPickupAddress(info.pickup.address_list);
+    const slot = selectPickupSlot(addr?.time_slot_list, resolvedDatePref, resolvedTimePref);
     shipBody.pickup = {
       address_id: addr.address_id,
       ...(slot?.pickup_time_id ? { pickup_time_id: slot.pickup_time_id } : {}),
@@ -280,8 +395,8 @@ async function autoArrangeOrder(env, shopId, orderSn, preferredOverride = null, 
     const branchId = info.dropoff?.branch_list?.[0]?.branch_id;
     shipBody.dropoff = branchId ? { branch_id: branchId } : {};
   } else if (info.pickup?.address_list?.length) {
-    const addr = info.pickup.address_list[0];
-    const slot = addr.time_slot_list?.[0];
+    const addr = pickPreferredPickupAddress(info.pickup.address_list);
+    const slot = selectPickupSlot(addr?.time_slot_list, resolvedDatePref, resolvedTimePref);
     shipBody.pickup = {
       address_id: addr.address_id,
       ...(slot?.pickup_time_id ? { pickup_time_id: slot.pickup_time_id } : {}),
@@ -338,6 +453,8 @@ export default {
         env: env.SHOPEE_ENV || 'sandbox',
         autoArrange: autoCfg.enabled,
         defaultShippingMethod: autoCfg.defaultMethod,
+        pickupDatePref: autoCfg.pickupDatePref,
+        pickupTimePref: autoCfg.pickupTimePref,
         webhookUrl: `${url.origin}/api/shopee/webhook`,
         cron: '* * * * *',
         timestamp: new Date().toISOString(),
@@ -356,6 +473,8 @@ export default {
         const nextCfg = {
           enabled: typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
           defaultMethod: body.defaultMethod === 'dropoff' ? 'dropoff' : (body.defaultMethod === 'pickup' ? 'pickup' : current.defaultMethod),
+          pickupDatePref: body.pickupDatePref === 'nearest' ? 'nearest' : (body.pickupDatePref === 'farthest' ? 'farthest' : current.pickupDatePref),
+          pickupTimePref: body.pickupTimePref === 'nearest' ? 'nearest' : (body.pickupTimePref === 'farthest' ? 'farthest' : current.pickupTimePref),
           updatedAt: new Date().toISOString(),
         };
         await env.SHOPEE_KV.put(getAutoArrangeConfigKey(env), JSON.stringify(nextCfg));
@@ -543,7 +662,11 @@ export default {
             targetShopId,
             orderSn,
             autoCfg.defaultMethod,
-            { skipTracking: true }
+            {
+              skipTracking: true,
+              pickupDatePref: autoCfg.pickupDatePref,
+              pickupTimePref: autoCfg.pickupTimePref,
+            }
           );
         }
       }
@@ -786,7 +909,10 @@ export default {
             subrequestBudget -= group.length * 2;
             const packGroup = await Promise.all(
               group.map(async (ord) => {
-                const packRes = await autoArrangeOrder(env, shopId, ord.order_sn, autoCfg.defaultMethod).catch((e) => ({
+                const packRes = await autoArrangeOrder(env, shopId, ord.order_sn, autoCfg.defaultMethod, {
+                  pickupDatePref: autoCfg.pickupDatePref,
+                  pickupTimePref: autoCfg.pickupTimePref,
+                }).catch((e) => ({
                   arranged: false,
                   reason: e?.message || 'auto_pack_error',
                 }));
@@ -1204,7 +1330,13 @@ export default {
       if (!shopId) {
         return jsonResponse({ ok: false, error: 'shopId tidak ditemukan di KV.' }, 400);
       }
-      const result = await autoArrangeOrder(env, shopId, orderSn, shippingMethod);
+      const autoCfg = await getAutoArrangeConfig(env);
+      const pickupDatePref = body.pickupDatePref === 'nearest' ? 'nearest' : (body.pickupDatePref === 'farthest' ? 'farthest' : autoCfg.pickupDatePref);
+      const pickupTimePref = body.pickupTimePref === 'nearest' ? 'nearest' : (body.pickupTimePref === 'farthest' ? 'farthest' : autoCfg.pickupTimePref);
+      const result = await autoArrangeOrder(env, shopId, orderSn, shippingMethod, {
+        pickupDatePref,
+        pickupTimePref,
+      });
       return jsonResponse({ ok: Boolean(result.arranged), shop_id: shopId, order_sn: orderSn, ...result });
     }
 
@@ -1467,7 +1599,11 @@ export default {
           const readyOrders = (listRes?.response?.order_list || []).slice(0, 12);
           for (const o of readyOrders) {
             if (!o?.order_sn) continue;
-            const res = await autoArrangeOrder(env, targetShopId, o.order_sn, autoCfg.defaultMethod, { skipTracking: true }).catch((e) => ({
+            const res = await autoArrangeOrder(env, targetShopId, o.order_sn, autoCfg.defaultMethod, {
+              skipTracking: true,
+              pickupDatePref: autoCfg.pickupDatePref,
+              pickupTimePref: autoCfg.pickupTimePref,
+            }).catch((e) => ({
               arranged: false,
               reason: e?.message || 'cron_auto_pack_error',
             }));
