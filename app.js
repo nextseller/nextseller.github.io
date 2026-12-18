@@ -128,13 +128,28 @@ const homeFilters = {
 const VALID_MODULES = new Set(['home', 'orders', 'setting', 'chat', 'mine']);
 const VALID_SETTING_PANELS = new Set(['orders', 'print', 'ai', 'stores', 'worker']);
 
+function getSurfacePrefix() {
+  const attr = String(document.body?.dataset?.surface || '').trim().toLowerCase();
+  if (attr === 'mobile') return '/m';
+  if (attr === 'web') return '/web';
+  const firstSeg = String(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').split('/')[0].toLowerCase();
+  if (firstSeg === 'm') return '/m';
+  return '/web';
+}
+
+function isMobileSurface() {
+  return getSurfacePrefix() === '/m';
+}
+
 function parseRouteTarget() {
   const hashRaw = String(window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
   if (hashRaw === 'integration') return { module: 'setting', panel: 'stores' };
   if (hashRaw === 'service') return { module: 'setting', panel: 'ai' };
   if (VALID_MODULES.has(hashRaw)) return { module: hashRaw, panel: null };
 
-  const pathSeg = String(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').split('/')[0].toLowerCase();
+  const segs = String(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  const pathSegRaw = (segs[0] === 'web' || segs[0] === 'm') ? (segs[1] || '') : (segs[0] || '');
+  const pathSeg = pathSegRaw.toLowerCase();
   if (pathSeg === 'integration') return { module: 'setting', panel: 'stores' };
   if (pathSeg === 'service') return { module: 'setting', panel: 'ai' };
   if (VALID_MODULES.has(pathSeg)) return { module: pathSeg, panel: null };
@@ -173,7 +188,7 @@ function parseRouteTarget() {
         shopName: sp.get('shop_name') || '',
         region: sp.get('region') || 'ID'
       };
-      window.history.replaceState({ module: 'setting', settingPanel: 'stores' }, '', '/setting');
+      window.history.replaceState({ module: 'setting', settingPanel: 'stores' }, '', `${getSurfacePrefix()}/setting`);
     }
   } catch {}
 })();
@@ -602,54 +617,61 @@ function updateAuthGateUI(errMsg = '') {
   const errBox = document.getElementById('loginErrorMsg');
 
   if (!authReady) {
-    gate.style.display = 'flex';
-    shell.style.display = 'none';
-    checking.style.display = 'block';
-    btn.style.display = 'none';
+    if (gate) gate.style.display = 'flex';
+    if (shell) shell.style.display = 'none';
+    if (checking) checking.style.display = 'block';
+    if (btn) btn.style.display = 'none';
     return;
   }
   if (!firebaseReady || !currentUser) {
-    gate.style.display = 'flex';
-    shell.style.display = 'none';
-    checking.style.display = 'none';
-    btn.style.display = firebaseReady ? 'inline-flex' : 'none';
-    if (errMsg) {
+    if (gate) gate.style.display = 'flex';
+    if (shell) shell.style.display = 'none';
+    if (checking) checking.style.display = 'none';
+    if (btn) btn.style.display = firebaseReady ? 'inline-flex' : 'none';
+    if (errMsg && errBox) {
       errBox.textContent = errMsg;
       errBox.style.display = 'block';
     }
     return;
   }
 
-  gate.style.display = 'none';
-  shell.style.display = 'flex';
-  errBox.style.display = 'none';
+  if (gate) gate.style.display = 'none';
+  if (shell) shell.style.display = 'flex';
+  if (errBox) errBox.style.display = 'none';
 
   const displayName = currentUser.displayName || currentUser.email || 'Admin';
-  document.getElementById('userAvatarInitial').textContent = displayName.charAt(0).toUpperCase();
-  document.getElementById('userDisplayLabel').textContent = displayName.split(' ')[0];
-  document.getElementById('userMenuName').textContent = displayName;
-  document.getElementById('userMenuEmail').textContent = currentUser.email || '';
+  const avatarEl = document.getElementById('userAvatarInitial');
+  const dispEl = document.getElementById('userDisplayLabel');
+  const menuNameEl = document.getElementById('userMenuName');
+  const menuEmailEl = document.getElementById('userMenuEmail');
+  if (avatarEl) avatarEl.textContent = displayName.charAt(0).toUpperCase();
+  if (dispEl) dispEl.textContent = displayName.split(' ')[0];
+  if (menuNameEl) menuNameEl.textContent = displayName;
+  if (menuEmailEl) menuEmailEl.textContent = currentUser.email || '';
 }
 
 async function handleLoginClick() {
   if (!firebaseReady || !auth) return;
   const btn = document.getElementById('loginPageGoogleBtn');
   const errBox = document.getElementById('loginErrorMsg');
+  const btnLabel = btn?.querySelector('span');
   try {
-    btn.disabled = true;
-    btn.querySelector('span').textContent = 'Menghubungkan ke Google...';
-    errBox.style.display = 'none';
+    if (btn) btn.disabled = true;
+    if (btnLabel) btnLabel.textContent = 'Menghubungkan ke Google...';
+    if (errBox) errBox.style.display = 'none';
     await signInWithPopup(auth, googleProvider);
     showToast('Berhasil masuk dengan akun Google.');
   } catch (err) {
     const msg = err?.code === 'auth/popup-blocked'
       ? 'Popup login diblokir browser. Izinkan popup lalu coba lagi.'
       : 'Login Google gagal: ' + (err?.message || err);
-    errBox.textContent = msg;
-    errBox.style.display = 'block';
+    if (errBox) {
+      errBox.textContent = msg;
+      errBox.style.display = 'block';
+    }
   } finally {
-    btn.disabled = false;
-    btn.querySelector('span').textContent = 'Masuk dengan Akun Google';
+    if (btn) btn.disabled = false;
+    if (btnLabel) btnLabel.textContent = 'Masuk dengan Akun Google';
   }
 }
 
@@ -1245,19 +1267,27 @@ function renderOrdersTable() {
   renderMobileStatusTabs();
   renderMobileOrderCards(filtered);
 
-  document.getElementById('subtabPrintableCount').textContent = baseFiltered.length;
-  document.getElementById('subtabToGetLabelCount').textContent = baseFiltered.filter(o => !o.trackingNumber).length;
+  const subPrintableEl = document.getElementById('subtabPrintableCount');
+  if (subPrintableEl) subPrintableEl.textContent = baseFiltered.length;
+  const subToGetLabelEl = document.getElementById('subtabToGetLabelCount');
+  if (subToGetLabelEl) subToGetLabelEl.textContent = baseFiltered.filter(o => !o.trackingNumber).length;
 
   const slice = filtered.slice(0, pageSize);
-  document.getElementById('paginationRangeText').textContent = slice.length
-    ? `1 - ${slice.length} of ${filtered.length}`
-    : `0 - 0 of 0`;
+  const pageTextEl = document.getElementById('paginationRangeText');
+  if (pageTextEl) {
+    pageTextEl.textContent = slice.length
+      ? `1 - ${slice.length} of ${filtered.length}`
+      : `0 - 0 of 0`;
+  }
 
   const tbody = document.getElementById('ordersTableBody');
+  if (!tbody) return;
   tbody.innerHTML = '';
 
   const selectAllCb = document.getElementById('selectAllOrdersCb');
-  selectAllCb.checked = slice.length > 0 && slice.every(o => selectedOrderIds.has(o.id));
+  if (selectAllCb) {
+    selectAllCb.checked = slice.length > 0 && slice.every(o => selectedOrderIds.has(o.id));
+  }
 
   if (slice.length === 0) {
     const tr = document.createElement('tr');
@@ -1427,7 +1457,8 @@ function renderOrdersTable() {
       if (e.target.checked) selectedOrderIds.add(id);
       else selectedOrderIds.delete(id);
       const allSlice = getFilteredOrders().slice(0, pageSize);
-      document.getElementById('selectAllOrdersCb').checked = allSlice.length > 0 && allSlice.every(o => selectedOrderIds.has(o.id));
+      const selectAllCbEl = document.getElementById('selectAllOrdersCb');
+      if (selectAllCbEl) selectAllCbEl.checked = allSlice.length > 0 && allSlice.every(o => selectedOrderIds.has(o.id));
       updateSelectedCountDisplay();
     });
   });
@@ -2079,8 +2110,11 @@ function openOrderDetailModal(id) {
   if (!ord) return;
   const imgLookup = buildProductImageLookup();
   const enrichedItems = enrichOrderItemImages(ord.items || [], imgLookup);
-  document.getElementById('detailModalTitle').textContent = `Detail Pesanan ${ord.internalNo}`;
-  document.getElementById('detailModalBody').innerHTML = `
+  const titleEl = document.getElementById('detailModalTitle');
+  if (titleEl) titleEl.textContent = `Detail Pesanan ${ord.internalNo}`;
+  const bodyEl = document.getElementById('detailModalBody');
+  if (!bodyEl) return;
+  bodyEl.innerHTML = `
     <div style="display:grid;gap:10px;font-size:12.5px;">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#F9FAFB;padding:10px 12px;border-radius:6px;border:1px solid var(--border);">
         <div><span style="color:var(--text-muted);">No. Marketplace:</span><br/><strong class="font-mono">${escHtml(ord.orderSn)}</strong></div>
@@ -2765,6 +2799,15 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
     target = 'home';
   }
 
+  if (!isMobileSurface() && (target === 'chat' || target === 'mine')) {
+    if (target === 'chat') {
+      target = 'setting';
+      panelOverride = panelOverride || 'ai';
+    } else {
+      target = 'orders';
+    }
+  }
+
   activeModule = target;
 
   document.querySelectorAll('.top-menu-btn').forEach(b => {
@@ -2789,6 +2832,7 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
   };
   if (mobileTitleEl) mobileTitleEl.textContent = headerTitles[target] || 'NextSeller';
   if (mobileBackBtn) mobileBackBtn.classList.toggle('visible', target === 'setting');
+  document.title = `${headerTitles[target] || 'NextSeller'} — NextSeller OMS`;
 
   document.querySelectorAll('.module-view').forEach(v => v.classList.remove('active'));
   const sectionEl = document.getElementById(`module-${target}`);
@@ -2812,7 +2856,7 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
   }
 
   if (pushUrl) {
-    const targetPath = `/${target}`;
+    const targetPath = `${getSurfacePrefix()}/${target}`;
     if (window.location.pathname !== targetPath || window.location.hash) {
       try {
         window.history.pushState({ module: target }, '', targetPath);
@@ -3606,7 +3650,7 @@ function updateShopeeAuthHref(baseUrl) {
   }
   const qp = new URLSearchParams({ open: '1' });
   if (currentUser?.uid) qp.set('uid', currentUser.uid);
-  const returnBase = `${window.location.origin}/setting`;
+  const returnBase = `${window.location.origin}${getSurfacePrefix()}/setting`;
   qp.set('return_to', returnBase);
   link.href = `${clean}/api/shopee/auth-url?${qp.toString()}`;
 }
@@ -3744,12 +3788,27 @@ function renderAll() {
   if (activeModule === 'mine') renderMobileMine();
 }
 
-// --- Event Wiring ---
-document.getElementById('loginPageGoogleBtn').addEventListener('click', handleLoginClick);
-document.getElementById('menuSignOutBtn').addEventListener('click', async () => {
+// --- Event Wiring (Null-Safe Across /web and /m HTML Surfaces) ---
+const onId = (id, evt, handler) => {
+  document.getElementById(id)?.addEventListener(evt, handler);
+};
+
+onId('loginPageGoogleBtn', 'click', handleLoginClick);
+onId('menuSignOutBtn', 'click', async () => {
   closeAllDropdowns();
   if (auth) await signOut(auth);
   showToast('Anda telah keluar.');
+});
+onId('switchToMobileBtn', 'click', () => {
+  closeAllDropdowns();
+  const targetMod = ['home', 'orders', 'setting'].includes(activeModule) ? activeModule : 'orders';
+  window.location.href = `/m/${targetMod}`;
+});
+onId('mobileSwitchDesktopBtn', 'click', () => {
+  const targetMod = ['home', 'orders', 'setting'].includes(activeModule)
+    ? activeModule
+    : (activeModule === 'chat' ? 'service' : 'orders');
+  window.location.href = `/web/${targetMod}`;
 });
 
 document.querySelectorAll('.top-menu-btn').forEach(btn => {
@@ -3764,11 +3823,11 @@ document.querySelectorAll('[data-goto-module]').forEach(btn => {
     switchModule(btn.dataset.gotoModule);
   });
 });
-document.getElementById('brandHomeBtn').addEventListener('click', (e) => {
+onId('brandHomeBtn', 'click', (e) => {
   e.preventDefault();
   switchModule('home');
 });
-document.getElementById('globalSettingsBtn').addEventListener('click', (e) => {
+onId('globalSettingsBtn', 'click', (e) => {
   e.preventDefault();
   switchModule('setting');
 });
@@ -3794,25 +3853,30 @@ document.querySelectorAll('#homePeriodChips [data-home-period]').forEach(btn => 
     renderHomePage();
   });
 });
-document.getElementById('homeStartDate').addEventListener('change', (e) => { homeFilters.customStart = e.target.value; renderHomePage(); });
-document.getElementById('homeEndDate').addEventListener('change', (e) => { homeFilters.customEnd = e.target.value; renderHomePage(); });
-document.getElementById('homeMarketplaceFilter').addEventListener('change', (e) => { homeFilters.marketplace = e.target.value; renderHomePage(); });
-document.getElementById('homeStoreFilter').addEventListener('change', (e) => { homeFilters.store = e.target.value; renderHomePage(); });
-document.getElementById('homeLogisticsFilter').addEventListener('change', (e) => { homeFilters.logistics = e.target.value; renderHomePage(); });
-document.getElementById('homePaymentFilter').addEventListener('change', (e) => { homeFilters.payment = e.target.value; renderHomePage(); });
-document.getElementById('homeStatusFilter').addEventListener('change', (e) => { homeFilters.status = e.target.value; renderHomePage(); });
-document.getElementById('homeResetFiltersBtn').addEventListener('click', () => {
+onId('homeStartDate', 'change', (e) => { homeFilters.customStart = e.target.value; renderHomePage(); });
+onId('homeEndDate', 'change', (e) => { homeFilters.customEnd = e.target.value; renderHomePage(); });
+onId('homeMarketplaceFilter', 'change', (e) => { homeFilters.marketplace = e.target.value; renderHomePage(); });
+onId('homeStoreFilter', 'change', (e) => { homeFilters.store = e.target.value; renderHomePage(); });
+onId('homeLogisticsFilter', 'change', (e) => { homeFilters.logistics = e.target.value; renderHomePage(); });
+onId('homePaymentFilter', 'change', (e) => { homeFilters.payment = e.target.value; renderHomePage(); });
+onId('homeStatusFilter', 'change', (e) => { homeFilters.status = e.target.value; renderHomePage(); });
+onId('homeResetFiltersBtn', 'click', () => {
   Object.assign(homeFilters, { period: 'today', customStart: '', customEnd: '', marketplace: 'All', store: 'All', logistics: 'All', payment: 'All', status: 'All' });
   document.querySelectorAll('#homePeriodChips [data-home-period]').forEach((b, i) => b.classList.toggle('active', i === 0));
-  document.getElementById('homeCustomDateRow').style.display = 'none';
-  document.getElementById('homeStartDate').value = '';
-  document.getElementById('homeEndDate').value = '';
-  document.getElementById('homePaymentFilter').value = 'All';
-  document.getElementById('homeStatusFilter').value = 'All';
+  const customRow = document.getElementById('homeCustomDateRow');
+  if (customRow) customRow.style.display = 'none';
+  const hs = document.getElementById('homeStartDate');
+  const he = document.getElementById('homeEndDate');
+  const hp = document.getElementById('homePaymentFilter');
+  const hst = document.getElementById('homeStatusFilter');
+  if (hs) hs.value = '';
+  if (he) he.value = '';
+  if (hp) hp.value = 'All';
+  if (hst) hst.value = 'All';
   renderHomePage();
   showToast('Filter Home direset.');
 });
-document.getElementById('homeSyncBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
+onId('homeSyncBtn', 'click', () => syncFromCloudflareWorker(false));
 
 // Sidebar Collapsible Processing Group
 document.querySelectorAll('[data-collapse-group]').forEach(btn => {
@@ -3833,7 +3897,8 @@ document.querySelectorAll('[data-collapse-group]').forEach(btn => {
     chip.addEventListener('click', () => {
       filters[key] = chip.dataset.val;
       if (key === 'paymentQuick') {
-        document.getElementById('advCodSelect').value = chip.dataset.val === 'All' ? '' : chip.dataset.val;
+        const advCodEl = document.getElementById('advCodSelect');
+        if (advCodEl) advCodEl.value = chip.dataset.val === 'All' ? '' : chip.dataset.val;
         filters.adv.cod = chip.dataset.val === 'All' ? '' : chip.dataset.val;
       }
       renderAllFilterChipCounts();
@@ -3843,10 +3908,12 @@ document.querySelectorAll('[data-collapse-group]').forEach(btn => {
 });
 
 // Toggle Other 10 Filters
-document.getElementById('toggleOtherFiltersBtn').addEventListener('click', () => {
+onId('toggleOtherFiltersBtn', 'click', () => {
   const grid = document.getElementById('otherFiltersGrid');
+  if (!grid) return;
   const collapsed = grid.classList.toggle('collapsed');
-  document.getElementById('toggleOtherLabel').textContent = collapsed ? 'Expand (10 Filters)' : 'Collapse Filters';
+  const lbl = document.getElementById('toggleOtherLabel');
+  if (lbl) lbl.textContent = collapsed ? 'Expand (10 Filters)' : 'Collapse Filters';
 });
 
 document.querySelectorAll('#otherFiltersGrid select').forEach(sel => {
@@ -3857,26 +3924,28 @@ document.querySelectorAll('#otherFiltersGrid select').forEach(sel => {
   });
 });
 
-document.getElementById('orderMarkSelect').addEventListener('change', (e) => { filters.orderMark = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('timeRangeSelect').addEventListener('change', (e) => {
+onId('orderMarkSelect', 'change', (e) => { filters.orderMark = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+onId('timeRangeSelect', 'change', (e) => {
   filters.timeRange = e.target.value;
   const custom = e.target.value === 'Custom Dates';
-  document.getElementById('customStartDate').style.display = custom ? 'inline-block' : 'none';
-  document.getElementById('customEndDate').style.display = custom ? 'inline-block' : 'none';
+  const cs = document.getElementById('customStartDate');
+  const ce = document.getElementById('customEndDate');
+  if (cs) cs.style.display = custom ? 'inline-block' : 'none';
+  if (ce) ce.style.display = custom ? 'inline-block' : 'none';
   renderAllFilterChipCounts();
   renderOrdersTable();
 });
-document.getElementById('customStartDate').addEventListener('change', (e) => { filters.customStart = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('customEndDate').addEventListener('change', (e) => { filters.customEnd = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('searchFieldSelect').addEventListener('change', (e) => {
+onId('customStartDate', 'change', (e) => { filters.customStart = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+onId('customEndDate', 'change', (e) => { filters.customEnd = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+onId('searchFieldSelect', 'change', (e) => {
   filters.searchField = e.target.value;
   const mField = document.getElementById('mobileSearchFieldSelect');
   if (mField) mField.value = e.target.value;
   renderAllFilterChipCounts();
   renderOrdersTable();
 });
-document.getElementById('searchMatchMode').addEventListener('change', (e) => { filters.searchMode = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
-document.getElementById('orderSearchInput').addEventListener('input', (e) => {
+onId('searchMatchMode', 'change', (e) => { filters.searchMode = e.target.value; renderAllFilterChipCounts(); renderOrdersTable(); });
+onId('orderSearchInput', 'input', (e) => {
   filters.searchQuery = e.target.value;
   const mInput = document.getElementById('mobileOrderSearchInput');
   if (mInput) mInput.value = e.target.value;
@@ -3884,22 +3953,25 @@ document.getElementById('orderSearchInput').addEventListener('input', (e) => {
   renderOrdersTable();
 });
 
-document.getElementById('saveFiltersBtn').addEventListener('click', () => {
+onId('saveFiltersBtn', 'click', () => {
   if (currentUser?.uid) {
     localStorage.setItem(`nextseller_saved_filter_${currentUser.uid}`, JSON.stringify(filters));
   }
   showToast('Filter aktif berhasil disimpan.');
 });
-document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+onId('resetFiltersBtn', 'click', () => {
   Object.assign(filters, createDefaultFilters());
   document.querySelectorAll('#otherFiltersGrid select').forEach(s => { s.value = ''; });
-  document.getElementById('orderMarkSelect').value = 'All';
-  document.getElementById('timeRangeSelect').value = 'Order Time';
-  document.getElementById('customStartDate').value = '';
-  document.getElementById('customEndDate').value = '';
-  document.getElementById('customStartDate').style.display = 'none';
-  document.getElementById('customEndDate').style.display = 'none';
-  document.getElementById('orderSearchInput').value = '';
+  const om = document.getElementById('orderMarkSelect');
+  const tr = document.getElementById('timeRangeSelect');
+  const cs = document.getElementById('customStartDate');
+  const ce = document.getElementById('customEndDate');
+  const os = document.getElementById('orderSearchInput');
+  if (om) om.value = 'All';
+  if (tr) tr.value = 'Order Time';
+  if (cs) { cs.value = ''; cs.style.display = 'none'; }
+  if (ce) { ce.value = ''; ce.style.display = 'none'; }
+  if (os) os.value = '';
   renderAllFilterChipCounts();
   renderOrdersTable();
   showToast('Semua filter direset.');
@@ -3914,8 +3986,8 @@ document.querySelectorAll('.subtab-btn[data-subtab]').forEach(btn => {
     renderOrdersTable();
   });
 });
-document.getElementById('pageSizeSelect').addEventListener('change', (e) => { pageSize = Number(e.target.value); renderOrdersTable(); });
-document.getElementById('selectAllOrdersCb').addEventListener('change', (e) => {
+onId('pageSizeSelect', 'change', (e) => { pageSize = Number(e.target.value); renderOrdersTable(); });
+onId('selectAllOrdersCb', 'change', (e) => {
   const slice = getFilteredOrders().slice(0, pageSize);
   selectedOrderIds.clear();
   if (e.target.checked) slice.forEach(o => selectedOrderIds.add(o.id));
@@ -3929,6 +4001,7 @@ const bindDropdown = (btnId, menuId) => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     const menu = document.getElementById(menuId);
+    if (!menu) return;
     const wasOpen = menu.classList.contains('open');
     closeAllDropdowns();
     if (!wasOpen) menu.classList.add('open');
@@ -3981,7 +4054,7 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
 });
 
 // Utility Toolbar Buttons
-document.getElementById('repackBtn').addEventListener('click', async () => {
+onId('repackBtn', 'click', async () => {
   const targets = getTargetOrdersForBulk();
   if (!targets.length) return showToast('Pilih pesanan untuk di-Repack.');
   for (const o of targets) {
@@ -3996,26 +4069,28 @@ document.getElementById('repackBtn').addEventListener('click', async () => {
   showToast(`${targets.length} pesanan dipindahkan ke In-Process Orders.`);
 });
 
-document.getElementById('scanAndShipBtn').addEventListener('click', () => {
-  document.getElementById('scanResultBox').innerHTML = '';
+onId('scanAndShipBtn', 'click', () => {
+  const box = document.getElementById('scanResultBox');
+  if (box) box.innerHTML = '';
   openModal('scanModal');
-  setTimeout(() => document.getElementById('scanTrackingInput').focus(), 80);
+  setTimeout(() => document.getElementById('scanTrackingInput')?.focus(), 80);
 });
 
-document.getElementById('scanTrackingInput').addEventListener('keydown', (e) => {
+onId('scanTrackingInput', 'keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
-    document.getElementById('executeScanShipBtn').click();
+    document.getElementById('executeScanShipBtn')?.click();
   }
 });
 
-document.getElementById('executeScanShipBtn').addEventListener('click', async () => {
-  const code = document.getElementById('scanTrackingInput').value.trim().toLowerCase();
+onId('executeScanShipBtn', 'click', async () => {
+  const inp = document.getElementById('scanTrackingInput');
+  const code = inp?.value.trim().toLowerCase() || '';
   if (!code) return;
   const match = state.orders.find(o => (o.trackingNumber || '').toLowerCase() === code || o.orderSn.toLowerCase() === code || o.internalNo.toLowerCase() === code);
   const resBox = document.getElementById('scanResultBox');
   if (!match) {
-    resBox.innerHTML = `<span style="color:var(--danger);font-weight:600;">Pesanan/Resi tidak ditemukan: ${escHtml(code)}</span>`;
+    if (resBox) resBox.innerHTML = `<span style="color:var(--danger);font-weight:600;">Pesanan/Resi tidak ditemukan: ${escHtml(code)}</span>`;
     return;
   }
   setToPickupOverride(match.orderSn || match.id, false);
@@ -4023,11 +4098,11 @@ document.getElementById('executeScanShipBtn').addEventListener('click', async ()
   await persistOrderToFirestore(match);
   saveLocalState();
   renderAll();
-  resBox.innerHTML = `<span style="color:var(--success);font-weight:600;">Berhasil! ${escHtml(match.internalNo)} (${escHtml(match.orderSn)}) dipindahkan ke Shipped.</span>`;
-  document.getElementById('scanTrackingInput').value = '';
+  if (resBox) resBox.innerHTML = `<span style="color:var(--success);font-weight:600;">Berhasil! ${escHtml(match.internalNo)} (${escHtml(match.orderSn)}) dipindahkan ke Shipped.</span>`;
+  if (inp) inp.value = '';
 });
 
-document.getElementById('importExportBtn').addEventListener('click', () => {
+onId('importExportBtn', 'click', () => {
   const rows = getFilteredOrders();
   const csv = [
     ['InternalNo', 'OrderSN', 'Store', 'Buyer', 'Courier', 'Method', 'TrackingNo', 'Payment', 'TotalIDR', 'Status'].join(','),
@@ -4041,12 +4116,12 @@ document.getElementById('importExportBtn').addEventListener('click', () => {
   showToast(`Diekspor ${rows.length} pesanan ke CSV.`);
 });
 
-document.getElementById('bannerSyncWorkerBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
+onId('bannerSyncWorkerBtn', 'click', () => syncFromCloudflareWorker(false));
 
 // User Menu Shortcuts -> Unified Setting Center Panels
-document.getElementById('menuOpenIntegrationBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('setting', true, 'stores'); });
-document.getElementById('menuOpenServiceBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('setting', true, 'ai'); });
-document.getElementById('menuOpenAutoRulesBtn').addEventListener('click', () => { closeAllDropdowns(); switchModule('setting', true, 'orders'); });
+onId('menuOpenIntegrationBtn', 'click', () => { closeAllDropdowns(); switchModule('setting', true, 'stores'); });
+onId('menuOpenServiceBtn', 'click', () => { closeAllDropdowns(); switchModule('setting', true, 'ai'); });
+onId('menuOpenAutoRulesBtn', 'click', () => { closeAllDropdowns(); switchModule('setting', true, 'orders'); });
 
 // Unified Setting Panel Navigation & Save Handlers
 document.querySelectorAll('[data-setting-nav]').forEach(btn => {
@@ -4055,13 +4130,13 @@ document.querySelectorAll('[data-setting-nav]').forEach(btn => {
 
 const saveAutomationFromSetting = async (msg) => {
   state.automation = {
-    autoArrangeEnabled: document.getElementById('settingAutoArrangeSel').value === 'true',
-    defaultMethod: document.getElementById('settingDefaultShipMethodSel').value,
+    autoArrangeEnabled: (document.getElementById('settingAutoArrangeSel')?.value ?? String(state.automation?.autoArrangeEnabled)) === 'true',
+    defaultMethod: document.getElementById('settingDefaultShipMethodSel')?.value || state.automation?.defaultMethod || 'pickup',
     pickupDatePref: document.getElementById('settingPickupDatePrefSel')?.value === 'nearest' ? 'nearest' : 'farthest',
     pickupTimePref: document.getElementById('settingPickupTimePrefSel')?.value === 'nearest' ? 'nearest' : 'farthest',
-    defaultPickupAddress: document.getElementById('settingDefaultPickupAddrInput').value.trim(),
-    printPaperSize: document.getElementById('settingPrintPaperSizeSel').value,
-    autoUpdatePrinted: document.getElementById('settingAutoUpdatePrintedSel').value === 'true'
+    defaultPickupAddress: document.getElementById('settingDefaultPickupAddrInput')?.value.trim() ?? (state.automation?.defaultPickupAddress || ''),
+    printPaperSize: document.getElementById('settingPrintPaperSizeSel')?.value || state.automation?.printPaperSize || '100x150',
+    autoUpdatePrinted: (document.getElementById('settingAutoUpdatePrintedSel')?.value ?? String(state.automation?.autoUpdatePrinted ?? true)) === 'true'
   };
   await Promise.all([
     persistAutomationToFirestore(),
@@ -4071,23 +4146,26 @@ const saveAutomationFromSetting = async (msg) => {
   renderAll();
   showToast(msg);
 };
-document.getElementById('saveSettingOrdersBtn').addEventListener('click', () => saveAutomationFromSetting('Pengaturan order & Auto-Pack disimpan.'));
-document.getElementById('saveSettingPrintBtn').addEventListener('click', () => saveAutomationFromSetting('Pengaturan cetak disimpan.'));
-document.getElementById('settingSyncOrdersBtn').addEventListener('click', () => syncFromCloudflareWorker(false));
-document.getElementById('settingCreateManualOrderBtn').addEventListener('click', () => {
+onId('saveSettingOrdersBtn', 'click', () => saveAutomationFromSetting('Pengaturan order & Auto-Pack disimpan.'));
+onId('saveSettingPrintBtn', 'click', () => saveAutomationFromSetting('Pengaturan cetak disimpan.'));
+onId('settingSyncOrdersBtn', 'click', () => syncFromCloudflareWorker(false));
+onId('settingCreateManualOrderBtn', 'click', () => {
   const prods = Array.isArray(state.products) ? state.products : [];
-  document.getElementById('manualSkuSel').innerHTML = prods.length
-    ? prods.map(p => `<option value="${escHtml(p.sku)}">${escHtml(p.sku)} · ${escHtml(p.name)} (${formatIDR(p.price)})</option>`).join('')
-    : '<option value="">Belum ada SKU Shopee — sync produk dulu</option>';
+  const skuSel = document.getElementById('manualSkuSel');
+  if (skuSel) {
+    skuSel.innerHTML = prods.length
+      ? prods.map(p => `<option value="${escHtml(p.sku)}">${escHtml(p.sku)} · ${escHtml(p.name)} (${formatIDR(p.price)})</option>`).join('')
+      : '<option value="">Belum ada SKU Shopee — sync produk dulu</option>';
+  }
   openModal('manualOrderModal');
 });
 
-document.getElementById('saveManualOrderBtn').addEventListener('click', async () => {
-  const skuId = document.getElementById('manualSkuSel').value;
+onId('saveManualOrderBtn', 'click', async () => {
+  const skuId = document.getElementById('manualSkuSel')?.value || '';
   const sku = (state.products || []).find(p => p.sku === skuId);
   if (!sku) return showToast('Sync produk Shopee dulu sebelum membuat pesanan manual.');
-  const qty = Math.max(1, Number(document.getElementById('manualQtyInput').value || 1));
-  const buyer = document.getElementById('manualBuyerInput').value.trim();
+  const qty = Math.max(1, Number(document.getElementById('manualQtyInput')?.value || 1));
+  const buyer = document.getElementById('manualBuyerInput')?.value.trim() || '';
   if (!buyer) return showToast('Masukkan nama pembeli.');
   const ord = {
     id: `ord_${Date.now()}`,
@@ -4102,10 +4180,10 @@ document.getElementById('saveManualOrderBtn').addEventListener('click', async ()
     province: 'Indonesia',
     country: 'Indonesia',
     address: 'Manual Order',
-    courier: document.getElementById('manualCourierSel').value,
-    shippingMethod: document.getElementById('manualMethodSel').value,
+    courier: document.getElementById('manualCourierSel')?.value || 'Shopee-ID-SPX',
+    shippingMethod: document.getElementById('manualMethodSel')?.value || 'pickup',
     trackingNumber: '',
-    paymentMethod: document.getElementById('manualPaySel').value,
+    paymentMethod: document.getElementById('manualPaySel')?.value || 'Prepaid',
     warehouse: 'Default Warehouse',
     labelPrinted: false,
     pickListPrinted: false,
@@ -4143,12 +4221,12 @@ const clearPrintConfirm = () => {
   pendingPrintConfirm = null;
   closeModal('printConfirmModal');
 };
-document.getElementById('printConfirmCloseBtn').addEventListener('click', clearPrintConfirm);
-document.getElementById('printConfirmNotPrintedBtn').addEventListener('click', () => {
+onId('printConfirmCloseBtn', 'click', clearPrintConfirm);
+onId('printConfirmNotPrintedBtn', 'click', () => {
   clearPrintConfirm();
   showToast('Status cetak tidak diubah (tetap belum dicetak).');
 });
-document.getElementById('printConfirmMarkPrintedBtn').addEventListener('click', async () => {
+onId('printConfirmMarkPrintedBtn', 'click', async () => {
   if (!pendingPrintConfirm) return clearPrintConfirm();
   const btn = document.getElementById('printConfirmMarkPrintedBtn');
   const { orderIds = [], flagsToMark = {} } = pendingPrintConfirm;
@@ -4178,46 +4256,45 @@ document.querySelectorAll('[data-close-modal]').forEach(btn => {
 });
 
 // AI Chat Panel
-document.getElementById('saveAiChatSettingsBtn').addEventListener('click', async () => {
-  const delayRaw = document.getElementById('aiReplyDelay').value;
+onId('saveAiChatSettingsBtn', 'click', async () => {
+  const delayRaw = document.getElementById('aiReplyDelay')?.value ?? '';
   state.aiChat = {
-    enabled: document.getElementById('aiChatEnabled').value === 'true',
-    autoSendMode: document.getElementById('aiAutoSendMode').value,
-    tone: document.getElementById('aiTone').value,
+    enabled: (document.getElementById('aiChatEnabled')?.value ?? 'true') === 'true',
+    autoSendMode: document.getElementById('aiAutoSendMode')?.value || 'auto_send',
+    tone: document.getElementById('aiTone')?.value || 'ramah_sopan',
     replyDelaySeconds: delayRaw === '' ? '' : Number(delayRaw),
-    shopPersona: document.getElementById('aiShopPersona').value.trim(),
-    handoffKeywords: document.getElementById('aiHandoffKeywords').value.trim(),
-    storeKnowledge: document.getElementById('aiStoreKnowledge').value.trim()
+    shopPersona: document.getElementById('aiShopPersona')?.value.trim() || '',
+    handoffKeywords: document.getElementById('aiHandoffKeywords')?.value.trim() || '',
+    storeKnowledge: document.getElementById('aiStoreKnowledge')?.value.trim() || ''
   };
   await persistAiSettingsToFirestore();
   saveLocalState();
   showToast('Pengaturan AI Balas Chat Shopee disimpan.');
 });
 
-document.getElementById('generateAiReplyBtn').addEventListener('click', async () => {
+onId('generateAiReplyBtn', 'click', async () => {
   const btn = document.getElementById('generateAiReplyBtn');
   const statusEl = document.getElementById('aiReplyStatusLine');
   const previewEl = document.getElementById('aiReplyPreview');
-  const buyerMessage = document.getElementById('testBuyerMessage').value.trim();
-  const buyerName = document.getElementById('testBuyerName').value.trim() || 'Kak';
+  const buyerMessage = document.getElementById('testBuyerMessage')?.value.trim() || '';
+  const buyerName = document.getElementById('testBuyerName')?.value.trim() || 'Kak';
   if (!buyerMessage) return showToast('Masukkan pesan pembeli dulu.');
 
-  const ordId = document.getElementById('testOrderContext').value;
+  const ordId = document.getElementById('testOrderContext')?.value || '';
   const ord = ordId ? state.orders.find(o => o.id === ordId) : null;
-  const delayRaw = document.getElementById('aiReplyDelay').value;
+  const delayRaw = document.getElementById('aiReplyDelay')?.value ?? '';
   const aiSettings = {
-    enabled: document.getElementById('aiChatEnabled').value === 'true',
-    autoSendMode: document.getElementById('aiAutoSendMode').value,
-    tone: document.getElementById('aiTone').value,
+    enabled: (document.getElementById('aiChatEnabled')?.value ?? 'true') === 'true',
+    autoSendMode: document.getElementById('aiAutoSendMode')?.value || 'auto_send',
+    tone: document.getElementById('aiTone')?.value || 'ramah_sopan',
     replyDelaySeconds: delayRaw === '' ? 0 : Number(delayRaw),
-    shopPersona: document.getElementById('aiShopPersona').value.trim(),
-    handoffKeywords: document.getElementById('aiHandoffKeywords').value.trim(),
-    storeKnowledge: document.getElementById('aiStoreKnowledge').value.trim()
+    shopPersona: document.getElementById('aiShopPersona')?.value.trim() || '',
+    handoffKeywords: document.getElementById('aiHandoffKeywords')?.value.trim() || '',
+    storeKnowledge: document.getElementById('aiStoreKnowledge')?.value.trim() || ''
   };
 
-  btn.disabled = true;
-  btn.textContent = 'Menyusun Balasan...';
-  statusEl.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.textContent = 'Menyusun Balasan...'; }
+  if (statusEl) statusEl.style.display = 'none';
   try {
     const resp = await fetch(`${getApiBase()}/api/ai/shopee-chat-reply`, {
       method: 'POST',
@@ -4232,17 +4309,20 @@ document.getElementById('generateAiReplyBtn').addEventListener('click', async ()
     });
     const data = await safeJson(resp);
     if (!resp.ok) throw new Error(data.error || 'Gagal menghubungi AI');
-    previewEl.value = data.reply || '';
-    statusEl.style.display = 'inline';
-    statusEl.style.color = data.escalateToAdmin ? 'var(--danger)' : 'var(--success)';
-    statusEl.textContent = data.escalateToAdmin ? `Eskalasi Admin (${data.matchedKeywords.join(', ')})` : `Siap Kirim (${data.model || 'Gemini'})`;
+    if (previewEl) previewEl.value = data.reply || '';
+    if (statusEl) {
+      statusEl.style.display = 'inline';
+      statusEl.style.color = data.escalateToAdmin ? 'var(--danger)' : 'var(--success)';
+      statusEl.textContent = data.escalateToAdmin ? `Eskalasi Admin (${data.matchedKeywords.join(', ')})` : `Siap Kirim (${data.model || 'Gemini'})`;
+    }
   } catch (err) {
-    statusEl.style.display = 'inline';
-    statusEl.style.color = 'var(--danger)';
-    statusEl.textContent = err.message || 'Gagal menghubungi AI';
+    if (statusEl) {
+      statusEl.style.display = 'inline';
+      statusEl.style.color = 'var(--danger)';
+      statusEl.textContent = err.message || 'Gagal menghubungi AI';
+    }
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Buat Balasan AI';
+    if (btn) { btn.disabled = false; btn.textContent = 'Buat Balasan AI'; }
   }
 });
 
@@ -4265,19 +4345,19 @@ document.querySelectorAll('[data-region-tab]').forEach(btn => {
     renderIntegrationPage();
   });
 });
-document.getElementById('storeSearchInput').addEventListener('input', (e) => {
+onId('storeSearchInput', 'input', (e) => {
   integrationSearchQuery = e.target.value;
   renderIntegrationPage();
 });
-document.getElementById('addNewStoreBtn').addEventListener('click', openConnectShopeeModal);
-document.getElementById('syncAllStoresBtn').addEventListener('click', async () => {
+onId('addNewStoreBtn', 'click', openConnectShopeeModal);
+onId('syncAllStoresBtn', 'click', async () => {
   await fetchConnectedShops(false, true);
   await syncFromCloudflareWorker(false);
 });
-document.getElementById('saveModalWorkerUrlBtn').addEventListener('click', async () => {
+onId('saveModalWorkerUrlBtn', 'click', async () => {
   const uid = currentUser?.uid;
   if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
-  const urlVal = document.getElementById('modalWorkerUrlInput').value.trim().replace(/\/+$/, '');
+  const urlVal = document.getElementById('modalWorkerUrlInput')?.value.trim().replace(/\/+$/, '') || '';
   if (!urlVal) return showToast('Masukkan URL Cloudflare Worker dulu.');
   state.shopeeConfig.cfWorkerUrl = urlVal;
   localStorage.setItem(`nextseller_cf_worker_url_${uid}`, urlVal);
@@ -4287,7 +4367,7 @@ document.getElementById('saveModalWorkerUrlBtn').addEventListener('click', async
   openConnectShopeeModal();
   showToast('URL Engine Worker disimpan. Silakan klik Login dengan Akun Shopee.');
 });
-document.getElementById('refreshStoresAfterLoginBtn').addEventListener('click', async () => {
+onId('refreshStoresAfterLoginBtn', 'click', async () => {
   await fetchConnectedShops(false, true);
   closeModal('connectShopeeModal');
   if (getEffectiveWorkerUrl()) {
@@ -4296,14 +4376,14 @@ document.getElementById('refreshStoresAfterLoginBtn').addEventListener('click', 
   }
 });
 
-document.getElementById('cfWorkerBaseUrl').addEventListener('input', (e) => {
+onId('cfWorkerBaseUrl', 'input', (e) => {
   updateShopeeAuthHref(e.target.value);
 });
 
-document.getElementById('saveShopeeConfigBtn').addEventListener('click', async () => {
+onId('saveShopeeConfigBtn', 'click', async () => {
   const uid = currentUser?.uid;
   if (!uid) return showToast('Silakan masuk dengan akun Google terlebih dahulu.');
-  const cfUrl = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '');
+  const cfUrl = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || '';
   state.shopeeConfig.cfWorkerUrl = cfUrl;
   localStorage.setItem(`nextseller_cf_worker_url_${uid}`, cfUrl);
   saveLocalState();
@@ -4319,12 +4399,14 @@ document.getElementById('saveShopeeConfigBtn').addEventListener('click', async (
   }
 });
 
-document.getElementById('enableShopeePushBtn').addEventListener('click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+onId('enableShopeePushBtn', 'click', async () => {
+  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
-  out.style.display = 'block';
-  out.textContent = 'Mendaftarkan Live Webhook Shopee (Push Code 3)...';
+  if (out) {
+    out.style.display = 'block';
+    out.textContent = 'Mendaftarkan Live Webhook Shopee (Push Code 3)...';
+  }
   try {
     const resp = await fetch(`${base}/api/shopee/push-config`, {
       method: 'POST',
@@ -4335,52 +4417,56 @@ document.getElementById('enableShopeePushBtn').addEventListener('click', async (
       })
     });
     const data = await safeJson(resp);
-    out.textContent = JSON.stringify(data, null, 2);
+    if (out) out.textContent = JSON.stringify(data, null, 2);
     if (data.ok) showToast('Live Webhook Shopee (Push Code 3) berhasil diaktifkan!');
     else showToast(`Shopee merespons: ${data.shopee_response?.message || data.shopee_response?.error || 'Periksa log console'}`);
   } catch (err) {
-    out.textContent = JSON.stringify({ error: err.message }, null, 2);
+    if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
   }
 });
 
-document.getElementById('checkShopeePushBtn').addEventListener('click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+onId('checkShopeePushBtn', 'click', async () => {
+  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
-  out.style.display = 'block';
-  out.textContent = 'Memeriksa konfigurasi push & log webhook...';
+  if (out) {
+    out.style.display = 'block';
+    out.textContent = 'Memeriksa konfigurasi push & log webhook...';
+  }
   try {
     const [cfgResp, evResp] = await Promise.all([
       fetch(`${base}/api/shopee/push-config`),
       fetch(`${base}/api/shopee/events`)
     ]);
     const [cfgJson, evJson] = await Promise.all([safeJson(cfgResp), safeJson(evResp)]);
-    out.textContent = JSON.stringify({
-      push_config: cfgJson,
-      recent_webhook_events: (evJson.events || []).slice(0, 10)
-    }, null, 2);
+    if (out) {
+      out.textContent = JSON.stringify({
+        push_config: cfgJson,
+        recent_webhook_events: (evJson.events || []).slice(0, 10)
+      }, null, 2);
+    }
     showToast('Status push & log webhook dimuat.');
   } catch (err) {
-    out.textContent = JSON.stringify({ error: err.message }, null, 2);
+    if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
   }
 });
 
-document.getElementById('testCfWorkerBtn').addEventListener('click', async () => {
-  const base = document.getElementById('cfWorkerBaseUrl').value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
+onId('testCfWorkerBtn', 'click', async () => {
+  const base = document.getElementById('cfWorkerBaseUrl')?.value.trim().replace(/\/+$/, '') || getEffectiveWorkerUrl();
   const out = document.getElementById('apiConsoleOutput');
   if (!base) return showToast('Masukkan URL Cloudflare Worker dulu.');
-  out.style.display = 'block';
+  if (out) out.style.display = 'block';
   try {
     const resp = await fetch(`${base}/api/health`);
     const data = await safeJson(resp);
-    out.textContent = JSON.stringify(data, null, 2);
+    if (out) out.textContent = JSON.stringify(data, null, 2);
     if (resp.ok && !data.error) showToast('Koneksi Worker berhasil.');
   } catch (err) {
-    out.textContent = JSON.stringify({ error: err.message }, null, 2);
+    if (out) out.textContent = JSON.stringify({ error: err.message }, null, 2);
   }
 });
 
-document.getElementById('mobileSidebarToggle')?.addEventListener('click', (e) => {
+onId('mobileSidebarToggle', 'click', (e) => {
   e.stopPropagation();
   document.getElementById('erpSidebar')?.classList.toggle('mobile-open');
 });
@@ -4392,7 +4478,7 @@ document.addEventListener('click', (e) => {
 });
 
 // Mobile Navigation & Views Wiring
-document.getElementById('mobileBackBtn')?.addEventListener('click', () => {
+onId('mobileBackBtn', 'click', () => {
   switchModule('mine');
 });
 document.querySelectorAll('[data-mobile-nav]').forEach(btn => {
@@ -4401,40 +4487,41 @@ document.querySelectorAll('[data-mobile-nav]').forEach(btn => {
   });
 });
 
-document.getElementById('mobileHomeSyncIconBtn')?.addEventListener('click', () => syncFromCloudflareWorker(false));
-document.getElementById('mobileHomeFilterBtn')?.addEventListener('click', () => {
+onId('mobileHomeSyncIconBtn', 'click', () => syncFromCloudflareWorker(false));
+onId('mobileHomeFilterBtn', 'click', () => {
   document.querySelector('#module-home .filter-card')?.classList.toggle('mobile-filter-open');
 });
-document.getElementById('mobileHomeMoreBtn')?.addEventListener('click', () => {
+onId('mobileHomeMoreBtn', 'click', () => {
   activeStatus = 'all';
   switchModule('orders');
 });
 
-document.getElementById('mobileSearchFieldSelect')?.addEventListener('change', (e) => {
+onId('mobileSearchFieldSelect', 'change', (e) => {
   filters.searchField = e.target.value;
   const dSel = document.getElementById('searchFieldSelect');
   if (dSel) dSel.value = e.target.value;
   renderAllFilterChipCounts();
   renderOrdersTable();
 });
-document.getElementById('mobileOrderSearchInput')?.addEventListener('input', (e) => {
+onId('mobileOrderSearchInput', 'input', (e) => {
   filters.searchQuery = e.target.value;
   const dInp = document.getElementById('orderSearchInput');
   if (dInp) dInp.value = e.target.value;
   renderAllFilterChipCounts();
   renderOrdersTable();
 });
-document.getElementById('mobileOrderScanBtn')?.addEventListener('click', () => {
-  document.getElementById('scanResultBox').innerHTML = '';
+onId('mobileOrderScanBtn', 'click', () => {
+  const box = document.getElementById('scanResultBox');
+  if (box) box.innerHTML = '';
   openModal('scanModal');
   setTimeout(() => document.getElementById('scanTrackingInput')?.focus(), 80);
 });
-document.getElementById('mobileSortSelect')?.addEventListener('change', (e) => {
+onId('mobileSortSelect', 'change', (e) => {
   mobileSort = e.target.value || 'time_desc';
   renderOrdersTable();
 });
-document.getElementById('mobileOpenFilterSheetBtn')?.addEventListener('click', openMobileFilterSheet);
-document.getElementById('mobileFilterApplyBtn')?.addEventListener('click', () => {
+onId('mobileOpenFilterSheetBtn', 'click', openMobileFilterSheet);
+onId('mobileFilterApplyBtn', 'click', () => {
   filters.marketplace = document.getElementById('mfMkt')?.value || 'All';
   filters.store = document.getElementById('mfStore')?.value || 'All';
   filters.logistics = document.getElementById('mfLogistics')?.value || 'All';
@@ -4445,7 +4532,7 @@ document.getElementById('mobileFilterApplyBtn')?.addEventListener('click', () =>
   renderAllFilterChipCounts();
   renderOrdersTable();
 });
-document.getElementById('mobileFilterResetBtn')?.addEventListener('click', () => {
+onId('mobileFilterResetBtn', 'click', () => {
   Object.assign(filters, createDefaultFilters());
   const dInp = document.getElementById('orderSearchInput');
   if (dInp) dInp.value = '';
@@ -4456,10 +4543,10 @@ document.getElementById('mobileFilterResetBtn')?.addEventListener('click', () =>
   renderOrdersTable();
   showToast('Filter direset.');
 });
-document.getElementById('mobileBulkFab')?.addEventListener('click', openMobileBulkSheet);
+onId('mobileBulkFab', 'click', openMobileBulkSheet);
 
 // Mobile Chat Actions
-document.getElementById('mobileChatToggleBtn')?.addEventListener('click', async () => {
+onId('mobileChatToggleBtn', 'click', async () => {
   state.aiChat.enabled = !state.aiChat.enabled;
   fillAiSettingsForm();
   renderMobileChat();
@@ -4467,10 +4554,10 @@ document.getElementById('mobileChatToggleBtn')?.addEventListener('click', async 
   saveLocalState();
   showToast(state.aiChat.enabled ? 'AI Balas Chat diaktifkan.' : 'AI Balas Chat dimatikan.');
 });
-document.getElementById('mobileChatOpenSettingsBtn')?.addEventListener('click', () => {
+onId('mobileChatOpenSettingsBtn', 'click', () => {
   switchModule('setting', true, 'ai');
 });
-document.getElementById('mobileChatGenerateBtn')?.addEventListener('click', async () => {
+onId('mobileChatGenerateBtn', 'click', async () => {
   const btn = document.getElementById('mobileChatGenerateBtn');
   const statusEl = document.getElementById('mobileChatStatusLine');
   const previewEl = document.getElementById('mobileChatReplyPreview');
@@ -4513,7 +4600,7 @@ document.getElementById('mobileChatGenerateBtn')?.addEventListener('click', asyn
     if (btn) { btn.disabled = false; btn.textContent = 'Buat Balasan AI'; }
   }
 });
-document.getElementById('mobileChatCopyReplyBtn')?.addEventListener('click', () => {
+onId('mobileChatCopyReplyBtn', 'click', () => {
   const val = document.getElementById('mobileChatReplyPreview')?.value.trim() || '';
   if (!val) return showToast('Belum ada teks balasan untuk disalin.');
   copyText(val, 'Balasan AI');
@@ -4525,8 +4612,8 @@ document.querySelectorAll('[data-mine-panel]').forEach(btn => {
     switchModule('setting', true, btn.dataset.minePanel);
   });
 });
-document.getElementById('mobileMineSyncBtn')?.addEventListener('click', () => syncFromCloudflareWorker(false));
-document.getElementById('mobileSwitchAccountBtn')?.addEventListener('click', async () => {
+onId('mobileMineSyncBtn', 'click', () => syncFromCloudflareWorker(false));
+onId('mobileSwitchAccountBtn', 'click', async () => {
   if (!firebaseReady || !auth) return;
   try {
     const switchProvider = new GoogleAuthProvider();
@@ -4539,7 +4626,7 @@ document.getElementById('mobileSwitchAccountBtn')?.addEventListener('click', asy
     }
   }
 });
-document.getElementById('mobileSignOutBtn')?.addEventListener('click', async () => {
+onId('mobileSignOutBtn', 'click', async () => {
   if (auth) await signOut(auth);
   showToast('Anda telah keluar.');
 });
@@ -4553,25 +4640,33 @@ function restoreSavedFilters(uid = currentUser?.uid) {
     const saved = JSON.parse(raw);
     if (!saved || typeof saved !== 'object') return;
     Object.assign(filters, saved);
-    if (filters.orderMark) document.getElementById('orderMarkSelect').value = filters.orderMark;
-    if (filters.timeRange) {
-      document.getElementById('timeRangeSelect').value = filters.timeRange;
+    const om = document.getElementById('orderMarkSelect');
+    const tr = document.getElementById('timeRangeSelect');
+    const cs = document.getElementById('customStartDate');
+    const ce = document.getElementById('customEndDate');
+    const sf = document.getElementById('searchFieldSelect');
+    const sm = document.getElementById('searchMatchMode');
+    const os = document.getElementById('orderSearchInput');
+    const msf = document.getElementById('mobileSearchFieldSelect');
+    const mos = document.getElementById('mobileOrderSearchInput');
+
+    if (filters.orderMark && om) om.value = filters.orderMark;
+    if (filters.timeRange && tr) {
+      tr.value = filters.timeRange;
       const isCustom = filters.timeRange === 'Custom Dates';
-      document.getElementById('customStartDate').style.display = isCustom ? 'inline-block' : 'none';
-      document.getElementById('customEndDate').style.display = isCustom ? 'inline-block' : 'none';
+      if (cs) cs.style.display = isCustom ? 'inline-block' : 'none';
+      if (ce) ce.style.display = isCustom ? 'inline-block' : 'none';
     }
-    if (filters.customStart) document.getElementById('customStartDate').value = filters.customStart;
-    if (filters.customEnd) document.getElementById('customEndDate').value = filters.customEnd;
+    if (filters.customStart && cs) cs.value = filters.customStart;
+    if (filters.customEnd && ce) ce.value = filters.customEnd;
     if (filters.searchField) {
-      document.getElementById('searchFieldSelect').value = filters.searchField;
-      const mField = document.getElementById('mobileSearchFieldSelect');
-      if (mField) mField.value = filters.searchField;
+      if (sf) sf.value = filters.searchField;
+      if (msf) msf.value = filters.searchField;
     }
-    if (filters.searchMode) document.getElementById('searchMatchMode').value = filters.searchMode;
+    if (filters.searchMode && sm) sm.value = filters.searchMode;
     if (filters.searchQuery) {
-      document.getElementById('orderSearchInput').value = filters.searchQuery;
-      const mInp = document.getElementById('mobileOrderSearchInput');
-      if (mInp) mInp.value = filters.searchQuery;
+      if (os) os.value = filters.searchQuery;
+      if (mos) mos.value = filters.searchQuery;
     }
   } catch {}
 }

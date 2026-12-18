@@ -10,11 +10,17 @@
       var search = window.location.search || '';
       var hash = window.location.hash || '';
       var fullTarget = path + search + hash;
+      var rootTarget = '/';
+      if (/^\/m(\/|$)/i.test(path)) {
+        rootTarget = '/m/';
+      } else if (/^\/web(\/|$)/i.test(path)) {
+        rootTarget = '/web/';
+      }
       try {
         sessionStorage.setItem('nextseller_spa_redirect', fullTarget);
-        window.location.replace('/');
+        window.location.replace(rootTarget);
       } catch (e) {
-        window.location.replace('/?_spa=' + encodeURIComponent(fullTarget));
+        window.location.replace(rootTarget + '?_spa=' + encodeURIComponent(fullTarget));
       }
     })();
   </script>

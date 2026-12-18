@@ -14,7 +14,17 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '2mb' }));
 app.use('/vendor/jspdf', express.static(path.join(__dirname, 'node_modules/jspdf/dist')));
-app.use(express.static(__dirname));
+function isMobileUserAgent(ua = '') {
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(String(ua || ''));
+}
+
+function sendHtmlFile(res, relPath) {
+  const target = path.join(__dirname, relPath);
+  if (fs.existsSync(target)) {
+    return res.sendFile(target);
+  }
+  return res.status(404).send('Page not found');
+}
 
 // In-memory store for incoming Shopee Open Platform webhook events during verification/sandbox
 const recentWebhookEvents = [];
@@ -146,18 +156,32 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
   }
 });
 
+app.get(['/web', '/web/', '/web/orders', '/web/orders/'], (_req, res) => sendHtmlFile(res, 'web/orders/index.html'));
+app.get(['/web/home', '/web/home/'], (_req, res) => sendHtmlFile(res, 'web/home/index.html'));
+app.get(['/web/setting', '/web/setting/'], (_req, res) => sendHtmlFile(res, 'web/setting/index.html'));
+app.get(['/web/integration', '/web/integration/'], (_req, res) => sendHtmlFile(res, 'web/integration/index.html'));
+app.get(['/web/service', '/web/service/'], (_req, res) => sendHtmlFile(res, 'web/service/index.html'));
+
+app.get(['/m', '/m/', '/m/orders', '/m/orders/'], (_req, res) => sendHtmlFile(res, 'm/orders/index.html'));
+app.get(['/m/home', '/m/home/'], (_req, res) => sendHtmlFile(res, 'm/home/index.html'));
+app.get(['/m/chat', '/m/chat/'], (_req, res) => sendHtmlFile(res, 'm/chat/index.html'));
+app.get(['/m/mine', '/m/mine/'], (_req, res) => sendHtmlFile(res, 'm/mine/index.html'));
+app.get(['/m/setting', '/m/setting/'], (_req, res) => sendHtmlFile(res, 'm/setting/index.html'));
+app.get(['/m/integration', '/m/integration/'], (_req, res) => sendHtmlFile(res, 'm/integration/index.html'));
+app.get(['/m/service', '/m/service/'], (_req, res) => sendHtmlFile(res, 'm/service/index.html'));
+
 app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
-  const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
-  const tabIndexPath = cleanTab ? path.join(__dirname, cleanTab, 'index.html') : '';
-  if (tabIndexPath && fs.existsSync(tabIndexPath)) {
-    return res.sendFile(tabIndexPath);
-  }
-  const indexPath = path.join(__dirname, 'index.html');
-  if (fs.existsSync(indexPath)) {
-    return res.sendFile(indexPath);
-  }
-  return res.status(404).send('index.html not found');
+  const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase() || 'orders';
+  const mobile = isMobileUserAgent(req.get('user-agent'));
+  const webTab = cleanTab === 'chat' ? 'service' : (cleanTab === 'mine' ? 'orders' : cleanTab);
+  const destPath = mobile ? `/m/${cleanTab}` : `/web/${webTab}`;
+  const rawUrl = String(req.originalUrl || '');
+  const qIdx = rawUrl.indexOf('?');
+  const suffix = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+  return res.redirect(302, destPath + suffix);
 });
+
+app.use(express.static(__dirname, { index: false }));
 
 app.listen(PORT, HOST, () => {
   console.log(`Server listening on http://${HOST}:${PORT}`);

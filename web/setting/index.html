@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Setting — NextSeller OMS</title>
+  <meta name="description" content="Enterprise Omnichannel Order Management System: kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, Summary List SKU, dan AI balas chat." />
+  <meta property="og:title" content="Setting — NextSeller OMS" />
+  <meta property="og:description" content="Enterprise Omnichannel Order Management System untuk marketplace Shopee dan omni-channel." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="/vendor/jspdf/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body data-surface="web" data-page-route="setting">
+  <!-- Google Login Gate -->
+  <main class="auth-gate" id="authGate">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-icon" style="background:var(--erp-purple);color:#FFFFFF;">N</span>
+        <span>NextSeller OMS</span>
+      </div>
+      <h1 class="auth-title">Masuk ke Enterprise OMS</h1>
+      <p class="auth-desc">
+        Kelola pesanan Shopee otomatis (Drop Off &amp; Pickup), cetak resi massal, Summary List SKU, dan AI balas chat dalam satu workspace terpadu.
+      </p>
+      <div id="authCheckingState" style="font-size:12.5px;color:var(--text-muted);padding:8px 0;">
+        Memeriksa sesi login Google...
+      </div>
+      <button type="button" class="google-signin-btn" id="loginPageGoogleBtn" style="display:none;">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+        </svg>
+        <span>Masuk dengan Akun Google</span>
+      </button>
+      <div class="auth-error" id="loginErrorMsg"></div>
+      <div class="auth-divider"></div>
+      <p class="auth-footnote">
+        Data pesanan, pengaturan kurir, dan konfigurasi AI tersimpan aman di Firebase Firestore sesuai akun Google Anda.
+      </p>
+    </div>
+  </main>
+
+  <!-- Main Desktop ERP Shell -->
+  <div class="erp-shell" id="appShell" style="display:none;">
+    <header class="erp-topbar">
+      <div class="topbar-left">
+        <button type="button" class="top-icon-btn" id="mobileSidebarToggle" aria-label="Toggle sidebar" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <a href="/web/home" class="brand-logo" id="brandHomeBtn">
+          <span class="brand-icon">N</span>
+          <span>NextSeller</span>
+        </a>
+        <nav class="top-menu" id="topMenuNav" aria-label="Navigasi utama">
+          <a href="/web/home" class="top-menu-btn" data-module="home">Home</a>
+          <a href="/web/orders" class="top-menu-btn" data-module="orders">Orders</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="dropdown-wrap">
+          <button type="button" class="top-icon-btn" id="notifBtn" aria-label="Notifikasi pesanan">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="notif-count" id="notifBadge">0</span>
+          </button>
+          <div class="dropdown-menu align-right" id="notifMenu" style="width:290px;">
+            <div style="padding:8px 12px;font-weight:700;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+              <span>Notifikasi Sistem</span>
+            </div>
+            <div id="notifList" style="max-height:240px;overflow-y:auto;padding:4px 0;"></div>
+          </div>
+        </div>
+
+        <a href="/web/setting" class="top-icon-btn active" id="globalSettingsBtn" aria-label="Buka halaman Setting">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </a>
+
+        <div class="dropdown-wrap">
+          <button type="button" class="user-trigger" id="userProfileBtn">
+            <span class="user-avatar" id="userAvatarInitial">N</span>
+            <span id="userDisplayLabel" style="overflow:hidden;text-overflow:ellipsis;">Akun</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="dropdown-menu align-right" id="userProfileMenu" style="width:220px;">
+            <div style="padding:8px 12px;border-bottom:1px solid var(--border);">
+              <div id="userMenuName" style="font-weight:600;color:var(--text-main);">NextSeller</div>
+              <div id="userMenuEmail" style="font-size:11px;color:var(--text-muted);word-break:break-all;"></div>
+            </div>
+            <button type="button" class="dropdown-item" id="menuOpenIntegrationBtn">Integrasi Marketplace</button>
+            <button type="button" class="dropdown-item" id="menuOpenServiceBtn">Service &amp; AI Chat</button>
+            <button type="button" class="dropdown-item" id="menuOpenAutoRulesBtn">Pengaturan Sistem</button>
+            <button type="button" class="dropdown-item" id="switchToMobileBtn">Tampilan Mobile (/m)</button>
+            <div class="dropdown-sep"></div>
+            <button type="button" class="dropdown-item" id="menuSignOutBtn" style="color:var(--danger);">Keluar dari Google</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="erp-body">
+      <aside class="erp-sidebar hidden-on-page" id="erpSidebar">
+        <div class="sidebar-group" style="border-bottom:none;">
+          <button type="button" class="sidebar-group-btn" data-collapse-group="processing">
+            <span>Processing Orders</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="sidebar-group-items" id="sidebarProcessingList"></div>
+        </div>
+      </aside>
+
+      <main class="erp-main">
+        <!-- Module 0: Home Overview Page -->
+        <section class="module-view" id="module-home">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Home · Ringkasan Penjualan &amp; Pesanan</h2>
+              <p class="module-sub">Pantau omset, perbandingan dengan periode sebelumnya, dan distribusi status pesanan secara real-time.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" id="homeSyncBtn">Sync Shopee</button>
+              <button type="button" class="btn btn-primary" data-goto-module="orders">Kelola Pesanan</button>
+            </div>
+          </div>
+
+          <div class="erp-card filter-card">
+            <div class="filter-row">
+              <div class="filter-label">Periode:</div>
+              <div class="filter-chips" id="homePeriodChips">
+                <button type="button" class="filter-chip active" data-home-period="today">Hari Ini</button>
+                <button type="button" class="filter-chip" data-home-period="yesterday">Kemarin</button>
+                <button type="button" class="filter-chip" data-home-period="7days">7 Hari Terakhir</button>
+                <button type="button" class="filter-chip" data-home-period="30days">30 Hari Terakhir</button>
+                <button type="button" class="filter-chip" data-home-period="this_month">Bulan Ini</button>
+                <button type="button" class="filter-chip" data-home-period="last_month">Bulan Kemarin</button>
+                <button type="button" class="filter-chip" data-home-period="custom">Tanggal</button>
+              </div>
+            </div>
+            <div id="homeCustomDateRow" style="display:none;align-items:center;gap:8px;padding:6px 0 6px 118px;flex-wrap:wrap;">
+              <span style="font-size:12px;color:var(--text-muted);">Dari:</span>
+              <input type="date" id="homeStartDate" class="erp-input-sm" style="width:140px;" />
+              <span style="font-size:12px;color:var(--text-muted);">Sampai:</span>
+              <input type="date" id="homeEndDate" class="erp-input-sm" style="width:140px;" />
+            </div>
+            <div class="search-filter-bar" style="margin-top:4px;">
+              <div class="search-group">
+                <select id="homeMarketplaceFilter" class="erp-select-sm" style="width:155px;"><option value="All">Marketplace: All</option></select>
+                <select id="homeStoreFilter" class="erp-select-sm" style="width:190px;"><option value="All">Toko: All</option></select>
+                <select id="homeLogisticsFilter" class="erp-select-sm" style="width:185px;"><option value="All">Kurir: All</option></select>
+                <select id="homePaymentFilter" class="erp-select-sm" style="width:150px;">
+                  <option value="All">Pembayaran: All</option>
+                  <option value="COD">COD</option>
+                  <option value="Prepaid">Prepaid</option>
+                </select>
+                <select id="homeStatusFilter" class="erp-select-sm" style="width:175px;">
+                  <option value="All">Status: Semua Valid</option>
+                  <option value="all_including_cancel">Semua (Termasuk Batal)</option>
+                  <option value="new">New Orders</option>
+                  <option value="in_process">In-Process Orders</option>
+                  <option value="to_pickup">To Pickup Orders</option>
+                  <option value="shipped">Shipped</option>
+                  <option value="completed">Completed</option>
+                  <option value="unpaid">Unpaid Orders</option>
+                  <option value="cancel">Cancel Order</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="homeResetFiltersBtn">Reset Filter</button>
+            </div>
+          </div>
+
+          <!-- Home KPI Summary -->
+          <div class="kpi-grid" id="homeKpiGrid"></div>
+
+          <!-- Summary Order per Status -->
+          <div class="erp-card home-status-card" style="padding:14px 16px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+              <h3 style="margin:0;font-size:13.5px;">Summary Order Berdasarkan Status</h3>
+              <span id="homePeriodCaption" style="font-size:11.5px;color:var(--text-muted);"></span>
+            </div>
+            <div class="home-status-grid" id="homeStatusGrid"></div>
+          </div>
+
+          <!-- Store & Logistics Breakdown -->
+          <div class="grid-2">
+            <div class="erp-card" style="overflow-x:auto;">
+              <div style="padding:12px 14px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px;">Ringkasan per Toko</div>
+              <table class="orders-table" style="min-width:460px;">
+                <thead><tr><th>Toko</th><th>Order</th><th>COD</th><th>Prepaid</th><th>Omset</th></tr></thead>
+                <tbody id="homeStoreBreakdownBody"></tbody>
+              </table>
+            </div>
+            <div class="erp-card" style="overflow-x:auto;">
+              <div style="padding:12px 14px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px;">Ringkasan per Kurir / Logistik</div>
+              <table class="orders-table" style="min-width:460px;">
+                <thead><tr><th>Kurir</th><th>Paket</th><th>Pickup</th><th>Dropoff</th><th>Omset</th></tr></thead>
+                <tbody id="homeCourierBreakdownBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Module 1: Orders Workspace -->
+        <section class="module-view" id="module-orders">
+          <div class="erp-card filter-card desktop-only-filter-card">
+            <div class="filter-row">
+              <div class="filter-label">Marketplace:</div>
+              <div class="filter-chips" data-filter-group="marketplace">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+              </div>
+            </div>
+
+            <div class="filter-row">
+              <div class="filter-label">Store:</div>
+              <div class="filter-chips" data-filter-group="store">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+              </div>
+            </div>
+
+            <div class="filter-row">
+              <div class="filter-label">Logistics:</div>
+              <div class="filter-chips" data-filter-group="logistics">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+              </div>
+            </div>
+
+            <div class="filter-row">
+              <div class="filter-label">Warehouse:</div>
+              <div class="filter-chips" data-filter-group="warehouse">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+                <button type="button" class="filter-chip" data-val="Default Warehouse">Default Warehouse</button>
+              </div>
+            </div>
+
+            <div class="filter-row">
+              <div class="filter-label">Print Status:</div>
+              <div class="filter-chips" data-filter-group="printStatus">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+                <button type="button" class="filter-chip" data-val="Not Printed(label)">Not Printed(label)</button>
+                <button type="button" class="filter-chip" data-val="Printed(label)">Printed(label)</button>
+                <button type="button" class="filter-chip" data-val="Not Printed(pick list)">Not Printed(pick list)</button>
+                <button type="button" class="filter-chip" data-val="Printed(pick list)">Printed(pick list)</button>
+              </div>
+            </div>
+
+            <div class="filter-row">
+              <div class="filter-label">Package Types:</div>
+              <div class="filter-chips" data-filter-group="packageType">
+                <button type="button" class="filter-chip active" data-val="All">All</button>
+                <button type="button" class="filter-chip" data-val="Single Item(1 qty)">Single Item(1 qty)</button>
+                <button type="button" class="filter-chip" data-val="Single Item(multiple qty)">Single Item(multiple qty)</button>
+                <button type="button" class="filter-chip" data-val="Multiple Items">Multiple Items</button>
+              </div>
+            </div>
+
+            <div class="other-filter-wrap">
+              <div class="other-header">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span class="filter-label" style="padding:0;">Other:</span>
+                  <div class="filter-chips" data-filter-group="paymentQuick">
+                    <button type="button" class="filter-chip active" data-val="All">All</button>
+                    <button type="button" class="filter-chip" data-val="COD">COD</button>
+                    <button type="button" class="filter-chip" data-val="Prepaid">Prepaid</button>
+                  </div>
+                </div>
+                <button type="button" class="other-toggle-btn" id="toggleOtherFiltersBtn">
+                  <span id="toggleOtherLabel">Expand (10 Filters)</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+              </div>
+
+              <div class="other-grid collapsed" id="otherFiltersGrid">
+                <select class="erp-select-sm" data-adv="buyer"><option value="">Buyer: All</option><option value="repeat">Repeat Buyer</option><option value="new">New Buyer</option></select>
+                <select class="erp-select-sm" data-adv="preOrder"><option value="">Pre-order: All</option><option value="no">Ready Stock</option><option value="yes">Pre-order</option></select>
+                <select class="erp-select-sm" data-adv="notes"><option value="">Notes: All</option><option value="has">Has Buyer Note</option><option value="none">No Note</option></select>
+                <select class="erp-select-sm" id="advCodSelect" data-adv="cod"><option value="">COD or Not: All</option><option value="COD">COD</option><option value="Prepaid">Prepaid</option></select>
+                <select class="erp-select-sm" data-adv="priorityDelivery"><option value="">Priority Delivery: All</option><option value="yes">Same-Day / Instant</option><option value="no">Regular</option></select>
+                <select class="erp-select-sm" data-adv="carryMethod"><option value="">Cargo Carry Method: All</option><option value="pickup">Pickup</option><option value="dropoff">Dropoff</option></select>
+                <select class="erp-select-sm" data-adv="productQty"><option value="">Product Quantity: All</option><option value="1">1 pcs</option><option value="2+">2+ pcs</option></select>
+                <select class="erp-select-sm" data-adv="productType"><option value="">Product Type: All</option><option value="single">Single Item</option><option value="bundle">Multiple Items</option></select>
+                <select class="erp-select-sm" data-adv="waybillTimes"><option value="">Waybill Printed Times: All</option><option value="0">0 times</option><option value="1+">1+ times</option></select>
+                <select class="erp-select-sm" data-adv="riskBuyer"><option value="">Risk Buyer: All</option><option value="low">Low Risk</option><option value="high">High Risk</option></select>
+              </div>
+            </div>
+
+            <div class="search-filter-bar">
+              <div class="search-group">
+                <span style="font-size:12px;color:var(--text-muted);font-weight:500;">Order Mark:</span>
+                <select class="erp-select-sm" id="orderMarkSelect" style="width:110px;">
+                  <option value="All">All</option>
+                  <option value="Unmarked">Unmarked</option>
+                  <option value="Marked">Marked</option>
+                </select>
+
+                <span style="font-size:12px;color:var(--text-muted);font-weight:500;margin-left:6px;">Select Time:</span>
+                <select class="erp-select-sm" id="timeRangeSelect" style="width:130px;">
+                  <option value="Order Time">Order Time</option>
+                  <option value="Today">Today</option>
+                  <option value="Yesterday">Yesterday</option>
+                  <option value="7 days">7 days</option>
+                  <option value="30 days">30 days</option>
+                  <option value="90 days">90 days</option>
+                  <option value="Custom Dates">Custom Dates</option>
+                </select>
+                <input type="date" id="customStartDate" class="erp-input-sm" style="width:122px;display:none;" />
+                <input type="date" id="customEndDate" class="erp-input-sm" style="width:122px;display:none;" />
+              </div>
+
+              <div class="search-group">
+                <div class="search-combo">
+                  <select id="searchFieldSelect">
+                    <option value="orderNo">Order No.</option>
+                    <option value="sku">Store SKU</option>
+                    <option value="buyer">Buyer</option>
+                    <option value="trackingNo">Tracking No.</option>
+                  </select>
+                  <input type="text" id="orderSearchInput" placeholder="Cari Order No., SKU, Buyer, Resi..." />
+                  <select id="searchMatchMode" style="border-left:1px solid var(--border);border-right:none;">
+                    <option value="Fuzzy">Fuzzy</option>
+                    <option value="Precise">Precise</option>
+                  </select>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="saveFiltersBtn">Save Filters</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="resetFiltersBtn">Reset</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="erp-card workspace-card">
+            <div class="action-toolbar">
+              <div class="toolbar-left">
+                <div id="dynamicPrimaryActions" style="display:flex;align-items:center;gap:6px;"></div>
+
+                <div class="dropdown-wrap">
+                  <button type="button" class="btn btn-secondary" id="bulkPrintDropdownBtn">
+                    <span>Bulk Print</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="dropdown-menu" id="bulkPrintMenu">
+                    <button type="button" class="dropdown-item" data-print-action="label">Print Shipping Label</button>
+                    <button type="button" class="dropdown-item" data-print-action="picklist">Print Pick List (Summary SKU)</button>
+                    <button type="button" class="dropdown-item" data-print-action="both">Print Label &amp; Pick List</button>
+                    <button type="button" class="dropdown-item" data-print-action="invoice">Print Invoice</button>
+                    <button type="button" class="dropdown-item" data-print-action="receipt">Print Delivery Receipt</button>
+                    <div class="dropdown-sep"></div>
+                    <button type="button" class="dropdown-item" data-print-action="settings">Print Settings</button>
+                  </div>
+                </div>
+
+                <div class="dropdown-wrap">
+                  <button type="button" class="btn btn-secondary" id="bulkActionsDropdownBtn">
+                    <span>Bulk Actions</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="dropdown-menu" id="bulkActionsMenu">
+                    <button type="button" class="dropdown-item" data-bulk-action="return-in-process">Move to In-Process Orders</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="select-logistics">Select Logistics (Pickup / Dropoff)</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="move-shipped">Move to Shipped</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="add-mark">Add Mark</button>
+                    <button type="button" class="dropdown-item" data-bulk-action="remove-mark">Remove Mark</button>
+                    <div class="dropdown-sep"></div>
+                    <button type="button" class="dropdown-item" data-bulk-action="void-order" style="color:var(--danger);">Void Order</button>
+                  </div>
+                </div>
+
+                <span id="selectedCountLabel" style="display:none;font-size:12px;font-weight:600;color:var(--erp-purple);padding:0 4px;"></span>
+              </div>
+
+              <div class="toolbar-right">
+                <button type="button" class="btn btn-primary" id="bannerSyncWorkerBtn">Sync Shopee</button>
+                <button type="button" class="btn btn-secondary" id="repackBtn">Repack</button>
+                <button type="button" class="btn btn-secondary" id="scanAndShipBtn">Scan and Ship</button>
+                <button type="button" class="btn btn-secondary" id="importExportBtn">Import &amp; Export</button>
+              </div>
+            </div>
+
+            <div class="subtabs-bar">
+              <div class="subtabs-left" id="subtabsList">
+                <button type="button" class="subtab-btn active" data-subtab="printable">Printable (<span id="subtabPrintableCount">0</span>)</button>
+                <button type="button" class="subtab-btn" data-subtab="refreshing">Refreshing (0)</button>
+                <button type="button" class="subtab-btn" data-subtab="to_get_label">To Get Shipping Label (<span id="subtabToGetLabelCount">0</span>)</button>
+              </div>
+              <div class="pagination-bar">
+                <span id="paginationRangeText" class="tabular-nums">0 - 0 of 0</span>
+                <select class="erp-select-sm" id="pageSizeSelect" style="width:98px;">
+                  <option value="100">100 / Page</option>
+                  <option value="50">50 / Page</option>
+                  <option value="20">20 / Page</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="orders-table-wrap">
+              <table class="orders-table">
+                <thead>
+                  <tr>
+                    <th class="col-sticky-cb">
+                      <input type="checkbox" id="selectAllOrdersCb" aria-label="Pilih semua pesanan sesuai filter" />
+                    </th>
+                    <th class="col-sticky-item">Item details</th>
+                    <th style="width:120px;">Order Value</th>
+                    <th style="width:165px;">Order No. &amp; Buyer</th>
+                    <th style="width:175px;">Time</th>
+                    <th style="width:175px;">Recipient Information</th>
+                    <th style="width:190px;">Logistics Information</th>
+                    <th style="width:120px;">Marketplace Status</th>
+                    <th class="col-sticky-print">Print Status</th>
+                    <th class="col-sticky-op">Operation</th>
+                  </tr>
+                </thead>
+                <tbody id="ordersTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Module 2: Unified Setting Center -->
+        <section class="module-view active" id="module-setting">
+          <div class="setting-layout">
+            <aside class="setting-nav-card">
+              <div class="setting-nav-title">Pengaturan NextSeller</div>
+              <div class="setting-nav-group-label">Operasional &amp; Cetak</div>
+              <button type="button" class="setting-nav-item active" data-setting-nav="orders"><span>Order &amp; Auto-Pack</span></button>
+              <button type="button" class="setting-nav-item" data-setting-nav="print"><span>Pengaturan Cetak</span></button>
+              <div class="setting-nav-group-label">Layanan &amp; AI</div>
+              <button type="button" class="setting-nav-item" data-setting-nav="ai"><span>Service &amp; AI Chat</span></button>
+              <div class="setting-nav-group-label">Authorization Center</div>
+              <button type="button" class="setting-nav-item" data-setting-nav="stores"><span>Integrasi Marketplace</span></button>
+              <button type="button" class="setting-nav-item" data-setting-nav="worker"><span>Worker &amp; Webhook</span></button>
+            </aside>
+
+            <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
+              <!-- Setting Panel 1: Order & Auto-Pack -->
+              <div id="settingPanel-orders" class="erp-card" style="padding:16px;display:block;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                  <div>
+                    <h3 style="margin:0 0 2px;font-size:14.5px;">Order Settings &amp; Auto-Pack (Auto-Arrange)</h3>
+                    <p style="margin:0;font-size:12px;color:var(--text-muted);">Atur perilaku otomatis saat pesanan baru masuk dari marketplace.</p>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="settingCreateManualOrderBtn">+ Buat Pesanan Manual</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="settingSyncOrdersBtn">Sync Order Shopee</button>
+                  </div>
+                </div>
+                <div class="form-grid">
+                  <div class="field-group">
+                    <label class="field-label" for="settingAutoArrangeSel">Auto-Arrange Saat Order Masuk</label>
+                    <select id="settingAutoArrangeSel" class="erp-select">
+                      <option value="true">Aktif — Langsung Atur ke In-Process</option>
+                      <option value="false">Manual — Masuk ke New Orders</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingDefaultShipMethodSel">Metode Pengiriman Default</label>
+                    <select id="settingDefaultShipMethodSel" class="erp-select">
+                      <option value="pickup">Pickup (Dijemput Kurir)</option>
+                      <option value="dropoff">Drop Off (Antar ke Counter)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingPickupDatePrefSel">Jadwal Tanggal Pickup (Auto-Pack)</label>
+                    <select id="settingPickupDatePrefSel" class="erp-select">
+                      <option value="farthest">Tanggal Terjauh</option>
+                      <option value="nearest">Tanggal Terdekat</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingPickupTimePrefSel">Jadwal Jam Pickup (Auto-Pack)</label>
+                    <select id="settingPickupTimePrefSel" class="erp-select">
+                      <option value="farthest">Jam Terjauh (Paling Akhir)</option>
+                      <option value="nearest">Jam Terdekat (Paling Awal)</option>
+                    </select>
+                  </div>
+                  <div class="field-group" style="grid-column:1 / -1;">
+                    <label class="field-label" for="settingDefaultPickupAddrInput">Alamat Pickup Default</label>
+                    <input type="text" id="settingDefaultPickupAddrInput" class="erp-input" value="" placeholder="Masukkan alamat pickup" />
+                  </div>
+                </div>
+                <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary" id="saveSettingOrdersBtn">Simpan Pengaturan Order</button>
+                </div>
+              </div>
+
+              <!-- Setting Panel 2: Print Settings -->
+              <div id="settingPanel-print" class="erp-card" style="padding:16px;display:none;">
+                <h3 style="margin:0 0 4px;font-size:14.5px;">Pengaturan Cetak (Resi, Summary List, Invoice &amp; Receipt)</h3>
+                <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Dokumen PDF dibuka langsung di tab baru, diikuti konfirmasi apakah pesanan sudah dicetak.</p>
+                <div class="form-grid">
+                  <div class="field-group">
+                    <label class="field-label" for="settingPrintPaperSizeSel">Format Resi Shopee</label>
+                    <select id="settingPrintPaperSizeSel" class="erp-select">
+                      <option value="100x150">Thermal Air Waybill (A6 100x150mm)</option>
+                      <option value="A4">Normal Air Waybill (A4)</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="settingAutoUpdatePrintedSel">Konfirmasi Status Cetak</label>
+                    <select id="settingAutoUpdatePrintedSel" class="erp-select">
+                      <option value="true">Tanyakan Konfirmasi Setelah PDF Terbuka</option>
+                      <option value="false">Jangan Tandai Otomatis (Manual di Konfirmasi)</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary" id="saveSettingPrintBtn">Simpan Pengaturan Cetak</button>
+                </div>
+              </div>
+
+              <!-- Setting Panel 3: Service & AI Chat -->
+              <div id="settingPanel-ai" style="display:none;flex-direction:column;gap:12px;">
+                <div class="grid-2">
+                  <div class="erp-card" style="padding:16px;">
+                    <h3 style="margin:0 0 4px;font-size:14px;">Pengaturan AI Balas Chat Shopee</h3>
+                    <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Tersinkron ke Firebase Firestore &amp; siap dihubungkan ke webhook chat Shopee.</p>
+                    <div class="form-grid">
+                      <div class="field-group">
+                        <label class="field-label" for="aiChatEnabled">Status AI Balas Chat</label>
+                        <select id="aiChatEnabled" class="erp-select">
+                          <option value="true">Aktif (Balas Otomatis 24/7)</option>
+                          <option value="false">Nonaktif</option>
+                        </select>
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="aiAutoSendMode">Mode Pengiriman</label>
+                        <select id="aiAutoSendMode" class="erp-select">
+                          <option value="auto_send">Kirim Otomatis ke Pembeli</option>
+                          <option value="draft_only">Simpan sebagai Draft</option>
+                        </select>
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="aiTone">Gaya Bahasa Balasan</label>
+                        <select id="aiTone" class="erp-select">
+                          <option value="ramah_sopan">Ramah &amp; Sopan (Sapaan Kak)</option>
+                          <option value="cepat_ringkas">Cepat &amp; Ringkas</option>
+                          <option value="persuasif_promo">Persuasif &amp; Ajak Checkout</option>
+                        </select>
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="aiReplyDelay">Jeda Balas (Detik)</label>
+                        <input type="number" id="aiReplyDelay" class="erp-input" min="0" max="60" value="" placeholder="Masukkan jeda dalam detik" />
+                      </div>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <label class="field-label" for="aiShopPersona">Nama Persona Toko</label>
+                        <input type="text" id="aiShopPersona" class="erp-input" value="" placeholder="Masukkan nama persona toko" />
+                      </div>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <label class="field-label" for="aiHandoffKeywords">Kata Kunci Eskalasi ke Admin (pisahkan koma)</label>
+                        <input type="text" id="aiHandoffKeywords" class="erp-input" value="" placeholder="Pisahkan kata kunci dengan koma" />
+                      </div>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <label class="field-label" for="aiStoreKnowledge">Info Toko &amp; FAQ Produk</label>
+                        <textarea id="aiStoreKnowledge" class="erp-textarea" placeholder="Masukkan informasi toko dan FAQ produk"></textarea>
+                      </div>
+                    </div>
+                    <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+                      <button type="button" class="btn btn-primary" id="saveAiChatSettingsBtn">Simpan Pengaturan AI</button>
+                    </div>
+                  </div>
+
+                  <div class="erp-card" style="padding:16px;">
+                    <h3 style="margin:0 0 4px;font-size:14px;">Uji Coba Balasan AI Chat Pembeli</h3>
+                    <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Uji balasan AI dengan pesan pembeli dan konteks pesanan aktif.</p>
+                    <div class="form-grid">
+                      <div class="field-group">
+                        <label class="field-label" for="testBuyerName">Nama Pembeli</label>
+                        <input type="text" id="testBuyerName" class="erp-input" value="" placeholder="Masukkan nama pembeli" />
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label" for="testOrderContext">Konteks Pesanan</label>
+                        <select id="testOrderContext" class="erp-select"></select>
+                      </div>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <label class="field-label" for="testBuyerMessage">Pesan Pembeli</label>
+                        <textarea id="testBuyerMessage" class="erp-textarea" style="min-height:64px;" placeholder="Masukkan pesan pembeli"></textarea>
+                      </div>
+                    </div>
+                    <div style="margin:10px 0;display:flex;gap:8px;align-items:center;">
+                      <button type="button" class="btn btn-primary" id="generateAiReplyBtn">Buat Balasan AI</button>
+                      <span id="aiReplyStatusLine" style="font-size:12px;display:none;"></span>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="aiReplyPreview">Hasil Balasan AI</label>
+                      <textarea id="aiReplyPreview" class="erp-textarea" style="min-height:84px;background:#F9FAFB;" placeholder="Hasil balasan AI akan muncul di sini"></textarea>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Setting Panel 4: Store Authorization -->
+              <div id="settingPanel-stores" class="erp-card" style="padding:16px;display:none;">
+                <div class="auth-platform-tabs">
+                  <button type="button" class="auth-platform-tab active" data-platform-tab="all">All Marketplaces (<span id="tabAllMktCount">8</span>)</button>
+                  <button type="button" class="auth-platform-tab" data-platform-tab="authorized">Authorized Platform (<span id="tabAuthMktCount">0</span>)</button>
+                  <button type="button" class="auth-platform-tab" data-platform-tab="unauthorized">Unauthorized Platform (<span id="tabUnauthMktCount">8</span>)</button>
+                </div>
+
+                <div class="marketplace-grid" id="marketplaceSelectorGrid">
+                  <button type="button" class="mkt-tile active" data-mkt-filter="All">All</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Shopee"><span class="mkt-dot" style="background:#EE4D2D;"></span>Shopee</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Lazada"><span class="mkt-dot" style="background:#0F146D;"></span>Lazada</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="TikTok Shop"><span class="mkt-dot" style="background:#111827;"></span>TikTok Shop</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Tokopedia"><span class="mkt-dot" style="background:#03AC0E;"></span>Tokopedia</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Blibli"><span class="mkt-dot" style="background:#0095DA;"></span>Blibli</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Shopify"><span class="mkt-dot" style="background:#95BF47;"></span>Shopify</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Other"><span class="mkt-dot" style="background:#10B981;"></span>Other</button>
+                </div>
+
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary" id="addNewStoreBtn">+ Add New Store</button>
+                    <button type="button" class="btn btn-secondary" id="syncAllStoresBtn">Refresh Nama Toko &amp; Sync</button>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <input type="text" id="storeSearchInput" class="erp-input-sm" style="width:220px;" placeholder="Cari nama toko atau Shop ID..." />
+                  </div>
+                </div>
+
+                <div class="subtabs-bar" style="padding:0;background:transparent;margin-bottom:10px;">
+                  <div class="subtabs-left">
+                    <button type="button" class="subtab-btn active" data-region-tab="all">All Stores (<span id="allStoresCount">0</span>)</button>
+                    <button type="button" class="subtab-btn" data-region-tab="ID">Indonesian Stores (<span id="idStoresCount">0</span>)</button>
+                    <button type="button" class="subtab-btn" data-region-tab="other">Other Regions (<span id="otherStoresCount">0</span>)</button>
+                  </div>
+                </div>
+
+                <div style="overflow-x:auto;">
+                  <table class="orders-table" style="min-width:680px;">
+                    <thead>
+                      <tr>
+                        <th>Marketplaces</th>
+                        <th>Store Name</th>
+                        <th>Shop ID</th>
+                        <th>Country</th>
+                        <th>Status</th>
+                        <th style="width:185px;">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="authorizedStoresTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Setting Panel 5: Worker & Live Webhook -->
+              <div id="settingPanel-worker" class="erp-card" style="padding:16px;display:none;">
+                <h3 style="margin:0 0 4px;font-size:14.5px;">Worker &amp; Live Webhook Shopee (Other Authorization)</h3>
+                <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">
+                  Kredensial aplikasi (Partner ID &amp; Partner Key) berjalan aman di backend Worker. URL Worker tersimpan di akun Firebase Anda sehingga aktif di semua perangkat/domain.
+                </p>
+                <div class="form-grid">
+                  <div class="field-group" style="grid-column:1 / -1;">
+                    <label class="field-label" for="cfWorkerBaseUrl">URL Engine Cloudflare Worker</label>
+                    <input type="url" id="cfWorkerBaseUrl" class="erp-input" value="" placeholder="Contoh: https://nextseller-worker.subdomain.workers.dev" />
+                  </div>
+                </div>
+                <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan URL Worker</button>
+                  <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
+                  <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
+                  <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
+                </div>
+                <pre id="apiConsoleOutput" class="font-mono" style="margin:12px 0 0;background:#111827;color:#E5E7EB;padding:10px;border-radius:5px;font-size:11.5px;overflow-x:auto;display:none;"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Scan and Ship Modal -->
+  <div class="modal-backdrop" id="scanModal">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-head">
+        <span>Scan and Ship (Barcode Resi / Order No.)</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="scanModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 10px;font-size:12px;color:var(--text-muted);">Scan atau ketik nomor resi atau Order No. untuk langsung memindahkan pesanan ke status <strong>Shipped</strong>.</p>
+        <div style="display:flex;gap:8px;">
+          <input type="text" id="scanTrackingInput" class="erp-input" style="flex:1;" placeholder="Masukkan nomor resi atau Order No." />
+          <button type="button" class="btn btn-primary" id="executeScanShipBtn">Scan &amp; Ship</button>
+        </div>
+        <div id="scanResultBox" style="margin-top:12px;font-size:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Order Detail Modal -->
+  <div class="modal-backdrop" id="detailModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span id="detailModalTitle">Detail Pesanan</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="detailModal">Tutup</button>
+      </div>
+      <div class="modal-body" id="detailModalBody"></div>
+      <div class="modal-foot" id="detailModalFoot">
+        <button type="button" class="btn btn-secondary" data-close-modal="detailModal">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Order Modal -->
+  <div class="modal-backdrop" id="manualOrderModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span>Create Manual / POS Order</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="manualOrderModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field-group">
+            <label class="field-label" for="manualBuyerInput">Nama Pembeli</label>
+            <input type="text" id="manualBuyerInput" class="erp-input" value="" placeholder="Masukkan nama pembeli" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualCourierSel">Kurir</label>
+            <select id="manualCourierSel" class="erp-select">
+              <option value="Shopee-ID-SPX">Shopee-ID-SPX</option>
+              <option value="Shopee-ID-Antareja">Shopee-ID-Antareja</option>
+              <option value="Shopee-ID-JNE">Shopee-ID-JNE</option>
+              <option value="Shopee-ID-J&T">Shopee-ID-J&amp;T</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualSkuSel">Produk / SKU</label>
+            <select id="manualSkuSel" class="erp-select"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualQtyInput">Qty</label>
+            <input type="number" id="manualQtyInput" class="erp-input" min="1" value="1" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualPaySel">Metode Pembayaran</label>
+            <select id="manualPaySel" class="erp-select">
+              <option value="Prepaid">Prepaid</option>
+              <option value="COD">COD</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualMethodSel">Pickup / Dropoff</label>
+            <select id="manualMethodSel" class="erp-select">
+              <option value="pickup">Pickup</option>
+              <option value="dropoff">Dropoff</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" data-close-modal="manualOrderModal">Batal</button>
+        <button type="button" class="btn btn-primary" id="saveManualOrderBtn">Buat Pesanan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1-Click Connect Marketplace Store Modal -->
+  <div class="modal-backdrop" id="connectShopeeModal">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-head">
+        <span>+ Add New Store · Hubungkan Marketplace</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="connectShopeeModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 12px;font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
+          Login langsung dengan akun seller marketplace Anda. Nama toko, Shop ID, dan region akan ditarik otomatis setelah Anda menyetujui otorisasi.
+        </p>
+        <div id="modalWorkerSetupBox" style="display:none;padding:12px;border:1px solid var(--warning-border);background:var(--warning-bg);border-radius:6px;margin-bottom:12px;">
+          <div style="font-weight:600;font-size:12px;color:var(--warning-text);margin-bottom:6px;">URL Engine Worker belum terhubung di akun ini</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="url" id="modalWorkerUrlInput" class="erp-input" style="flex:1;min-width:200px;" value="" placeholder="Masukkan URL Cloudflare Worker" />
+            <button type="button" class="btn btn-primary" id="saveModalWorkerUrlBtn">Simpan &amp; Lanjut</button>
+          </div>
+        </div>
+        <div id="modalOAuthActionBox" style="display:flex;flex-direction:column;gap:10px;">
+          <a id="shopeeOAuthLoginLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="height:40px;font-size:13px;text-decoration:none;">
+            Login dengan Akun Shopee (1-Klik)
+          </a>
+          <button type="button" class="btn btn-secondary" id="refreshStoresAfterLoginBtn">Sudah Login? Segarkan Daftar Toko</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Post-Print Confirmation Modal (After PDF opens in New Tab) -->
+  <div class="modal-backdrop" id="printConfirmModal">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-head">
+        <span>Konfirmasi Status Cetak PDF</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="printConfirmCloseBtn">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <p id="printConfirmMessage" style="margin:0 0 12px;font-size:13px;color:var(--text-main);line-height:1.55;"></p>
+        <div id="printConfirmFallbackLinks" style="display:none;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border:1px solid var(--border);border-radius:6px;flex-direction:column;gap:6px;"></div>
+        <p style="margin:0;font-size:12px;color:var(--text-muted);">
+          Pilih <strong>Tandai Sudah Dicetak</strong> jika dokumen berhasil dibuka/dicetak agar ikon hijau muncul pada baris pesanan terkait.
+        </p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="printConfirmNotPrintedBtn">Belum Dicetak</button>
+        <button type="button" class="btn btn-primary" style="background:var(--success);border-color:var(--success);" id="printConfirmMarkPrintedBtn">Tandai Sudah Dicetak</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-msg" id="toastMsg"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

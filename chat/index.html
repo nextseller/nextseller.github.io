@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NextSeller OMS — Redirecting...</title>
+  <style>
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#F5F6FA; color:#111827; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; text-align:center; }
+    a { color:#5850EC; font-weight:600; text-decoration:none; margin:0 8px; }
+  </style>
+  <script>
+    (function () {
+      var suffix = (window.location.search || '') + (window.location.hash || '');
+      var ua = navigator.userAgent || '';
+      var isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) ||
+        (window.innerWidth > 0 && window.innerWidth <= 900);
+      try {
+        var stored = sessionStorage.getItem('nextseller_spa_redirect');
+        if (stored) {
+          sessionStorage.removeItem('nextseller_spa_redirect');
+          if (/^/(web|m)(/|$)/.test(stored)) {
+            window.location.replace(stored);
+            return;
+          }
+        }
+        var sp = new URLSearchParams(window.location.search);
+        var spa = sp.get('_spa');
+        if (spa && /^/(web|m)(/|$)/.test(spa)) {
+          window.location.replace(spa);
+          return;
+        }
+      } catch (e) {}
+      var target = (isMobile ? "/m/chat" : "/web/service") + suffix;
+      window.location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <noscript>
+    <div>
+      <p>Pilih tampilan NextSeller OMS:</p>
+      <a href="/web/service">Versi Desktop (/web)</a> |
+      <a href="/m/chat">Versi Mobile (/m)</a>
+    </div>
+  </noscript>
+</body>
+</html>
