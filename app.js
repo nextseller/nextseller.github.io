@@ -65,6 +65,16 @@ function clearLegacyGlobalStorage() {
   ].forEach(k => localStorage.removeItem(k));
 }
 
+const SHOPEE_LOGO_SRC = '/assets/aistudio/shopee-logo-png_seeklogo-530807_51f1908b.png';
+
+function renderMktBadgeHtml(mkt = 'Shopee', extraClass = 'mkt-logo-icon') {
+  const m = String(mkt || 'Shopee');
+  if (m.toLowerCase() === 'shopee') {
+    return `<img src="${SHOPEE_LOGO_SRC}" alt="Shopee" class="${extraClass}" />`;
+  }
+  return `<span class="mobile-store-badge">${escHtml(m.charAt(0).toUpperCase())}</span>`;
+}
+
 const DEFAULT_SUMMARY_TEMPLATE = {
   title: 'SUMMARY LIST / DAFTAR AMBIL BARANG',
   subtitle: 'Gudang Utama · NextSeller OMS',
@@ -284,7 +294,7 @@ function createDefaultFilters() {
     timeRange: 'All',
     customStart: '',
     customEnd: '',
-    searchField: 'orderNo',
+    searchField: 'all',
     searchQuery: '',
     searchMode: 'Fuzzy',
     adv: {}
@@ -754,6 +764,7 @@ async function initFirebase() {
           }
           syncAutoArrangeToWorker();
           syncFromCloudflareWorker(true);
+          loadMarketplaceChats(true);
           startWorkerAutoSync();
         }
 
@@ -772,6 +783,7 @@ async function initFirebase() {
           }
           syncAutoArrangeToWorker();
           syncFromCloudflareWorker(true);
+          loadMarketplaceChats(true);
           startWorkerAutoSync();
         }
       } else {
@@ -1347,15 +1359,26 @@ function getFilteredOrders(options = {}) {
     if (q) {
       let target = '';
       if (filters.searchField === 'orderNo') target = `${ord.internalNo} ${ord.orderSn}`;
-      else if (filters.searchField === 'productName') target = (ord.items || []).map(i => `${i.name} ${i.variation || ''}`).join(' ');
-      else if (filters.searchField === 'sku') target = (ord.items || []).map(i => `${i.sku} ${i.variation} ${i.name}`).join(' ');
-      else if (filters.searchField === 'buyer') target = `${ord.buyerUsername} ${ord.recipientMasked}`;
+      else if (filters.searchField === 'productName') target = (ord.items || []).map(i => `${i.name || ''} ${i.variation || ''}`).join(' ');
+      else if (filters.searchField === 'sku') target = (ord.items || []).map(i => `${i.sku || ''} ${i.variation || ''} ${i.name || ''}`).join(' ');
+      else if (filters.searchField === 'buyer') target = `${ord.buyerUsername || ''} ${ord.recipientMasked || ''}`;
       else if (filters.searchField === 'trackingNo') target = ord.trackingNumber || '';
+      else {
+        target = [
+          ord.internalNo || '',
+          ord.orderSn || '',
+          ord.buyerUsername || '',
+          ord.recipientMasked || '',
+          ord.trackingNumber || '',
+          ...(ord.items || []).map(i => `${i.name || ''} ${i.sku || ''} ${i.variation || ''}`)
+        ].join(' ');
+      }
       target = target.toLowerCase();
       if (filters.searchMode === 'Precise') {
         if (!target.split(/\s+/).includes(q) && target !== q) return false;
       } else {
-        if (!target.includes(q)) return false;
+        const tokens = q.split(/\s+/).filter(Boolean);
+        if (!tokens.every(tok => target.includes(tok))) return false;
       }
     }
     return true;
@@ -1601,6 +1624,14 @@ function renderOrdersTable() {
     const tr = document.createElement('tr');
     const hasWorker = Boolean(getEffectiveWorkerUrl());
     const hasOrders = state.orders.length > 0;
+    const qText = (filters.searchQuery || '').trim();
+    let crossStatusMatchCount = 0;
+    if (qText && activeStatus !== 'all' && hasOrders) {
+      const prevStatus = activeStatus;
+      activeStatus = 'all';
+      crossStatusMatchCount = getFilteredOrders({ ignoreSubTab: true }).length;
+      activeStatus = prevStatus;
+    }
     let hintHtml = 'Tidak ada pesanan pada status atau filter yang dipilih.';
     let actionHtml = '';
     if (!hasOrders && !hasWorker) {
@@ -1609,12 +1640,19 @@ function renderOrdersTable() {
     } else if (!hasOrders && hasWorker) {
       hintHtml = 'Belum ada pesanan tersinkron di akun ini. Pastikan toko Shopee sudah terhubung lalu klik Sync Shopee.';
       actionHtml = `<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;"><button type="button" class="btn btn-primary btn-sm" id="emptySyncShopeeBtn">Sync Order Shopee</button><button type="button" class="btn btn-secondary btn-sm" id="emptyGoStoresBtn">Cek Integrasi Toko</button></div>`;
+    } else if (crossStatusMatchCount > 0) {
+      hintHtml = `Tidak ada hasil di tab status saat ini, tetapi ditemukan <strong>${crossStatusMatchCount}</strong> pesanan cocok di <strong>All Orders</strong>.`;
+      actionHtml = `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" id="emptyShowAllSearchBtn">Lihat ${crossStatusMatchCount} Pesanan di All Orders</button></div>`;
     }
     tr.innerHTML = `<td colspan="10"><div class="empty-state-box"><div style="font-size:15px;font-weight:700;color:var(--text-main);margin-bottom:4px;">No Order</div><div style="font-size:12px;">${hintHtml}</div>${actionHtml}</div></td>`;
     tbody.appendChild(tr);
     document.getElementById('emptyGoWorkerBtn')?.addEventListener('click', () => switchModule('setting', true, 'worker'));
     document.getElementById('emptySyncShopeeBtn')?.addEventListener('click', () => syncFromCloudflareWorker(false));
     document.getElementById('emptyGoStoresBtn')?.addEventListener('click', () => switchModule('setting', true, 'stores'));
+    document.getElementById('emptyShowAllSearchBtn')?.addEventListener('click', () => {
+      activeStatus = 'all';
+      renderAll();
+    });
     return;
   }
 
@@ -1654,7 +1692,7 @@ function renderOrdersTable() {
             ${ord.marked ? '<span style="color:#D97706;font-weight:600;">★ Marked</span>' : ''}
             ${ord.note ? `<span style="color:var(--erp-purple);">Note: ${escHtml(ord.note)}</span>` : ''}
           </div>
-          <div style="font-weight:600;color:var(--text-main);">${escHtml(ord.storeName)}</div>
+          <div style="font-weight:600;color:var(--text-main);display:inline-flex;align-items:center;gap:6px;">${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}<span>${escHtml(ord.storeName)}</span></div>
         </div>
       </td>
     `;
@@ -2172,14 +2210,16 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
 
   const cols = [];
   if (tpl.colNo) cols.push({ key: 'no', label: 'No', w: 9, align: 'left' });
-  if (tpl.colName) cols.push({ key: 'name', label: 'Nama Produk', w: 36, align: 'left' });
-  if (tpl.colSku) cols.push({ key: 'sku', label: 'SKU', w: 22, align: 'left' });
-  if (tpl.colVariation) cols.push({ key: 'variation', label: 'Variasi', w: 18, align: 'left' });
+  if (tpl.colName) cols.push({ key: 'name', label: 'Nama Produk', w: 52, align: 'left' });
+  if (tpl.colSku || tpl.colVariation) {
+    const svLabel = (tpl.colSku && tpl.colVariation) ? 'SKU / Variasi' : (tpl.colSku ? 'SKU' : 'Variasi');
+    cols.push({ key: 'sku_var', label: svLabel, w: 26, align: 'left' });
+  }
   if (tpl.colOrderSns) cols.push({ key: 'orders', label: 'No. Order', w: 22, align: 'left' });
   if (tpl.colPrice) cols.push({ key: 'price', label: 'Harga', w: 18, align: 'right' });
   if (tpl.colNotes) cols.push({ key: 'notes', label: 'Cek', w: 14, align: 'center' });
-  if (tpl.colQty) cols.push({ key: 'qty', label: 'Qty', w: 12, align: 'right' });
-  if (!cols.length) cols.push({ key: 'name', label: 'Produk', w: 60, align: 'left' }, { key: 'qty', label: 'Qty', w: 15, align: 'right' });
+  if (tpl.colQty) cols.push({ key: 'qty', label: 'Qty', w: 12, align: 'center' });
+  if (!cols.length) cols.push({ key: 'name', label: 'Produk', w: 60, align: 'left' }, { key: 'qty', label: 'Qty', w: 15, align: 'center' });
 
   const sumWeight = cols.reduce((s, c) => s + c.w, 0);
   let cursorX = margin;
@@ -2253,11 +2293,18 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
       const cellLines = {};
       let maxLines = 1;
       for (const c of cols) {
+        if (c.key === 'sku_var') {
+          const maxCellW = Math.max(6, c.mmW - 3);
+          const stacked = [];
+          if (tpl.colSku) stacked.push(...pdf.splitTextToSize(String(row.sku || '-'), maxCellW));
+          if (tpl.colVariation) stacked.push(...pdf.splitTextToSize(String(row.variation || '-'), maxCellW));
+          cellLines[c.key] = stacked.length ? stacked : ['-'];
+          if (cellLines[c.key].length > maxLines) maxLines = cellLines[c.key].length;
+          continue;
+        }
         let txt = '';
         if (c.key === 'no') txt = String(rowIdx);
         else if (c.key === 'name') txt = String(row.name || '-');
-        else if (c.key === 'sku') txt = String(row.sku || '-');
-        else if (c.key === 'variation') txt = String(row.variation || '-');
         else if (c.key === 'orders') txt = String(row.orderList || '-');
         else if (c.key === 'price') txt = formatIDR(row.unitPrice);
         else if (c.key === 'notes') txt = '[   ]';
@@ -3076,7 +3123,7 @@ async function syncFromCloudflareWorker(silent = false) {
     if (forceFullSync) {
       const activeToVerify = (state.orders || []).filter(o =>
         String(o.id || '').startsWith('shopee_') &&
-        ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing'].includes(o.status) &&
+        ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'retur'].includes(o.status) &&
         o.orderSn
       );
       for (const o of activeToVerify) {
@@ -3152,7 +3199,12 @@ async function syncFromCloudflareWorker(silent = false) {
         ? sname
         : (matchedStore && !isPlaceholderShopName(matchedStore.shop_name, sid) ? matchedStore.shop_name : '');
 
-      const status = SHOPEE_STATUS_MAP[ord.order_status] || 'in_process';
+      let status = SHOPEE_STATUS_MAP[ord.order_status] || 'in_process';
+      const retStatus = cleanText(ord.return_status || '').toUpperCase();
+      if (retStatus && retStatus !== 'CANCELLED') status = 'retur';
+      const retNote = ord.return_sn || ord.return_reason
+        ? `Retur ${cleanText(ord.return_sn || '')}${ord.return_reason ? ` (${cleanText(ord.return_reason)})` : ''}`.trim()
+        : '';
       const addr = ord.recipient_address || {};
       const fullAddr = [addr.full_address, addr.district, addr.city, addr.state, addr.zipcode]
         .map(v => cleanText(v))
@@ -3213,7 +3265,7 @@ async function syncFromCloudflareWorker(silent = false) {
         printedTs: 0,
         marked: false,
         preOrder: false,
-        note: cleanText(ord.note || ''),
+        note: cleanText(ord.note || retNote || ''),
         riskBuyer: 'low',
         priorityDelivery: false,
         createdAt: fmtShopeeTs(ord.create_time),
@@ -3867,19 +3919,33 @@ function renderMobileOrderCards(filteredList = null) {
   if (orders.length === 0) {
     const hasWorker = Boolean(getEffectiveWorkerUrl());
     const hasOrders = state.orders.length > 0;
+    const qText = (filters.searchQuery || '').trim();
+    let crossStatusMatchCount = 0;
+    if (qText && activeStatus !== 'all' && hasOrders) {
+      const prevStatus = activeStatus;
+      activeStatus = 'all';
+      crossStatusMatchCount = getFilteredOrders({ ignoreSubTab: true }).length;
+      activeStatus = prevStatus;
+    }
     listEl.innerHTML = `
       <div class="erp-card" style="padding:28px 18px;text-align:center;border-radius:12px;">
         <div style="font-size:15px;font-weight:700;color:var(--text-main);margin-bottom:4px;">Belum ada pesanan</div>
         <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
           ${!hasOrders && !hasWorker
             ? 'Hubungkan Cloudflare Worker & toko Shopee di menu Mine > Integrations.'
-            : (!hasOrders ? 'Belum ada pesanan tersinkron di akun ini.' : 'Tidak ada pesanan pada status atau filter ini.')}
+            : (crossStatusMatchCount > 0
+              ? `Ditemukan ${crossStatusMatchCount} pesanan cocok di tab All.`
+              : (!hasOrders ? 'Belum ada pesanan tersinkron di akun ini.' : 'Tidak ada pesanan pada status atau filter ini.'))}
         </div>
-        <button type="button" class="btn btn-primary" id="mobileEmptySyncBtn" style="min-height:42px;padding:0 18px;">
-          ${!hasOrders && !hasWorker ? 'Buka Mine > Worker' : 'Sync Shopee Sekarang'}
+        <button type="button" class="btn btn-primary" id="${crossStatusMatchCount > 0 ? 'mobileEmptyShowAllBtn' : 'mobileEmptySyncBtn'}" style="min-height:42px;padding:0 18px;">
+          ${crossStatusMatchCount > 0 ? `Lihat di Tab All (${crossStatusMatchCount})` : (!hasOrders && !hasWorker ? 'Buka Mine > Worker' : 'Sync Shopee Sekarang')}
         </button>
       </div>
     `;
+    document.getElementById('mobileEmptyShowAllBtn')?.addEventListener('click', () => {
+      activeStatus = 'all';
+      renderAll();
+    });
     document.getElementById('mobileEmptySyncBtn')?.addEventListener('click', () => {
       if (!hasOrders && !hasWorker) switchModule('setting', true, 'worker');
       else syncFromCloudflareWorker(false);
@@ -3929,7 +3995,7 @@ function renderMobileOrderCards(filteredList = null) {
             <div class="mobile-card-sn">${escHtml(ord.orderSn)}</div>
           </div>
           <div class="mobile-card-store" title="${escHtml(storeShort)}">
-            <span class="mobile-store-badge">${escHtml((ord.marketplace || 'S').charAt(0).toUpperCase())}</span>
+            ${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}
             <span>${escHtml(storeShort)}</span>
           </div>
         </div>
@@ -4113,7 +4179,7 @@ function openMobileBulkSheet() {
       <div class="mobile-bulk-group-row">
         <div>
           <div style="font-size:13.5px;font-weight:600;color:var(--text-main);display:flex;align-items:center;gap:6px;">
-            <span class="mobile-store-badge">${escHtml(g.mkt.charAt(0).toUpperCase())}</span>
+            ${renderMktBadgeHtml(g.mkt, 'mkt-logo-icon')}
             <span>${escHtml(g.storeShort)} - ${escHtml(g.mkt)}</span>
           </div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">Total <strong>${g.list.length}</strong> Order</div>
@@ -4193,15 +4259,17 @@ function renderSummaryTemplatePreview(tplOverride = null) {
   const maxPaperWidth = tpl.paperSize === '100x150' ? '340px' : (tpl.orientation === 'landscape' ? '100%' : '540px');
 
   const colsHtml = [];
-  if (tpl.colNo) colsHtml.push({ key: 'no', label: 'No' });
-  if (tpl.colName) colsHtml.push({ key: 'name', label: 'Nama Produk' });
-  if (tpl.colSku) colsHtml.push({ key: 'sku', label: 'SKU' });
-  if (tpl.colVariation) colsHtml.push({ key: 'variation', label: 'Variasi' });
-  if (tpl.colOrderSns) colsHtml.push({ key: 'orders', label: 'No. Order' });
-  if (tpl.colPrice) colsHtml.push({ key: 'price', label: 'Harga' });
-  if (tpl.colNotes) colsHtml.push({ key: 'notes', label: 'Cek' });
-  if (tpl.colQty) colsHtml.push({ key: 'qty', label: 'Qty' });
-  if (!colsHtml.length) colsHtml.push({ key: 'name', label: 'Produk' }, { key: 'qty', label: 'Qty' });
+  if (tpl.colNo) colsHtml.push({ key: 'no', label: 'No', align: 'left' });
+  if (tpl.colName) colsHtml.push({ key: 'name', label: 'Nama Produk', align: 'left', width: '44%' });
+  if (tpl.colSku || tpl.colVariation) {
+    const svLabel = (tpl.colSku && tpl.colVariation) ? 'SKU / Variasi' : (tpl.colSku ? 'SKU' : 'Variasi');
+    colsHtml.push({ key: 'sku_var', label: svLabel, align: 'left', width: '25%' });
+  }
+  if (tpl.colOrderSns) colsHtml.push({ key: 'orders', label: 'No. Order', align: 'left' });
+  if (tpl.colPrice) colsHtml.push({ key: 'price', label: 'Harga', align: 'right' });
+  if (tpl.colNotes) colsHtml.push({ key: 'notes', label: 'Cek', align: 'center' });
+  if (tpl.colQty) colsHtml.push({ key: 'qty', label: 'Qty', align: 'center' });
+  if (!colsHtml.length) colsHtml.push({ key: 'name', label: 'Produk', align: 'left' }, { key: 'qty', label: 'Qty', align: 'center' });
 
   const tablesHtml = groups.map(grp => {
     const rowsHtml = grp.rows.map((r, i) => `
@@ -4209,12 +4277,13 @@ function renderSummaryTemplatePreview(tplOverride = null) {
         ${colsHtml.map(c => {
           if (c.key === 'no') return `<td>${i + 1}</td>`;
           if (c.key === 'name') return `<td>${escHtml(r.name)}</td>`;
-          if (c.key === 'sku') return `<td class="font-mono">${escHtml(r.sku)}</td>`;
-          if (c.key === 'variation') return `<td>${escHtml(r.variation)}</td>`;
+          if (c.key === 'sku_var') {
+            return `<td>${tpl.colSku ? `<div class="font-mono" style="font-weight:600;color:#111827;">${escHtml(r.sku)}</div>` : ''}${tpl.colVariation ? `<div style="font-size:10px;color:#6B7280;margin-top:2px;">${escHtml(r.variation)}</div>` : ''}</td>`;
+          }
           if (c.key === 'orders') return `<td class="font-mono" style="font-size:10px;">${escHtml(r.orderList)}</td>`;
           if (c.key === 'price') return `<td style="text-align:right;">${escHtml(formatIDR(r.unitPrice))}</td>`;
           if (c.key === 'notes') return `<td style="text-align:center;">[ ]</td>`;
-          if (c.key === 'qty') return `<td style="text-align:right;font-weight:700;">${r.qty}</td>`;
+          if (c.key === 'qty') return `<td style="text-align:center;font-weight:700;">${r.qty}</td>`;
           return '<td></td>';
         }).join('')}
       </tr>
@@ -4224,7 +4293,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
       ${tpl.groupBy !== 'none' ? `<div style="margin-top:10px;font-weight:700;font-size:12px;">${escHtml(grp.label)} (${grp.orderCount} Order · ${grp.totalItems} Pcs)</div>` : ''}
       <table class="summary-preview-table" style="font-size:${Math.max(10, Math.round(tpl.fontSize * 1.15))}px;">
         <thead>
-          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};">${escHtml(c.label)}</th>`).join('')}</tr>
+          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:${c.align || 'left'};${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
@@ -4277,13 +4346,40 @@ function fillSummaryTemplateForm() {
 }
 
 // --- Live Marketplace Chat Workspace (Web + Mobile) ---
+const JAKARTA_CHAT_DATE_DTF = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric'
+});
+const JAKARTA_CHAT_TIME_DTF = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23'
+});
+
+function fmtChatDateLabel(raw) {
+  const ms = normalizeEpochMs(raw);
+  if (!ms) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return JAKARTA_CHAT_DATE_DTF.format(d);
+  } catch {
+    return '';
+  }
+}
+
 function fmtChatTs(raw) {
   const ms = normalizeEpochMs(raw);
   if (!ms) return '';
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '';
   try {
-    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = JAKARTA_CHAT_DATE_DTF.format(d);
+    const timeStr = JAKARTA_CHAT_TIME_DTF.format(d);
+    return `${dateStr}, ${timeStr}`;
   } catch {
     return '';
   }
@@ -4350,29 +4446,42 @@ function renderChatMessagesHtml(conv) {
   const msgs = chatState.messagesByConv[conv.convKey] || [];
   if (conv.isOrderFallback) {
     const relatedOrder = state.orders.find(o => o.orderSn === conv.orderSn || (o.buyerUsername || '').toLowerCase() === String(conv.to_name || '').toLowerCase());
+    const ordDate = fmtChatDateLabel(conv.last_message_timestamp);
     return `
+      ${ordDate ? `<div class="chat-date-divider"><span>${escHtml(ordDate)}</span></div>` : ''}
       <div class="chat-bubble-row buyer">
         <div class="chat-bubble">Konteks Pesanan: <strong>${escHtml(conv.orderSn || '-')}</strong>${relatedOrder ? `<br/>Produk: ${escHtml((relatedOrder.items || []).map(i => `${i.name} x${i.qty}`).join(', '))}<br/>Status: ${escHtml(relatedOrder.status)} · Resi: ${escHtml(relatedOrder.trackingNumber || '-')}` : ''}</div>
-        <div class="chat-bubble-meta">Data Order Shopee Tersinkron</div>
+        <div class="chat-bubble-meta">Data Order Shopee · ${escHtml(fmtChatTs(conv.last_message_timestamp))}</div>
       </div>
-      ${msgs.map(m => `
+      ${msgs.map(m => {
+        const tsVal = m.created_timestamp || m.message_timestamp || m.ts || m.timestamp;
+        return `
         <div class="chat-bubble-row ${m.isSeller ? 'seller' : 'buyer'}">
           <div class="chat-bubble">${escHtml(m.text)}</div>
-          <div class="chat-bubble-meta">${escHtml(m.sender || (m.isSeller ? 'Toko Anda' : conv.to_name))} · ${escHtml(fmtChatTs(m.created_timestamp || m.message_timestamp || m.ts || m.timestamp))}</div>
+          <div class="chat-bubble-meta">${escHtml(m.sender || (m.isSeller ? 'Toko Anda' : conv.to_name))} · ${escHtml(fmtChatTs(tsVal))}</div>
         </div>
-      `).join('')}
+      `;
+      }).join('')}
     `;
   }
   if (!msgs.length) {
     return `<div class="empty-state-box">Belum ada riwayat pesan pada percakapan ini, atau sedang memuat pesan...</div>`;
   }
+  let lastDateLbl = '';
   return msgs.map(m => {
+    const tsVal = m.created_timestamp || m.message_timestamp || m.ts || m.timestamp;
+    const curDateLbl = fmtChatDateLabel(tsVal);
+    const dividerHtml = (curDateLbl && curDateLbl !== lastDateLbl)
+      ? `<div class="chat-date-divider"><span>${escHtml(curDateLbl)}</span></div>`
+      : '';
+    if (curDateLbl) lastDateLbl = curDateLbl;
     const isSeller = String(m.from_id || '') === String(conv.shop_id || '') || Boolean(m.isSeller) || (m.source_type === 'seller');
     const txt = m.content?.text || m.text || (m.message_type ? `[${m.message_type}]` : '[Pesan]');
     return `
+      ${dividerHtml}
       <div class="chat-bubble-row ${isSeller ? 'seller' : 'buyer'}">
         <div class="chat-bubble">${escHtml(txt)}</div>
-        <div class="chat-bubble-meta">${isSeller ? 'Penjual' : escHtml(conv.to_name || 'Pembeli')} · ${escHtml(fmtChatTs(m.created_timestamp || m.message_timestamp || m.ts || m.timestamp))}</div>
+        <div class="chat-bubble-meta">${isSeller ? 'Penjual' : escHtml(conv.to_name || 'Pembeli')} · ${escHtml(fmtChatTs(tsVal))}</div>
       </div>
     `;
   }).join('');
@@ -4440,7 +4549,7 @@ function renderChatWorkspace() {
                 <span style="font-weight:700;font-size:12.5px;color:var(--text-main);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(c.to_name || 'Pembeli')}</span>
                 <span style="font-size:10.5px;color:var(--text-muted);flex-shrink:0;">${escHtml(fmtChatTs(c.last_message_timestamp || c.latest_message_timestamp || c.update_time || c.updated_at))}</span>
               </div>
-              <div style="font-size:11px;color:var(--erp-purple);margin-top:1px;">${escHtml(c.shop_name || 'Shopee')}</div>
+              <div style="font-size:11px;color:var(--erp-purple);margin-top:1px;display:inline-flex;align-items:center;gap:4px;">${renderMktBadgeHtml('Shopee', 'mkt-logo-icon')}<span>${escHtml(c.shop_name || 'Shopee')}</span></div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;">
                 <span style="font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(preview)}</span>
                 ${unread > 0 ? `<span class="chat-unread-pill">${unread}</span>` : ''}
@@ -4503,7 +4612,7 @@ function renderChatWorkspace() {
                 <span style="font-weight:700;font-size:13px;color:var(--text-main);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(c.to_name || 'Pembeli')}</span>
                 <span style="font-size:11px;color:var(--text-muted);">${escHtml(fmtChatTs(c.last_message_timestamp || c.latest_message_timestamp || c.update_time || c.updated_at))}</span>
               </div>
-              <div style="font-size:11px;color:var(--erp-purple);margin-top:1px;">${escHtml(c.shop_name || 'Shopee')}</div>
+              <div style="font-size:11px;color:var(--erp-purple);margin-top:1px;display:inline-flex;align-items:center;gap:4px;">${renderMktBadgeHtml('Shopee', 'mkt-logo-icon')}<span>${escHtml(c.shop_name || 'Shopee')}</span></div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;">
                 <span style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(preview)}</span>
                 ${unread > 0 ? `<span class="chat-unread-pill">${unread}</span>` : ''}
@@ -4613,6 +4722,39 @@ async function loadMarketplaceChats(silent = false, triggerBtn = null) {
   try { await runFetch(); } finally { endGlobalLoad(); }
 }
 
+async function requestAiChatReply(payloadObj, signal) {
+  const endpoints = [];
+  const primaryBase = getApiBase();
+  const cfUrl = getEffectiveWorkerUrl();
+  endpoints.push(`${primaryBase}/api/ai/shopee-chat-reply`);
+  if (primaryBase === '' && cfUrl) {
+    endpoints.push(`${cfUrl}/api/ai/shopee-chat-reply`);
+  } else if (primaryBase !== '' && !/github\.io|pages\.dev/i.test(window.location.hostname)) {
+    endpoints.push('/api/ai/shopee-chat-reply');
+  }
+
+  let lastErrMsg = 'Gagal menghubungi AI';
+  for (const ep of endpoints) {
+    try {
+      const resp = await fetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify(payloadObj)
+      });
+      const data = await safeJson(resp);
+      if (resp.ok && data && typeof data.reply === 'string') {
+        return data;
+      }
+      lastErrMsg = data?.error || `HTTP ${resp.status}`;
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      lastErrMsg = e?.message || lastErrMsg;
+    }
+  }
+  throw new Error(lastErrMsg);
+}
+
 async function draftAiForActiveChat(surface = 'desktop') {
   const inputId = surface === 'mobile' ? 'mobileChatReplyPreview' : 'desktopChatReplyInput';
   const statusId = surface === 'mobile' ? 'mobileChatStatusLine' : 'desktopChatStatusLine';
@@ -4636,20 +4778,13 @@ async function draftAiForActiveChat(surface = 'desktop') {
         .map(p => `${p.sku}: ${p.variation || '-'} (${formatIDR(p.price)}, stok ${p.stock})`)
         .join('\n')
         .slice(0, 1500);
-      const resp = await fetch(`${getApiBase()}/api/ai/shopee-chat-reply`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: aiTimeoutCtrl.signal,
-        body: JSON.stringify({
-          buyerName: conv.to_name || 'Kak',
-          buyerMessage: buyerText,
-          orderContext: matchedOrd ? { orderSn: matchedOrd.orderSn, status: matchedOrd.status, courier: matchedOrd.courier, trackingNumber: matchedOrd.trackingNumber } : null,
-          catalogSummary: compactCatalog,
-          aiSettings: state.aiChat
-        })
-      });
-      const data = await safeJson(resp);
-      if (!resp.ok) throw new Error(data.error || 'Gagal menghubungi AI');
+      const data = await requestAiChatReply({
+        buyerName: conv.to_name || 'Kak',
+        buyerMessage: buyerText,
+        orderContext: matchedOrd ? { orderSn: matchedOrd.orderSn, status: matchedOrd.status, courier: matchedOrd.courier, trackingNumber: matchedOrd.trackingNumber } : null,
+        catalogSummary: compactCatalog,
+        aiSettings: state.aiChat
+      }, aiTimeoutCtrl.signal);
       if (inputEl) inputEl.value = data.reply || '';
       if (statusEl) {
         statusEl.style.display = 'block';
@@ -4814,7 +4949,7 @@ function renderIntegrationPage() {
 
   tbody.innerHTML = filtered.map(s => `
     <tr>
-      <td style="font-weight:600;">${escHtml(s.marketplace || 'Shopee')}</td>
+      <td style="font-weight:600;"><span style="display:inline-flex;align-items:center;gap:6px;">${renderMktBadgeHtml(s.marketplace || 'Shopee', 'mkt-logo-icon')}<span>${escHtml(s.marketplace || 'Shopee')}</span></span></td>
       <td style="font-weight:600;color:var(--text-main);">${escHtml(s.shop_name || `Shopee #${s.shop_id}`)}</td>
       <td class="font-mono">${escHtml(s.shop_id)}</td>
       <td>${escHtml(s.region || 'ID')}</td>
@@ -5286,8 +5421,8 @@ onId('resetFiltersBtn', 'click', () => {
   if (ce) { ce.value = ''; ce.style.display = 'none'; }
   if (os) os.value = '';
   if (mos) mos.value = '';
-  if (sf) sf.value = 'orderNo';
-  if (msf) msf.value = 'orderNo';
+  if (sf) sf.value = 'all';
+  if (msf) msf.value = 'all';
   syncTimeFilterUI();
   renderAllFilterChipCounts();
   renderOrdersTable();
@@ -5696,20 +5831,13 @@ onId('generateAiReplyBtn', 'click', async () => {
         .map(p => `${p.sku}: ${p.variation || '-'} (${formatIDR(p.price)}, stok ${p.stock})`)
         .join('\n')
         .slice(0, 1500);
-      const resp = await fetch(`${getApiBase()}/api/ai/shopee-chat-reply`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: aiTimeoutCtrl.signal,
-        body: JSON.stringify({
-          buyerName,
-          buyerMessage,
-          orderContext: ord ? { orderSn: ord.orderSn, status: ord.status, courier: ord.courier, trackingNumber: ord.trackingNumber } : null,
-          catalogSummary: compactCatalog,
-          aiSettings
-        })
-      });
-      const data = await safeJson(resp);
-      if (!resp.ok) throw new Error(data.error || 'Gagal menghubungi AI');
+      const data = await requestAiChatReply({
+        buyerName,
+        buyerMessage,
+        orderContext: ord ? { orderSn: ord.orderSn, status: ord.status, courier: ord.courier, trackingNumber: ord.trackingNumber } : null,
+        catalogSummary: compactCatalog,
+        aiSettings
+      }, aiTimeoutCtrl.signal);
       if (previewEl) previewEl.value = data.reply || '';
       if (statusEl) {
         statusEl.style.display = 'inline';
@@ -5836,7 +5964,7 @@ onId('enableShopeePushBtn', 'click', async () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           callback_url: `${base}/api/shopee/webhook`,
-          set_push_config_on: [1, 2, 3, 4, 10, 15, 30]
+          set_push_config_on: [1, 2, 3, 4, 10, 15, 29, 30, 50]
         })
       });
       const data = await safeJson(resp);
@@ -6063,8 +6191,8 @@ function restoreSavedFilters(uid = currentUser?.uid) {
     if (filters.orderMark && om) om.value = filters.orderMark;
     if (filters.customStart && cs) cs.value = filters.customStart;
     if (filters.customEnd && ce) ce.value = filters.customEnd;
-    if (!['orderNo', 'productName', 'sku', 'buyer', 'trackingNo'].includes(filters.searchField)) {
-      filters.searchField = 'orderNo';
+    if (!['all', 'orderNo', 'productName', 'sku', 'buyer', 'trackingNo'].includes(filters.searchField)) {
+      filters.searchField = 'all';
     }
     if (sf) sf.value = filters.searchField;
     if (msf) msf.value = filters.searchField;

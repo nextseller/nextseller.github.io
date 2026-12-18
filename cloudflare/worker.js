@@ -698,9 +698,11 @@ export default {
           if (list.length > 50) list.length = 50;
           await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
           // Also archive Shopee Webchat Push events (code 10 = webchat_push, or chat payload)
-          const chatPayload = payload.data?.content && payload.data?.content?.conversation_id
+          const chatPayload = payload.data?.content?.conversation_id
             ? payload.data.content
-            : (payload.data?.conversation_id ? payload.data : null);
+            : (payload.data?.message?.conversation_id
+              ? payload.data.message
+              : (payload.data?.conversation_id ? payload.data : null));
           if (Number(payload.code) === 10 || Number(payload.code) === 11 || chatPayload) {
             const chatRaw = await env.SHOPEE_KV.get('recent_chat_events');
             const chatList = safeJsonParse(chatRaw, []);
@@ -715,7 +717,9 @@ export default {
               const convId = String(chatPayload.conversation_id);
               const convKey = `${cShopId}:${convId}`;
               const fromShopId = Number(chatPayload.from_shop_id || 0);
-              const isSellerMsg = cShopId && fromShopId > 0 && String(fromShopId) === cShopId;
+              const isSellerMsg = Boolean(
+                cShopId && ((fromShopId > 0 && String(fromShopId) === cShopId) || String(chatPayload.from_id || '') === cShopId)
+              );
               const buyerId = Number(isSellerMsg ? (chatPayload.to_id || 0) : (chatPayload.from_id || 0));
               const buyerName = String(
                 isSellerMsg
@@ -724,7 +728,7 @@ export default {
               ).trim();
               const msgTs = normalizeChatEpochSec(chatPayload.created_timestamp || payload.timestamp) || Math.floor(Date.now() / 1000);
               const msgType = String(chatPayload.message_type || 'text');
-              const msgText = chatPayload.content?.text || (msgType !== 'text' ? `[${msgType}]` : '[Pesan Shopee]');
+              const msgText = chatPayload.content?.text || chatPayload.text || chatPayload.message?.text || (msgType !== 'text' ? `[${msgType}]` : '[Pesan Shopee]');
 
               const existingConv = inbox[convKey] || {
                 conversation_id: convId,
@@ -768,6 +772,32 @@ export default {
               await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(Object.fromEntries(entries)));
             }
           }
+
+          // Instant cache update for return_updates_push (code 29)
+          if (Number(payload.code) === 29 && shopId && payload.data?.order_sn) {
+            const retOrderSn = String(payload.data.order_sn).trim();
+            const retSn = String(payload.data.return_sn || '').trim();
+            const retStatus = String(payload.data.status || '').toUpperCase();
+            if (retOrderSn && retStatus && retStatus !== 'CANCELLED') {
+              const cKey = getOrdersCacheKey(env, shopId);
+              const rawC = await env.SHOPEE_KV.get(cKey).catch(() => null);
+              const parsedC = safeJsonParse(rawC, null);
+              if (parsedC && Array.isArray(parsedC.orders)) {
+                let touched = false;
+                for (const co of parsedC.orders) {
+                  if (co?.order_sn === retOrderSn) {
+                    co.order_status = 'TO_RETURN';
+                    if (retSn) co.return_sn = retSn;
+                    co.return_status = retStatus;
+                    touched = true;
+                  }
+                }
+                if (touched) {
+                  await env.SHOPEE_KV.put(cKey, JSON.stringify(parsedC)).catch(() => null);
+                }
+              }
+            }
+          }
         })().catch(() => null);
         if (ctx && typeof ctx.waitUntil === 'function') {
           ctx.waitUntil(saveEventPromise);
@@ -795,7 +825,7 @@ export default {
       const callbackUrl = String(body.callback_url || `${url.origin}/api/shopee/webhook`).trim();
       const pushOn = Array.isArray(body.set_push_config_on) && body.set_push_config_on.length
         ? body.set_push_config_on
-        : [1, 2, 3, 4, 10, 15, 30];
+        : [1, 2, 3, 4, 10, 15, 29, 30, 50];
       const reqPayload = {
         callback_url: callbackUrl,
         set_push_config_on: pushOn,
@@ -1011,6 +1041,76 @@ export default {
 
         if (shopAuthFailed) continue;
 
+        // Step A2: Sync Shopee Returns (/api/v2/returns/get_return_list) so Retur Order tab stays accurate
+        const returnInfoMap = new Map();
+        const returnWindows = [
+          { create_time_from: nowSec - maxDeltaWindowSec, create_time_to: nowSec },
+        ];
+        if (forceFull && daysParam > 15 && subrequestBudget > 10) {
+          returnWindows.push({ create_time_from: nowSec - 28 * 86400, create_time_to: nowSec - maxDeltaWindowSec });
+        }
+        for (const rWin of returnWindows) {
+          if (shopAuthFailed || subrequestBudget <= 6) break;
+          for (let rPage = 0; rPage < 3 && subrequestBudget > 6; rPage++) {
+            subrequestBudget--;
+            let retRes = await shopeeFetch(env, '/api/v2/returns/get_return_list', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: {
+                page_no: rPage,
+                page_size: 100,
+                create_time_from: rWin.create_time_from,
+                create_time_to: rWin.create_time_to,
+              },
+            }).catch(() => null);
+            if (retRes?.error && /token|auth/i.test(String(retRes.error)) && tok.refresh_token && subrequestBudget > 3) {
+              subrequestBudget--;
+              const refreshed = await refreshShopToken(env, shopId, tok);
+              if (refreshed?.access_token) {
+                tok = refreshed;
+                subrequestBudget--;
+                retRes = await shopeeFetch(env, '/api/v2/returns/get_return_list', {
+                  method: 'GET',
+                  accessToken: tok.access_token,
+                  shopId,
+                  query: {
+                    page_no: rPage,
+                    page_size: 100,
+                    create_time_from: rWin.create_time_from,
+                    create_time_to: rWin.create_time_to,
+                  },
+                }).catch(() => null);
+              }
+            }
+            if (!retRes || retRes.error) {
+              if (retRes?.error && !/not_support|permission|scope/i.test(String(retRes.error))) {
+                errors.push({ shop_id: shopId, step: 'get_return_list', error: retRes.error, message: retRes.message });
+              }
+              break;
+            }
+            const retList = retRes.response?.return || retRes.response?.return_list || [];
+            for (const r of retList) {
+              const rOrderSn = String(r?.order_sn || '').trim();
+              if (!rOrderSn) continue;
+              const rStatus = String(r?.status || r?.return_status || '').toUpperCase();
+              const rSn = String(r?.return_sn || '').trim();
+              const rReason = String(r?.reason || r?.text_reason || '').trim();
+              returnInfoMap.set(rOrderSn, {
+                return_sn: rSn,
+                return_status: rStatus,
+                return_reason: rReason,
+              });
+              const shouldQueueReturn = forceFull || !cachedBySn.has(rOrderSn) || (rStatus !== 'CANCELLED' && cachedBySn.get(rOrderSn)?.order_status !== 'TO_RETURN');
+              if (shouldQueueReturn && !snSeen.has(rOrderSn) && snList.length < 750) {
+                snSeen.add(rOrderSn);
+                snList.push(rOrderSn);
+              }
+            }
+            if (!retRes.response?.more) break;
+          }
+        }
+
         // Step B: Reconcile any cached/client active orders missing from Shopee's live active queue
         // MUST be queued before delta/historical backfill so stale orders always get refreshed cleanly.
         const rawShopActive = activeSnsRaw && typeof activeSnsRaw === 'object' && !Array.isArray(activeSnsRaw)
@@ -1216,13 +1316,23 @@ export default {
 
         const shopDeltaOrders = [];
         for (const ord of orderDetails) {
-          const orderStatus = statusOverrideMap.get(ord.order_sn) || ord.order_status;
+          const cachedMeta = cachedBySn.get(ord.order_sn);
+          const retMeta = returnInfoMap.get(ord.order_sn) || (
+            cachedMeta?.return_status && cachedMeta.return_status !== 'CANCELLED'
+              ? { return_sn: cachedMeta.return_sn || '', return_status: cachedMeta.return_status, return_reason: cachedMeta.return_reason || '' }
+              : null
+          );
+          let orderStatus = statusOverrideMap.get(ord.order_sn) || ord.order_status;
+          if (!statusOverrideMap.has(ord.order_sn) && retMeta && retMeta.return_status !== 'CANCELLED') {
+            orderStatus = 'TO_RETURN';
+          }
           const formatted = {
             shop_id: shopId,
             shop_name: tok.shop_name || '',
             region: tok.region || 'ID',
             package_number: ord.package_list?.[0]?.package_number || ord.package_number || '',
             tracking_number: trackingMap.get(ord.order_sn) || ord.tracking_number || '',
+            ...(retMeta ? retMeta : {}),
             ...ord,
             order_status: orderStatus,
           };
@@ -1909,7 +2019,7 @@ export default {
           continue;
         }
 
-        const list = res.response?.conversations || [];
+        const list = res.response?.conversations || res.response?.conversation_list || [];
         for (const c of list) {
           const normSec = normalizeChatEpochSec(c.last_message_timestamp || c.latest_message_timestamp || c.last_message_time || c.update_time);
           conversations.push({
@@ -1956,6 +2066,7 @@ export default {
       const conversationId = (url.searchParams.get('conversation_id') || '').trim();
       let shopId = (url.searchParams.get('shop_id') || '').trim();
       const pageSize = Math.min(60, Math.max(1, Number(url.searchParams.get('page_size') || 30) || 30));
+      const offsetParam = (url.searchParams.get('offset') || '').trim();
       if (!conversationId) {
         return jsonResponse({ ok: false, error: 'conversation_id wajib diisi.', messages: [] }, 400);
       }
@@ -1969,11 +2080,17 @@ export default {
         return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersedia.`, messages: [] }, 401);
       }
 
+      const msgQuery = {
+        conversation_id: conversationId,
+        page_size: pageSize,
+        ...(offsetParam ? { offset: offsetParam } : {}),
+      };
+
       let msgRes = await shopeeFetch(env, '/api/v2/sellerchat/get_message', {
         method: 'GET',
         accessToken: tok.access_token,
         shopId,
-        query: { conversation_id: conversationId, page_size: pageSize, offset: '0' },
+        query: msgQuery,
       });
 
       if (msgRes.error && /token|auth/i.test(String(msgRes.error)) && tok.refresh_token) {
@@ -1984,7 +2101,7 @@ export default {
             method: 'GET',
             accessToken: tok.access_token,
             shopId,
-            query: { conversation_id: conversationId, page_size: pageSize, offset: '0' },
+            query: msgQuery,
           });
         }
       }
@@ -2016,7 +2133,8 @@ export default {
         }, 400);
       }
 
-      const messages = (msgRes.response?.messages || [])
+      const rawMsgs = msgRes.response?.messages || msgRes.response?.message_list || [];
+      const messages = rawMsgs
         .map((m) => ({ ...m, created_timestamp: normalizeChatEpochSec(m.created_timestamp || m.message_timestamp || m.timestamp) }))
         .sort((a, b) => Number(a.created_timestamp || 0) - Number(b.created_timestamp || 0));
       return jsonResponse({
@@ -2180,33 +2298,48 @@ export default {
           : '',
       ].filter(Boolean).join('\n\n');
 
-      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
-      const callGemini = async (withThinkingLow = true) => {
+      const callGemini = async (modelName, withThinkingLow = false, timeoutMs = 11000) => {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const payload = {
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: [{ role: 'user', parts: [{ text: `Nama Pembeli: ${buyerName}\nPesan Pembeli: ${buyerMessage.slice(0, 1000)}` }] }],
             ...(withThinkingLow ? { generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } } } : {}),
           };
-          const resp = await fetch(geminiEndpoint, {
+          const resp = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
           const rawText = await resp.text();
-          return { resp, rawText, parsed: safeJsonParse(rawText, null) };
+          return { resp, rawText, parsed: safeJsonParse(rawText, null), modelName };
         } finally {
           clearTimeout(timer);
         }
       };
 
       try {
-        let result = await callGemini(true);
-        if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
-          result = await callGemini(false);
+        let usedModel = 'gemini-4-hydrogen';
+        let result;
+        try {
+          result = await callGemini(usedModel, true, 10000);
+          if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
+            result = await callGemini(usedModel, false, 10000);
+          }
+          if (!result.resp.ok && (result.resp.status === 404 || /not found|unsupported/i.test(result.rawText || ''))) {
+            usedModel = 'gemini-2.5-flash';
+            result = await callGemini(usedModel, false, 12000);
+          }
+        } catch (primaryErr) {
+          if (primaryErr?.name === 'AbortError' || /abort|timeout/i.test(String(primaryErr?.message || ''))) {
+            usedModel = 'gemini-2.5-flash';
+            result = await callGemini(usedModel, false, 12000);
+          } else {
+            throw primaryErr;
+          }
         }
         if (!result.resp.ok) {
           const errMsg = result.parsed?.error?.message || result.rawText?.slice(0, 200) || `Gemini HTTP ${result.resp.status}`;
@@ -2221,13 +2354,13 @@ export default {
           escalateToAdmin: matchedKeywords.length > 0,
           matchedKeywords,
           autoSendEligible: Boolean(aiSettings.enabled) && aiSettings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,
-          model: 'gemini-4-hydrogen',
+          model: usedModel,
         });
       } catch (aiErr) {
         const isAbort = aiErr?.name === 'AbortError' || /abort|timeout/i.test(String(aiErr?.message || ''));
         return jsonResponse({
           error: isAbort
-            ? 'Permintaan AI timeout (>25 detik). Silakan coba lagi atau ringkas katalog/info toko.'
+            ? 'Permintaan AI timeout. Silakan coba lagi atau ringkas katalog/info toko.'
             : (aiErr?.message || 'Gagal menghubungi Gemini API dari Worker.'),
         }, isAbort ? 504 : 502);
       }

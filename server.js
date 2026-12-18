@@ -135,19 +135,38 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
       timeoutCtrl.signal.addEventListener('abort', () => reject(Object.assign(new Error('Permintaan AI timeout (>25 detik). Silakan coba lagi.'), { status: 504 })));
     });
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Nama Pembeli: ${String(buyerName).slice(0, 80)}\nPesan Pembeli: ${trimmedMessage.slice(0, 1000)}`,
-        config: {
-          systemInstruction,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
+    let response;
+    let usedModel = 'gemini-4-hydrogen';
+    try {
+      response = await Promise.race([
+        ai.models.generateContent({
+          model: usedModel,
+          contents: `Nama Pembeli: ${String(buyerName).slice(0, 80)}\nPesan Pembeli: ${trimmedMessage.slice(0, 1000)}`,
+          config: {
+            systemInstruction,
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.LOW,
+            },
           },
-        },
-      }),
-      timeoutPromise,
-    ]);
+        }),
+        timeoutPromise,
+      ]);
+    } catch (primaryErr) {
+      const pMsg = String(primaryErr?.message || '');
+      if (/not found|unsupported|404/i.test(pMsg) || primaryErr?.status === 404) {
+        usedModel = 'gemini-2.5-flash';
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: usedModel,
+            contents: `Nama Pembeli: ${String(buyerName).slice(0, 80)}\nPesan Pembeli: ${trimmedMessage.slice(0, 1000)}`,
+            config: { systemInstruction },
+          }),
+          timeoutPromise,
+        ]);
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const replyText = (response.text || '').trim();
     return res.json({
@@ -155,7 +174,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
       escalateToAdmin: matchedKeywords.length > 0,
       matchedKeywords,
       autoSendEligible: Boolean(aiSettings.enabled) && aiSettings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,
-      model: 'gemini-4-hydrogen',
+      model: usedModel,
     });
   } catch (err) {
     const status = err?.status || err?.code || 500;
@@ -198,6 +217,7 @@ app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/',
   return res.redirect(302, `/web/${webTab}` + suffix);
 });
 
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 app.use(express.static(__dirname, { index: false }));
 
 app.listen(PORT, HOST, () => {

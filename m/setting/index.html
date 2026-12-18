@@ -150,6 +150,7 @@
         <div class="mobile-order-controls" id="mobileOrderControls">
           <div class="mobile-search-bar">
             <select id="mobileSearchFieldSelect" class="mobile-search-select" aria-label="Pilih kolom pencarian">
+              <option value="all" selected>Semua</option>
               <option value="orderNo">Order No.</option>
               <option value="productName">Produk</option>
               <option value="sku">SKU</option>
@@ -486,7 +487,7 @@
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColNo" checked /> Kolom No.</label>
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColName" checked /> Kolom Nama Produk</label>
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColSku" checked /> Kolom SKU</label>
-                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColVariation" checked /> Kolom Variasi</label>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColVariation" checked /> Variasi (di bawah SKU)</label>
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColQty" checked /> Kolom Qty</label>
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColPrice" /> Kolom Harga Satuan</label>
                             <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="tplColOrderSns" checked /> Kolom Nomor Order</label>
@@ -601,7 +602,7 @@
 
                 <div class="marketplace-grid" id="marketplaceSelectorGrid">
                   <button type="button" class="mkt-tile active" data-mkt-filter="All">All</button>
-                  <button type="button" class="mkt-tile" data-mkt-filter="Shopee"><span class="mkt-dot" style="background:#EE4D2D;"></span>Shopee</button>
+                  <button type="button" class="mkt-tile" data-mkt-filter="Shopee"><img src="/assets/aistudio/shopee-logo-png_seeklogo-530807_51f1908b.png" alt="Shopee" class="shopee-brand-icon" />Shopee</button>
                   <button type="button" class="mkt-tile" data-mkt-filter="Lazada"><span class="mkt-dot" style="background:#0F146D;"></span>Lazada</button>
                   <button type="button" class="mkt-tile" data-mkt-filter="TikTok Shop"><span class="mkt-dot" style="background:#111827;"></span>TikTok Shop</button>
                   <button type="button" class="mkt-tile" data-mkt-filter="Tokopedia"><span class="mkt-dot" style="background:#03AC0E;"></span>Tokopedia</button>
@@ -659,7 +660,7 @@
                 </div>
                 <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                   <button type="button" class="btn btn-primary" id="saveShopeeConfigBtn">Simpan URL Worker</button>
-                  <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Code 3)</button>
+                  <button type="button" class="btn btn-secondary" id="enableShopeePushBtn">Aktifkan Live Webhook Shopee (Order, Chat &amp; Retur)</button>
                   <button type="button" class="btn btn-secondary" id="checkShopeePushBtn">Cek Status Push &amp; Log Webhook</button>
                   <button type="button" class="btn btn-secondary" id="testCfWorkerBtn">Cek Koneksi Worker (/api/health)</button>
                 </div>
