@@ -13,6 +13,7 @@ const PORT = 3000;
 const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '2mb' }));
+app.use('/vendor/jspdf', express.static(path.join(__dirname, 'node_modules/jspdf/dist')));
 app.use(express.static(__dirname));
 
 // In-memory store for incoming Shopee Open Platform webhook events during verification/sandbox
@@ -145,7 +146,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
   }
 });
 
-app.get('/', (_req, res) => {
+app.get(['/', '/home', '/orders', '/setting', '/integration', '/service'], (_req, res) => {
   const indexPath = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexPath)) {
     return res.sendFile(indexPath);

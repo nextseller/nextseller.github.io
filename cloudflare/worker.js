@@ -382,19 +382,19 @@ export default {
       }
 
       if (tokenRes.access_token && returnTo && /^https?:\/\//i.test(returnTo) && url.searchParams.get('format') !== 'json') {
-        const cleanBase = returnTo.split('#')[0];
+        const cleanBase = returnTo.split('#')[0].split('?')[0].replace(/\/(home|orders|setting|integration)$/i, '') + '/setting';
         const qp = new URLSearchParams({
           shopee_connected: '1',
           shop_id: String(shopId),
           shop_name: shopName,
           region,
         });
-        return Response.redirect(`${cleanBase}?${qp.toString()}#/integration`, 302);
+        return Response.redirect(`${cleanBase}?${qp.toString()}`, 302);
       }
 
       if (url.searchParams.get('format') !== 'json') {
         const statusHtml = tokenRes.access_token
-          ? `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Shopee Terhubung</title></head><body style="font-family:Inter,Arial,sans-serif;background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="background:#fff;padding:28px 32px;border-radius:10px;border:1px solid #E5E7EB;max-width:440px;text-align:center;"><h2 style="margin:0 0 8px;color:#059669;">Toko Shopee Berhasil Terhubung</h2><p style="margin:0 0 14px;color:#374151;font-size:14px;"><strong>${shopName || `Shop #${shopId}`}</strong> (Shop ID: ${shopId} · ${region})</p><p style="margin:0;color:#6B7280;font-size:13px;">Silakan tutup tab ini dan kembali ke SellerHub, toko Anda sudah otomatis tersinkron.</p></div></body></html>`
+          ? `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Shopee Terhubung</title></head><body style="font-family:Inter,Arial,sans-serif;background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="background:#fff;padding:28px 32px;border-radius:10px;border:1px solid #E5E7EB;max-width:440px;text-align:center;"><h2 style="margin:0 0 8px;color:#059669;">Toko Shopee Berhasil Terhubung</h2><p style="margin:0 0 14px;color:#374151;font-size:14px;"><strong>${shopName || `Shop #${shopId}`}</strong> (Shop ID: ${shopId} · ${region})</p><p style="margin:0;color:#6B7280;font-size:13px;">Silakan tutup tab ini dan kembali ke NextSeller, toko Anda sudah otomatis tersinkron.</p></div></body></html>`
           : `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Gagal Otorisasi Shopee</title></head><body style="font-family:Inter,Arial,sans-serif;background:#F3F4F6;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="background:#fff;padding:28px 32px;border-radius:10px;border:1px solid #E5E7EB;max-width:440px;text-align:center;"><h2 style="margin:0 0 8px;color:#DC2626;">Otorisasi Shopee Gagal</h2><p style="margin:0;color:#374151;font-size:13px;">${tokenRes.message || tokenRes.error || 'Terjadi kesalahan saat menukar token.'}</p></div></body></html>`;
         return new Response(statusHtml, {
           status: tokenRes.access_token ? 200 : 400,
@@ -587,6 +587,19 @@ export default {
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
+        if (!tok.shop_name) {
+          const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+          }).catch(() => null);
+          const fetchedName = String(infoRes?.response?.shop_name || infoRes?.shop_name || '').trim();
+          const fetchedRegion = String(infoRes?.response?.region || infoRes?.region || tok.region || 'ID').trim() || 'ID';
+          if (fetchedName) {
+            tok = { ...tok, shop_name: fetchedName, region: fetchedRegion };
+            await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify(tok)).catch(() => null);
+          }
+        }
         if (targetShop) {
           const cachedRaw = await env.SHOPEE_KV.get(getShopsIndexKey(env)).catch(() => null);
           const cachedList = safeJsonParse(cachedRaw, []);
@@ -726,11 +739,22 @@ export default {
         return jsonResponse({ ok: false, shops: [], error: 'SHOPEE_KV belum terpasang di Worker.' }, 200);
       }
       const uid = (url.searchParams.get('uid') || '').trim();
+      const forceRefresh = url.searchParams.get('refresh') === '1';
       let shopIds = [];
       if (uid) {
         const ownerRaw = await env.SHOPEE_KV.get(getOwnerShopsKey(env, uid)).catch(() => null);
         const ownerList = safeJsonParse(ownerRaw, null);
         if (Array.isArray(ownerList)) shopIds = ownerList.map((id) => String(id).trim()).filter(Boolean);
+        const allConnected = await getConnectedShopIds(env);
+        for (const cid of allConnected) {
+          if (shopIds.includes(cid)) continue;
+          const rawC = await env.SHOPEE_KV.get(getTokenKey(env, cid)).catch(() => null);
+          const tokC = safeJsonParse(rawC, null);
+          if (tokC?.access_token && (!tokC.owner_uid || tokC.owner_uid === uid)) {
+            shopIds.push(cid);
+            await registerOwnerShopId(env, uid, cid);
+          }
+        }
       } else {
         shopIds = await getConnectedShopIds(env);
       }
@@ -742,15 +766,17 @@ export default {
         if (!tok?.access_token) continue;
         let shopName = String(tok.shop_name || '').trim();
         let region = String(tok.region || 'ID').trim() || 'ID';
-        if (!shopName) {
+        if (!shopName || forceRefresh) {
           const infoRes = await shopeeFetch(env, '/api/v2/shop/get_shop_info', {
             method: 'GET',
             accessToken: tok.access_token,
             shopId,
           }).catch(() => null);
-          shopName = String(infoRes?.response?.shop_name || infoRes?.shop_name || '').trim();
-          region = String(infoRes?.response?.region || infoRes?.region || region).trim() || 'ID';
-          if (shopName) {
+          const fetchedName = String(infoRes?.response?.shop_name || infoRes?.shop_name || '').trim();
+          const fetchedRegion = String(infoRes?.response?.region || infoRes?.region || region).trim() || 'ID';
+          if (fetchedName) {
+            shopName = fetchedName;
+            region = fetchedRegion;
             await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
               ...tok,
               shop_name: shopName,
@@ -1121,6 +1147,7 @@ export default {
         const itemList = baseRes.response?.item_list || [];
         let modelCalls = 0;
         for (const item of itemList) {
+          const itemImg = String(item.image?.image_url_list?.[0] || '').trim();
           const basePrice = Number(item.price_info?.[0]?.current_price ?? item.price_info?.[0]?.original_price ?? 0);
           const baseStock = Number(
             item.stock_info_v2?.summary_info?.total_available_stock ??
@@ -1156,6 +1183,7 @@ export default {
                   variation: mod.model_name || '-',
                   price: modPrice,
                   stock: modStock,
+                  image_url: itemImg,
                   status: item.item_status || 'NORMAL',
                 });
               }
@@ -1172,6 +1200,7 @@ export default {
             variation: '-',
             price: basePrice,
             stock: baseStock,
+            image_url: itemImg,
             status: item.item_status || 'NORMAL',
           });
         }
