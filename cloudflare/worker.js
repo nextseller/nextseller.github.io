@@ -155,6 +155,230 @@ function getOrdersCacheKey(env, shopId) {
   return `orders_cache:${tag}:${String(shopId).trim()}`;
 }
 
+function getBoostConfigKey(env, shopId) {
+  const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+  return `marketing_boost_cfg:${tag}:${String(shopId).trim()}`;
+}
+
+function getRecurringFsKey(env, shopId) {
+  const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+  return `marketing_recurring_fs:${tag}:${String(shopId).trim()}`;
+}
+
+async function shopeeFetchAuth(env, shopId, apiPath, options = {}) {
+  const rawTok = await env.SHOPEE_KV?.get(getTokenKey(env, shopId)).catch(() => null);
+  let tok = safeJsonParse(rawTok, null);
+  if (!tok?.access_token) {
+    return { error: 'token_missing', message: `Token toko ${shopId} belum tersedia.` };
+  }
+  let res = await shopeeFetch(env, apiPath, {
+    ...options,
+    accessToken: tok.access_token,
+    shopId,
+  });
+  if (res?.error && /token|auth/i.test(String(res.error)) && tok.refresh_token) {
+    const refreshed = await refreshShopToken(env, shopId, tok);
+    if (refreshed?.access_token) {
+      tok = refreshed;
+      res = await shopeeFetch(env, apiPath, {
+        ...options,
+        accessToken: tok.access_token,
+        shopId,
+      });
+    }
+  }
+  return res;
+}
+
+async function runAutoBoostForShop(env, shopId, forceImmediate = false) {
+  if (!env.SHOPEE_KV) return { ok: false, error: 'SHOPEE_KV belum terpasang.' };
+  const cfgKey = getBoostConfigKey(env, shopId);
+  const cfg = safeJsonParse(await env.SHOPEE_KV.get(cfgKey).catch(() => null), null);
+  if (!cfg || !Array.isArray(cfg.itemIds) || cfg.itemIds.length === 0) {
+    return { ok: true, boosted: [], skipped: 'no_items' };
+  }
+  if (!forceImmediate && !cfg.enabled) {
+    return { ok: true, boosted: [], skipped: 'disabled' };
+  }
+
+  const boostedRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_boosted_list', { method: 'GET' });
+  if (boostedRes?.error) {
+    return { ok: false, error: boostedRes.error, message: boostedRes.message };
+  }
+  const activeList = boostedRes?.response?.item_list || [];
+  const activeIds = new Set(activeList.map((it) => String(it.item_id)));
+  const freeSlots = Math.max(0, 5 - activeIds.size);
+  if (freeSlots <= 0) {
+    return { ok: true, boosted: [], activeCount: activeIds.size, skipped: 'all_5_slots_busy' };
+  }
+
+  const pool = cfg.itemIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0);
+  if (pool.length === 0) return { ok: true, boosted: [], skipped: 'empty_pool' };
+
+  const cursor = Number(cfg.cursor || 0) % pool.length;
+  const pickIds = [];
+  for (let i = 0; i < pool.length && pickIds.length < freeSlots; i++) {
+    const idx = (cursor + i) % pool.length;
+    const idNum = pool[idx];
+    if (!activeIds.has(String(idNum)) && !pickIds.includes(idNum)) {
+      pickIds.push(idNum);
+    }
+  }
+  if (pickIds.length === 0) {
+    return { ok: true, boosted: [], activeCount: activeIds.size, skipped: 'all_selected_already_boosted' };
+  }
+
+  const boostRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/boost_item', {
+    method: 'POST',
+    body: { item_id_list: pickIds },
+  });
+  if (boostRes?.error) {
+    return { ok: false, error: boostRes.error, message: boostRes.message };
+  }
+
+  cfg.cursor = (cursor + pickIds.length) % pool.length;
+  cfg.lastBoostAt = new Date().toISOString();
+  cfg.lastBoostIds = pickIds;
+  await env.SHOPEE_KV.put(cfgKey, JSON.stringify(cfg)).catch(() => null);
+  return {
+    ok: true,
+    boosted: boostRes?.response?.success_list || pickIds,
+    failure_list: boostRes?.response?.failure_list || [],
+    cursor: cfg.cursor,
+    lastBoostAt: cfg.lastBoostAt,
+  };
+}
+
+function getWibDateParts(epochSec) {
+  // Indonesia WIB = UTC+7
+  const d = new Date((Number(epochSec) + 7 * 3600) * 1000);
+  return {
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+    dayOfWeek: d.getUTCDay(), // 0=Sun..6=Sat
+    dateStr: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`,
+  };
+}
+
+async function createAndPopulateFlashSale(env, shopId, timeslotId, items = [], autoEnable = true) {
+  const createRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/create_shop_flash_sale', {
+    method: 'POST',
+    body: { timeslot_id: Number(timeslotId) },
+  });
+  if (createRes?.error) {
+    return { ok: false, timeslot_id: Number(timeslotId), step: 'create', error: createRes.error, message: createRes.message };
+  }
+  const flashSaleId = createRes?.response?.flash_sale_id;
+  let itemAddRes = null;
+  if (flashSaleId && Array.isArray(items) && items.length > 0) {
+    const cleanItems = items.map((it) => {
+      const entry = {
+        item_id: Number(it.item_id),
+        purchase_limit: Math.max(0, Number(it.purchase_limit || 0)),
+      };
+      if (Array.isArray(it.models) && it.models.length > 0) {
+        entry.models = it.models.map((m) => ({
+          model_id: Number(m.model_id),
+          input_promo_price: Number(m.input_promo_price),
+          stock: Math.max(1, Number(m.stock || 1)),
+        }));
+      } else {
+        entry.item_input_promo_price = Number(it.item_input_promo_price || 0);
+        entry.item_stock = Math.max(1, Number(it.item_stock || 1));
+      }
+      return entry;
+    }).filter((x) => Number.isFinite(x.item_id) && x.item_id > 0);
+    if (cleanItems.length > 0) {
+      itemAddRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/add_shop_flash_sale_items', {
+        method: 'POST',
+        body: { flash_sale_id: Number(flashSaleId), items: cleanItems },
+      });
+    }
+  }
+  let enableRes = null;
+  if (flashSaleId && autoEnable && !itemAddRes?.error) {
+    enableRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/update_shop_flash_sale', {
+      method: 'POST',
+      body: { flash_sale_id: Number(flashSaleId), status: 1 },
+    });
+  }
+  return {
+    ok: !itemAddRes?.error && !enableRes?.error,
+    timeslot_id: Number(timeslotId),
+    flash_sale_id: flashSaleId,
+    item_result: itemAddRes?.response || itemAddRes?.error || null,
+    enable_result: enableRes?.response || enableRes?.error || null,
+    error: itemAddRes?.error || enableRes?.error || null,
+    message: itemAddRes?.message || enableRes?.message || null,
+  };
+}
+
+async function runRecurringFlashSalesForShop(env, shopId) {
+  if (!env.SHOPEE_KV) return { ok: false, created: 0 };
+  const key = getRecurringFsKey(env, shopId);
+  const rules = safeJsonParse(await env.SHOPEE_KV.get(key).catch(() => null), []);
+  if (!Array.isArray(rules) || rules.length === 0) return { ok: true, created: 0 };
+  const activeRules = rules.filter((r) => r && r.enabled);
+  if (activeRules.length === 0) return { ok: true, created: 0 };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const endSec = nowSec + 14 * 86400;
+  const slotsRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_time_slot_id', {
+    method: 'GET',
+    query: { start_time: nowSec + 300, end_time: endSec },
+  });
+  const slots = slotsRes?.response || [];
+  if (!Array.isArray(slots) || slots.length === 0) return { ok: true, created: 0, note: 'no_slots' };
+
+  const existingRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_shop_flash_sale_list', {
+    method: 'GET',
+    query: { type: 1, offset: 0, limit: 100 },
+  });
+  const existingSlots = new Set(
+    (existingRes?.response?.flash_sale_list || []).map((fs) => String(fs.timeslot_id)),
+  );
+
+  let created = 0;
+  for (const rule of activeRules) {
+    const startHour = Number(rule.startHour ?? 0);
+    const endHour = Number(rule.endHour ?? 23);
+    const days = Array.isArray(rule.daysOfWeek) ? rule.daysOfWeek.map(Number) : [0, 1, 2, 3, 4, 5, 6];
+    const doneSlots = new Set(Array.isArray(rule.createdSlotIds) ? rule.createdSlotIds.map(String) : []);
+    for (const slot of slots) {
+      if (created >= 6) break; // safety cap per cron run
+      const sid = String(slot.timeslot_id || '');
+      if (!sid || existingSlots.has(sid) || doneSlots.has(sid)) continue;
+      const wp = getWibDateParts(slot.start_time);
+      const hourMatch = startHour <= endHour
+        ? (wp.hour >= startHour && wp.hour <= endHour)
+        : (wp.hour >= startHour || wp.hour <= endHour);
+      if (!days.includes(wp.dayOfWeek) || !hourMatch) continue;
+      const res = await createAndPopulateFlashSale(env, shopId, sid, rule.items || [], Boolean(rule.autoEnable !== false));
+      if (res.flash_sale_id) {
+        created++;
+        existingSlots.add(sid);
+        doneSlots.add(sid);
+        rule.lastRunAt = new Date().toISOString();
+      }
+    }
+    rule.createdSlotIds = Array.from(doneSlots).slice(-120);
+  }
+  await env.SHOPEE_KV.put(key, JSON.stringify(rules)).catch(() => null);
+  return { ok: true, created };
+}
+
+async function notifyPushRelay(env, title, body, urlPath = '/m/orders', tag = 'shopee-event') {
+  const relayUrl = String(env.PUSH_RELAY_URL || '').trim().replace(/\/+$/, '');
+  if (!relayUrl) return;
+  try {
+    await fetch(`${relayUrl}/api/push/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, body, url: urlPath, tag }),
+    });
+  } catch {}
+}
+
 async function getAutoArrangeConfig(env) {
   const fallbackEnabled = env.AUTO_ARRANGE_ENABLED !== 'false';
   const fallbackMethod = env.DEFAULT_SHIPPING_METHOD === 'dropoff' ? 'dropoff' : 'pickup';
@@ -826,6 +1050,21 @@ export default {
                 }
               }
             }
+          }
+          // Send background push notification relay if configured in Worker env
+          if (Number(payload.code) === 3 && orderSn) {
+            await notifyPushRelay(
+              env,
+              `Pesanan Shopee ${orderStatus || 'Update'}`,
+              `Order #${orderSn} diperbarui${eventRecord.autoArrangeResult?.arranged ? ' (Auto-Pack aktif)' : ''}.`,
+              '/m/orders',
+              `order-${orderSn}`,
+            );
+          } else if (Number(payload.code) === 10 || String(payload.msg_type || '').toLowerCase().includes('chat')) {
+            const msgTxt = String(payload.data?.content?.text || payload.data?.text || 'Pesan baru dari pembeli').slice(0, 120);
+            await notifyPushRelay(env, 'Chat Baru Shopee', msgTxt, '/m/chat', `chat-${shopId || 'all'}`);
+          } else if (Number(payload.code) === 29) {
+            await notifyPushRelay(env, 'Retur / Pengembalian Shopee', `Order #${payload.data?.order_sn || '-'} ada update retur.`, '/m/orders', `retur-${payload.data?.order_sn || 'x'}`);
           }
         })().catch(() => null);
         if (ctx && typeof ctx.waitUntil === 'function') {
@@ -2390,6 +2629,275 @@ export default {
       });
     }
 
+    // 4h. Shopee Marketing APIs (Discount, Shop Flash Sale Single/Bulk/Recurring, Auto-Boost Product)
+    if (url.pathname === '/api/shopee/marketing/discounts' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.', discounts: [] }, 400);
+      const status = (url.searchParams.get('status') || 'all').toLowerCase();
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/discount/get_discount_list', {
+        method: 'GET',
+        query: { discount_status: status, page_no: 1, page_size: 50 },
+      });
+      if (res?.error) return jsonResponse({ ok: false, shop_id: shopId, error: res.error, message: res.message, discounts: [] }, 400);
+      return jsonResponse({ ok: true, shop_id: shopId, discounts: res?.response?.discount_list || [], more: Boolean(res?.response?.more) });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/discounts/create' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const discountName = String(body.discountName || body.discount_name || '').trim().slice(0, 150);
+      const startTime = Number(body.startTime || body.start_time || 0);
+      const endTime = Number(body.endTime || body.end_time || 0);
+      if (!shopId || !discountName || !startTime || !endTime || endTime <= startTime) {
+        return jsonResponse({ ok: false, error: 'Nama diskon, waktu mulai, dan waktu selesai wajib valid.' }, 400);
+      }
+      const createRes = await shopeeFetchAuth(env, shopId, '/api/v2/discount/add_discount', {
+        method: 'POST',
+        body: { discount_name: discountName, start_time: Math.floor(startTime), end_time: Math.floor(endTime) },
+      });
+      if (createRes?.error) {
+        return jsonResponse({ ok: false, error: createRes.error, message: createRes.message }, 400);
+      }
+      const discountId = createRes?.response?.discount_id;
+      let itemResult = null;
+      if (discountId && Array.isArray(body.items) && body.items.length > 0) {
+        const itemList = body.items.map((it) => {
+          const entry = {
+            item_id: Number(it.item_id),
+            purchase_limit: Math.max(0, Number(it.purchase_limit || 0)),
+          };
+          if (Array.isArray(it.model_list) && it.model_list.length > 0) {
+            entry.model_list = it.model_list.map((m) => ({
+              model_id: Number(m.model_id),
+              model_promotion_price: Number(m.promotion_price || m.model_promotion_price),
+            }));
+          } else {
+            entry.item_promotion_price = Number(it.promotion_price || it.item_promotion_price || 0);
+          }
+          return entry;
+        }).filter((x) => Number.isFinite(x.item_id) && x.item_id > 0);
+        if (itemList.length > 0) {
+          itemResult = await shopeeFetchAuth(env, shopId, '/api/v2/discount/add_discount_item', {
+            method: 'POST',
+            body: { discount_id: Number(discountId), item_list: itemList },
+          });
+        }
+      }
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        discount_id: discountId,
+        item_result: itemResult?.response || itemResult?.error || null,
+        item_error: itemResult?.message || itemResult?.error || null,
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/discounts/end' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const discountId = Number(body.discountId || body.discount_id || 0);
+      if (!shopId || !discountId) return jsonResponse({ ok: false, error: 'discountId wajib diisi.' }, 400);
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/discount/end_discount', {
+        method: 'POST',
+        body: { discount_id: discountId },
+      });
+      if (res?.error) return jsonResponse({ ok: false, error: res.error, message: res.message }, 400);
+      return jsonResponse({ ok: true, shop_id: shopId, discount_id: discountId, response: res?.response || null });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/slots' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.', slots: [] }, 400);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const startTime = Number(url.searchParams.get('start_time') || nowSec + 60);
+      const endTime = Number(url.searchParams.get('end_time') || nowSec + 14 * 86400);
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_time_slot_id', {
+        method: 'GET',
+        query: { start_time: Math.floor(startTime), end_time: Math.floor(endTime) },
+      });
+      if (res?.error) return jsonResponse({ ok: false, shop_id: shopId, error: res.error, message: res.message, slots: [] }, 400);
+      return jsonResponse({ ok: true, shop_id: shopId, slots: Array.isArray(res?.response) ? res.response : [] });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/list' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.', flashSales: [] }, 400);
+      const typeVal = Number(url.searchParams.get('type') ?? 0); // 0=all, 1=upcoming, 2=ongoing, 3=expired
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_shop_flash_sale_list', {
+        method: 'GET',
+        query: { type: typeVal, offset: 0, limit: 50 },
+      });
+      if (res?.error) return jsonResponse({ ok: false, shop_id: shopId, error: res.error, message: res.message, flashSales: [] }, 400);
+      return jsonResponse({ ok: true, shop_id: shopId, flashSales: res?.response?.flash_sale_list || [] });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/create' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const timeslotId = Number(body.timeslotId || body.timeslot_id || 0);
+      if (!shopId || !timeslotId) return jsonResponse({ ok: false, error: 'timeslotId wajib dipilih.' }, 400);
+      const out = await createAndPopulateFlashSale(env, shopId, timeslotId, body.items || [], body.autoEnable !== false);
+      return jsonResponse({ ...out, shop_id: shopId }, out.ok || out.flash_sale_id ? 200 : 400);
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/bulk' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const startTime = Number(body.startTime || 0);
+      const endTime = Number(body.endTime || 0);
+      const startHour = Number(body.startHour ?? 0);
+      const endHour = Number(body.endHour ?? 23);
+      if (!shopId || !startTime || !endTime || endTime <= startTime) {
+        return jsonResponse({ ok: false, error: 'Rentang tanggal mulai dan selesai wajib valid.' }, 400);
+      }
+      const slotsRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_time_slot_id', {
+        method: 'GET',
+        query: { start_time: Math.floor(startTime), end_time: Math.floor(endTime) },
+      });
+      if (slotsRes?.error) return jsonResponse({ ok: false, error: slotsRes.error, message: slotsRes.message }, 400);
+      const allSlots = Array.isArray(slotsRes?.response) ? slotsRes.response : [];
+      const matched = allSlots.filter((s) => {
+        const wp = getWibDateParts(s.start_time);
+        return startHour <= endHour
+          ? (wp.hour >= startHour && wp.hour <= endHour)
+          : (wp.hour >= startHour || wp.hour <= endHour);
+      }).slice(0, 20);
+      const results = [];
+      for (const s of matched) {
+        results.push(await createAndPopulateFlashSale(env, shopId, s.timeslot_id, body.items || [], body.autoEnable !== false));
+      }
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        matchedCount: matched.length,
+        createdCount: results.filter((r) => r.flash_sale_id).length,
+        results,
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/recurring') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (request.method === 'GET') {
+        if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+        const rules = shopId ? safeJsonParse(await env.SHOPEE_KV.get(getRecurringFsKey(env, shopId)).catch(() => null), []) : [];
+        return jsonResponse({ ok: true, shop_id: shopId, rules: Array.isArray(rules) ? rules : [] });
+      }
+      const body = await request.json().catch(() => ({}));
+      if (!shopId) shopId = String(body.shopId || body.shop_id || '').trim() || (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.' }, 400);
+      const key = getRecurringFsKey(env, shopId);
+      const rules = safeJsonParse(await env.SHOPEE_KV.get(key).catch(() => null), []);
+      const list = Array.isArray(rules) ? rules : [];
+      if (request.method === 'POST') {
+        const ruleId = String(body.id || `rfs_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+        const entry = {
+          id: ruleId,
+          name: String(body.name || 'Flash Sale Rutin').slice(0, 120),
+          enabled: body.enabled !== false,
+          startHour: Math.max(0, Math.min(23, Number(body.startHour ?? 0))),
+          endHour: Math.max(0, Math.min(23, Number(body.endHour ?? 23))),
+          daysOfWeek: Array.isArray(body.daysOfWeek) && body.daysOfWeek.length ? body.daysOfWeek.map(Number) : [0, 1, 2, 3, 4, 5, 6],
+          items: Array.isArray(body.items) ? body.items : [],
+          autoEnable: body.autoEnable !== false,
+          createdSlotIds: [],
+          updatedAt: new Date().toISOString(),
+        };
+        const existingIdx = list.findIndex((r) => r.id === ruleId);
+        if (existingIdx >= 0) {
+          entry.createdSlotIds = list[existingIdx].createdSlotIds || [];
+          list[existingIdx] = entry;
+        } else {
+          list.unshift(entry);
+        }
+        await env.SHOPEE_KV.put(key, JSON.stringify(list.slice(0, 30)));
+        const runNow = body.runNow ? await runRecurringFlashSalesForShop(env, shopId) : null;
+        return jsonResponse({ ok: true, shop_id: shopId, rules: list.slice(0, 30), runNow });
+      }
+      if (request.method === 'DELETE') {
+        const delId = String(body.id || url.searchParams.get('id') || '').trim();
+        const next = list.filter((r) => r.id !== delId);
+        await env.SHOPEE_KV.put(key, JSON.stringify(next));
+        return jsonResponse({ ok: true, shop_id: shopId, rules: next });
+      }
+    }
+
+    if (url.pathname === '/api/shopee/marketing/boost/status' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.' }, 400);
+      const [boostRes, cfgRaw] = await Promise.all([
+        shopeeFetchAuth(env, shopId, '/api/v2/product/get_boosted_list', { method: 'GET' }),
+        env.SHOPEE_KV.get(getBoostConfigKey(env, shopId)).catch(() => null),
+      ]);
+      const cfg = safeJsonParse(cfgRaw, { enabled: false, itemIds: [], cursor: 0 });
+      return jsonResponse({
+        ok: !boostRes?.error,
+        shop_id: shopId,
+        boostedList: boostRes?.response?.item_list || [],
+        config: cfg,
+        error: boostRes?.error || null,
+        message: boostRes?.message || null,
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/boost/config' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.' }, 400);
+      const key = getBoostConfigKey(env, shopId);
+      const prev = safeJsonParse(await env.SHOPEE_KV.get(key).catch(() => null), {});
+      const itemIds = Array.isArray(body.itemIds)
+        ? [...new Set(body.itemIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))].slice(0, 100)
+        : (prev.itemIds || []);
+      const next = {
+        enabled: Boolean(body.enabled),
+        itemIds,
+        cursor: Number(prev.cursor || 0) % Math.max(1, itemIds.length),
+        lastBoostAt: prev.lastBoostAt || null,
+        lastBoostIds: prev.lastBoostIds || [],
+        updatedAt: new Date().toISOString(),
+      };
+      await env.SHOPEE_KV.put(key, JSON.stringify(next));
+      return jsonResponse({ ok: true, shop_id: shopId, config: next });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/boost/now' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.' }, 400);
+      if (Array.isArray(body.itemIds) && body.itemIds.length > 0) {
+        const directIds = body.itemIds.map(Number).filter((n) => Number.isFinite(n) && n > 0).slice(0, 5);
+        const boostRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/boost_item', {
+          method: 'POST',
+          body: { item_id_list: directIds },
+        });
+        if (boostRes?.error) return jsonResponse({ ok: false, error: boostRes.error, message: boostRes.message }, 400);
+        return jsonResponse({ ok: true, shop_id: shopId, boosted: boostRes?.response?.success_list || directIds, failure_list: boostRes?.response?.failure_list || [] });
+      }
+      const out = await runAutoBoostForShop(env, shopId, true);
+      return jsonResponse({ ...out, shop_id: shopId }, out.ok ? 200 : 400);
+    }
+
     // 5. Signature Preview
     if (url.pathname === '/api/shopee/sign-preview' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
@@ -2542,37 +3050,38 @@ export default {
       };
 
       try {
-        let usedModel = 'gemini-4-hydrogen';
-        let result;
-        try {
-          result = await callGeminiInteraction(usedModel, 'low', 'v1', 10000);
-          if (!result.resp.ok && result.resp.status === 404) {
-            result = await callGeminiInteraction(usedModel, 'low', 'v1beta', 10000);
-          }
-          if (!result.resp.ok && result.resp.status === 400 && /thinking/i.test(result.rawText || '')) {
-            result = await callGeminiInteraction(usedModel, null, 'v1', 10000);
-          }
-          if (!result.resp.ok && /not found|unsupported|no longer available|not available|404/i.test(result.rawText || String(result.resp.status))) {
-            usedModel = 'gemini-3.5-flash-lite';
-            result = await callGeminiInteraction(usedModel, 'minimal', 'v1', 12000);
+        const modelCandidates = [
+          { name: 'gemini-helium', thinking: 'low', timeoutMs: 11000 },
+          { name: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: 11000 },
+          { name: 'gemini-4-hydrogen', thinking: 'low', timeoutMs: 11000 },
+        ];
+        const isRetryable = (status, text) => (
+          status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 ||
+          /high demand|spikes in demand|overloaded|temporarily unavailable|unavailable|resource_exhausted|quota|not found|unsupported|no longer available|not available|timeout|abort|try again/i.test(String(text || ''))
+        );
+
+        let usedModel = modelCandidates[0].name;
+        let result = null;
+        for (const candidate of modelCandidates) {
+          usedModel = candidate.name;
+          try {
+            result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1', candidate.timeoutMs);
             if (!result.resp.ok && result.resp.status === 404) {
-              result = await callGeminiInteraction(usedModel, 'minimal', 'v1beta', 12000);
+              result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1beta', candidate.timeoutMs);
             }
             if (!result.resp.ok && result.resp.status === 400 && /thinking|generation_config/i.test(result.rawText || '')) {
-              result = await callGeminiInteraction(usedModel, null, 'v1', 12000);
+              result = await callGeminiInteraction(candidate.name, null, 'v1', candidate.timeoutMs);
             }
+            if (result.resp.ok) break;
+            if (!isRetryable(result.resp.status, result.rawText)) break;
+          } catch (attemptErr) {
+            result = { resp: { ok: false, status: 504 }, rawText: String(attemptErr?.message || 'timeout'), parsed: null, modelName: candidate.name };
           }
-        } catch (primaryErr) {
-          if (primaryErr?.name === 'AbortError' || /abort|timeout/i.test(String(primaryErr?.message || ''))) {
-            usedModel = 'gemini-3.5-flash-lite';
-            result = await callGeminiInteraction(usedModel, 'minimal', 'v1', 12000);
-          } else {
-            throw primaryErr;
-          }
+          await new Promise((r) => setTimeout(r, 200));
         }
-        if (!result.resp.ok) {
-          const errMsg = result.parsed?.error?.message || result.rawText?.slice(0, 220) || `Gemini HTTP ${result.resp.status}`;
-          return jsonResponse({ error: errMsg }, result.resp.status || 502);
+        if (!result || !result.resp.ok) {
+          const errMsg = result?.parsed?.error?.message || result?.rawText?.slice(0, 220) || `Gemini HTTP ${result?.resp?.status || 502}`;
+          return jsonResponse({ error: errMsg }, result?.resp?.status || 502);
         }
         const replyText = extractInteractionText(result.parsed);
         return jsonResponse({
@@ -2667,6 +3176,30 @@ export default {
               shop_id: targetShopId,
               data: { order_sn: o.order_sn, method: autoCfg.defaultMethod },
               autoArrangeResult: res,
+            });
+          }
+        }
+
+        // 24/7 Marketing automation: rotating Auto-Boost & Recurring Flash Sales
+        if (saved.access_token) {
+          const boostOut = await runAutoBoostForShop(env, targetShopId, false).catch(() => null);
+          if (boostOut?.boosted?.length) {
+            cronEvents.push({
+              id: `cron_boost_${Date.now()}_${targetShopId}`,
+              receivedAt: new Date().toISOString(),
+              code: 'cron_auto_boost',
+              shop_id: targetShopId,
+              data: { boosted: boostOut.boosted },
+            });
+          }
+          const fsOut = await runRecurringFlashSalesForShop(env, targetShopId).catch(() => null);
+          if (fsOut?.created > 0) {
+            cronEvents.push({
+              id: `cron_fs_${Date.now()}_${targetShopId}`,
+              receivedAt: new Date().toISOString(),
+              code: 'cron_recurring_flash_sale',
+              shop_id: targetShopId,
+              data: { created: fsOut.created },
             });
           }
         }

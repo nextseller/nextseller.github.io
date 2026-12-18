@@ -115,7 +115,10 @@ function normalizeSummaryTemplate(raw) {
     subtitle: String(src.subtitle ?? DEFAULT_SUMMARY_TEMPLATE.subtitle).slice(0, 140),
     paperSize: ['a4', 'a5', 'letter', '100x150'].includes(src.paperSize) ? src.paperSize : 'a4',
     orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait',
-    fontSize: [8.5, 9.5, 11].includes(Number(src.fontSize)) ? Number(src.fontSize) : 9.5,
+    fontSize: (() => {
+      const n = Number(src.fontSize);
+      return Number.isFinite(n) && n >= 1 ? Math.round(n * 10) / 10 : 9.5;
+    })(),
     sortBy: ['sku_asc', 'name_asc', 'qty_desc', 'qty_asc'].includes(src.sortBy) ? src.sortBy : 'sku_asc',
     groupBy: ['none', 'store', 'courier'].includes(src.groupBy) ? src.groupBy : 'none',
     headerBg: ['dark', 'purple', 'light'].includes(src.headerBg) ? src.headerBg : 'dark',
@@ -171,6 +174,7 @@ function defaultState() {
 clearLegacyGlobalStorage();
 let state = defaultState();
 let runtimeWorkerUrl = '';
+let runtimeVapidPublicKey = '';
 let activeModule = 'orders';
 let activeSettingPanel = 'orders';
 let activeStatus = 'in_process';
@@ -213,8 +217,8 @@ const homeFilters = {
   status: 'All'
 };
 
-const VALID_MODULES = new Set(['home', 'orders', 'setting', 'chat', 'mine']);
-const VALID_SETTING_PANELS = new Set(['orders', 'print', 'ai', 'stores', 'worker']);
+const VALID_MODULES = new Set(['home', 'orders', 'setting', 'chat', 'marketing', 'mine']);
+const VALID_SETTING_PANELS = new Set(['orders', 'print', 'ai', 'stores', 'worker', 'pwa']);
 
 function getSurfacePrefix() {
   const attr = String(document.body?.dataset?.surface || '').trim().toLowerCase();
@@ -434,6 +438,9 @@ async function fetchRuntimeConfig() {
     const data = await resp.json().catch(() => ({}));
     if (data?.workerUrl) {
       runtimeWorkerUrl = String(data.workerUrl).trim().replace(/\/+$/, '');
+    }
+    if (data?.vapidPublicKey) {
+      runtimeVapidPublicKey = String(data.vapidPublicKey).trim();
     }
   } catch {}
 }
@@ -814,6 +821,7 @@ async function initFirebase() {
 }
 
 function updateAuthGateUI(errMsg = '') {
+  const splash = document.getElementById('appBootSplash');
   const gate = document.getElementById('authGate');
   const shell = document.getElementById('appShell');
   const checking = document.getElementById('authCheckingState');
@@ -821,12 +829,16 @@ function updateAuthGateUI(errMsg = '') {
   const errBox = document.getElementById('loginErrorMsg');
 
   if (!authReady) {
-    if (gate) gate.style.display = 'flex';
+    if (splash) splash.classList.remove('hidden');
+    if (gate) gate.style.display = 'none';
     if (shell) shell.style.display = 'none';
-    if (checking) checking.style.display = 'block';
+    if (checking) checking.style.display = 'none';
     if (btn) btn.style.display = 'none';
     return;
   }
+
+  if (splash) splash.classList.add('hidden');
+
   if (!firebaseReady || !currentUser) {
     if (gate) gate.style.display = 'flex';
     if (shell) shell.style.display = 'none';
@@ -2429,39 +2441,40 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
 
   if (tpl.subtitle) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(8, tpl.fontSize));
+    pdf.setFontSize(Math.max(1, tpl.fontSize));
     pdf.setTextColor(90, 96, 110);
     pdf.text(tpl.subtitle, margin, y);
     pdf.setTextColor(17, 24, 39);
-    y += 4.8;
+    y += Math.max(2.2, tpl.fontSize * 0.5);
   }
 
   if (tpl.showSummaryStats) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(8, tpl.fontSize - 0.5));
+    pdf.setFontSize(Math.max(1, tpl.fontSize - 0.5));
     pdf.text(`Paket: ${list.length}  |  SKU Unik: ${totalSku}  |  Total Item: ${totalItems}`, margin, y);
-    y += 4.5;
+    y += Math.max(2.2, tpl.fontSize * 0.47);
   }
   if (tpl.showDate) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(7.5, tpl.fontSize - 1));
+    pdf.setFontSize(Math.max(1, tpl.fontSize - 1));
     pdf.text(`Waktu Cetak: ${new Date().toLocaleString('id-ID')}`, margin, y);
-    y += 5;
+    y += Math.max(2.4, tpl.fontSize * 0.52);
   }
   y += 1.5;
 
   const drawTableHeader = () => {
+    const hdrH = Math.max(4, tpl.fontSize * 0.78);
     pdf.setFillColor(...hdrFill);
-    pdf.rect(margin, y, contentW, 7.5, 'F');
+    pdf.rect(margin, y, contentW, hdrH, 'F');
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(Math.min(10, tpl.fontSize));
+    pdf.setFontSize(Math.max(1, tpl.fontSize));
     pdf.setTextColor(...hdrTxt);
     for (const c of cols) {
       const tx = c.align === 'right' ? (c.x + c.mmW - 1.5) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + 1.5));
-      pdf.text(c.label, tx, y + 5, { align: c.align });
+      pdf.text(c.label, tx, y + hdrH * 0.68, { align: c.align });
     }
     pdf.setTextColor(17, 24, 39);
-    y += 9;
+    y += hdrH + 1.2;
   };
 
   for (const grp of groups) {
@@ -2471,7 +2484,7 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
         y = margin + 4;
       }
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(Math.min(11, tpl.fontSize + 1));
+      pdf.setFontSize(Math.max(1, tpl.fontSize + 1));
       pdf.text(`${grp.label} (${grp.orderCount} Order · ${grp.totalItems} Pcs)`, margin, y + 3);
       y += 5.5;
     }
@@ -2502,14 +2515,14 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
         cellLines[c.key] = lines;
         if (lines.length > maxLines) maxLines = lines.length;
       }
-      const lineH = Math.max(3.6, tpl.fontSize * 0.44);
-      const rowH = maxLines * lineH + 2.8;
+      const lineH = Math.max(0.8, tpl.fontSize * 0.44);
+      const rowH = maxLines * lineH + Math.max(1.2, tpl.fontSize * 0.28);
       if (y + rowH > pageH - margin - 10) {
         pdf.addPage();
         y = margin + 4;
         drawTableHeader();
       }
-      pdf.setFontSize(tpl.fontSize);
+      pdf.setFontSize(Math.max(1, tpl.fontSize));
       for (const c of cols) {
         pdf.setFont('helvetica', c.key === 'qty' ? 'bold' : 'normal');
         const tx = c.align === 'right' ? (c.x + c.mmW - 1.5) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + 1.5));
@@ -2912,6 +2925,16 @@ function closeModal(id, opts = {}) {
   if (idx >= 0) modalStack.splice(idx, 1);
   if (id === 'printConfirmModal') pendingPrintConfirm = null;
   syncModalOverlayState();
+}
+
+function dismissModalAsBack(id) {
+  if (window.history.state?.__nsModal === id && modalStack[modalStack.length - 1] === id) {
+    try {
+      window.history.back();
+      return;
+    } catch {}
+  }
+  closeModal(id, { skipHistory: true });
 }
 
 function closeTopModalFromPopstate() {
@@ -3697,6 +3720,7 @@ function switchSettingPanel(panel) {
   } else if (targetPanel === 'ai') fillAiSettingsForm();
   else if (targetPanel === 'stores') renderIntegrationPage();
   else if (targetPanel === 'worker') fillShopeeConfigForm();
+  else if (targetPanel === 'pwa') refreshPwaAndPushUI();
 }
 
 function switchModule(mod, pushUrl = true, settingPanel = null) {
@@ -3735,6 +3759,7 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
     home: 'Home',
     orders: 'Order List',
     chat: 'Chat Marketplace',
+    marketing: 'Marketing',
     mine: 'Mine',
     setting: 'Setting'
   };
@@ -3760,6 +3785,8 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
   } else if (target === 'chat') {
     renderChatWorkspace();
     if (!chatState.loadedOnce) loadMarketplaceChats(true);
+  } else if (target === 'marketing') {
+    initMarketingPage();
   } else if (target === 'mine') {
     renderMobileMine();
   }
@@ -4502,7 +4529,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
 
     return `
       ${tpl.groupBy !== 'none' ? `<div style="margin-top:10px;font-weight:700;font-size:12px;">${escHtml(grp.label)} (${grp.orderCount} Order · ${grp.totalItems} Pcs)</div>` : ''}
-      <table class="summary-preview-table" style="font-size:${Math.max(10, Math.round(tpl.fontSize * 1.15))}px;">
+      <table class="summary-preview-table" style="font-size:${Math.max(1, tpl.fontSize)}pt;">
         <thead>
           <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:${c.align || 'left'};${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
         </thead>
@@ -4516,7 +4543,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
       <div style="font-weight:800;font-size:14px;color:#111827;">${escHtml(tpl.title || 'SUMMARY LIST')}</div>
       ${tpl.subtitle ? `<div style="font-size:11.5px;color:#4B5563;margin-top:2px;">${escHtml(tpl.subtitle)}</div>` : ''}
       ${tpl.showSummaryStats ? `<div style="font-size:11px;color:#374151;margin-top:6px;">Paket: <strong>${sampleOrders.length}</strong> | SKU Unik: <strong>${totalSku}</strong> | Total Item: <strong>${totalItems}</strong></div>` : ''}
-      ${tpl.showDate ? `<div style="font-size:10.5px;color:#6B7280;margin-top:2px;">Waktu Cetak: ${escHtml(new Date().toLocaleString('id-ID'))} · Kertas: ${escHtml(tpl.paperSize.toUpperCase())} (${escHtml(tpl.orientation)})</div>` : ''}
+      ${tpl.showDate ? `<div style="font-size:10.5px;color:#6B7280;margin-top:2px;">Waktu Cetak: ${escHtml(new Date().toLocaleString('id-ID'))}</div>` : ''}
       ${tablesHtml}
       ${tpl.showSignature ? `
         <div style="display:flex;justify-content:space-between;gap:18px;margin-top:16px;font-size:11px;color:#374151;">
@@ -5288,7 +5315,8 @@ function renderAiFaqList() {
 function fillAiSettingsForm() {
   const a = state.aiChat;
   const elEnabled = document.getElementById('aiChatEnabled');
-  if (elEnabled) elEnabled.value = String(a.enabled);
+  if (elEnabled) elEnabled.value = String(Boolean(a.enabled));
+  syncAiToggleSwitchUI(Boolean(a.enabled));
   const elMode = document.getElementById('aiAutoSendMode');
   if (elMode) elMode.value = a.autoSendMode || 'auto_send';
   const elTone = document.getElementById('aiTone');
@@ -5525,10 +5553,10 @@ const handleRouteSync = () => {
 window.addEventListener('popstate', handleRouteSync);
 window.addEventListener('hashchange', handleRouteSync);
 
-// Close topmost modal when clicking backdrop
+// Click outside popup behaves identically to browser Back
 document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) closeModal(backdrop.id);
+    if (e.target === backdrop) dismissModalAsBack(backdrop.id);
   });
 });
 
@@ -5912,7 +5940,9 @@ onId('settingSyncOrdersBtn', 'click', () => syncFromCloudflareWorker(false));
 ].forEach(id => {
   const el = document.getElementById(id);
   if (!el) return;
-  el.addEventListener(el.type === 'text' ? 'input' : 'change', () => renderSummaryTemplatePreview());
+  const ev = (el.type === 'text' || el.type === 'number') ? 'input' : 'change';
+  el.addEventListener(ev, () => renderSummaryTemplatePreview());
+  if (el.type === 'number') el.addEventListener('change', () => renderSummaryTemplatePreview());
 });
 
 onId('saveSummaryTemplateBtn', 'click', async () => {
@@ -6518,6 +6548,862 @@ function restoreSavedFilters(uid = currentUser?.uid) {
     syncTimeFilterUI();
   } catch {}
 }
+
+// --- AI Reply Toggle Switch Sync ---
+function syncAiToggleSwitchUI(enabled) {
+  const cb = document.getElementById('aiChatEnabledToggle');
+  const sel = document.getElementById('aiChatEnabled');
+  const lbl = document.getElementById('aiChatToggleLabel');
+  if (cb) cb.checked = Boolean(enabled);
+  if (sel) sel.value = String(Boolean(enabled));
+  if (lbl) {
+    lbl.textContent = enabled
+      ? 'Aktif — AI siap membalas chat pembeli'
+      : 'Nonaktif — AI berhenti membalas chat otomatis';
+  }
+}
+
+onId('aiChatEnabledToggle', 'change', async (e) => {
+  const enabled = Boolean(e.target.checked);
+  state.aiChat.enabled = enabled;
+  syncAiToggleSwitchUI(enabled);
+  renderChatWorkspace();
+  saveLocalState();
+  try {
+    await persistAiSettingsToFirestore();
+  } catch {}
+  showToast(enabled ? 'Balasan AI diaktifkan.' : 'Balasan AI dimatikan.');
+});
+
+// --- PWA Install, Offline Indicator & Background Web Push ---
+let deferredInstallPrompt = null;
+let swRegistrationRef = null;
+
+function isIosDevice() {
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isStandaloneMode() {
+  return window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+}
+
+function updateOnlineOfflineUI() {
+  const bar = document.getElementById('offlineToastBar');
+  if (!bar) return;
+  bar.classList.toggle('show', navigator.onLine === false);
+}
+window.addEventListener('online', updateOnlineOfflineUI);
+window.addEventListener('offline', updateOnlineOfflineUI);
+updateOnlineOfflineUI();
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function getSwRegistration() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (swRegistrationRef) return swRegistrationRef;
+  try {
+    swRegistrationRef = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    return swRegistrationRef;
+  } catch (err) {
+    console.warn('SW register error:', err);
+    return null;
+  }
+}
+
+async function getPushPublicKey() {
+  if (runtimeVapidPublicKey) return runtimeVapidPublicKey;
+  try {
+    const resp = await fetch('/api/push/public-key');
+    if (!resp.ok) return '';
+    const data = await resp.json().catch(() => ({}));
+    if (data?.publicKey) runtimeVapidPublicKey = String(data.publicKey).trim();
+  } catch {}
+  return runtimeVapidPublicKey;
+}
+
+async function refreshPwaAndPushUI() {
+  const installText = document.getElementById('pwaInstallStatusText');
+  const installBtn = document.getElementById('pwaInstallAppBtn');
+  if (installText && installBtn) {
+    if (isStandaloneMode()) {
+      installText.textContent = 'Sudah terinstall sebagai aplikasi di perangkat ini.';
+      installBtn.textContent = 'Terinstall';
+      installBtn.disabled = true;
+    } else if (deferredInstallPrompt) {
+      installText.textContent = 'Siap diinstall langsung ke layar utama HP/Desktop.';
+      installBtn.textContent = 'Install App';
+      installBtn.disabled = false;
+    } else if (isIosDevice()) {
+      installText.textContent = 'Di iPhone/iPad: ketuk Install App untuk panduan Tambah ke Layar Utama.';
+      installBtn.textContent = 'Install iOS';
+      installBtn.disabled = false;
+    } else {
+      installText.textContent = 'Buka menu browser → Install App / Add to Home Screen.';
+      installBtn.textContent = 'Install App';
+      installBtn.disabled = false;
+    }
+  }
+
+  const pushToggle = document.getElementById('pushNotifToggle');
+  const pushText = document.getElementById('pushNotifStatusText');
+  if (!pushToggle || !pushText) return;
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    pushToggle.checked = false;
+    pushToggle.disabled = true;
+    pushText.textContent = isIosDevice() && !isStandaloneMode()
+      ? 'Install ke layar utama (iOS 16.4+) terlebih dahulu untuk mengaktifkan Push Notifikasi.'
+      : 'Browser ini belum mendukung Web Push di latar belakang.';
+    return;
+  }
+
+  pushToggle.disabled = false;
+  try {
+    const reg = await getSwRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    pushToggle.checked = Boolean(sub);
+    pushText.textContent = sub
+      ? 'Aktif — notifikasi pesanan, chat, & retur masuk meski aplikasi tertutup.'
+      : 'Belum aktif di perangkat ini.';
+  } catch {
+    pushText.textContent = 'Status notifikasi belum dapat diperiksa.';
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  refreshPwaAndPushUI();
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  refreshPwaAndPushUI();
+  showToast('NextSeller berhasil diinstall ke layar utama!');
+});
+
+onId('pwaInstallAppBtn', 'click', async () => {
+  if (isStandaloneMode()) return showToast('Aplikasi sudah terinstall.');
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+    if (choice?.outcome === 'accepted') deferredInstallPrompt = null;
+    refreshPwaAndPushUI();
+    return;
+  }
+  if (isIosDevice()) {
+    openModal('iosInstallModal');
+    return;
+  }
+  showToast('Gunakan menu browser (⋮) → Install App / Tambah ke Layar Utama.');
+});
+
+onId('pushNotifToggle', 'change', async (e) => {
+  const wantOn = Boolean(e.target.checked);
+  const pushText = document.getElementById('pushNotifStatusText');
+  try {
+    const reg = await getSwRegistration();
+    if (!reg || !('PushManager' in window)) {
+      e.target.checked = false;
+      return showToast('Push notifikasi belum didukung di browser ini.');
+    }
+    if (wantOn) {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        e.target.checked = false;
+        if (pushText) pushText.textContent = 'Izin notifikasi ditolak di pengaturan browser.';
+        return showToast('Izin notifikasi diperlukan untuk push background.');
+      }
+      const pubKey = await getPushPublicKey();
+      if (!pubKey) {
+        e.target.checked = false;
+        return showToast('VAPID public key server belum tersedia.');
+      }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pubKey)
+      });
+      const resp = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON(), uid: currentUser?.uid || '' })
+      });
+      if (!resp.ok) throw new Error('Gagal menyimpan langganan push ke server.');
+      showToast('Push notifikasi HP berhasil diaktifkan!');
+    } else {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await fetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: sub.endpoint })
+        }).catch(() => {});
+        await sub.unsubscribe().catch(() => {});
+      }
+      showToast('Push notifikasi dinonaktifkan.');
+    }
+  } catch (err) {
+    e.target.checked = !wantOn;
+    showToast('Gagal mengatur push notifikasi: ' + (err?.message || err));
+  }
+  refreshPwaAndPushUI();
+});
+
+onId('pushNotifTestBtn', 'click', async () => {
+  await withButtonLoading('pushNotifTestBtn', 'Mengirim...', async () => {
+    const resp = await fetch('/api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: currentUser?.uid || '',
+        title: 'NextSeller OMS',
+        body: 'Tes notifikasi push berhasil! Notifikasi pesanan & chat siap berjalan di latar belakang.'
+      })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return showToast(data?.error || 'Gagal mengirim tes notifikasi.');
+    showToast(`Notifikasi terkirim ke ${data.sent || 0} perangkat.`);
+  });
+});
+
+getSwRegistration().then(() => refreshPwaAndPushUI());
+
+// --- Marketing Module (Shopee Open Platform v2: Diskon, Flash Sale, Auto-Boost) ---
+const mktState = {
+  shopId: '',
+  products: [],
+  discounts: [],
+  flashSales: [],
+  fsSlots: [],
+  recurringFs: [],
+  boostStatus: { boosted: [], queue: [], enabled: false, lastRunAt: 0 },
+  discSelected: new Set(),
+  fsSelected: new Set(),
+  boostSelected: new Set(),
+  activeTab: 'discount',
+  fsMode: 'single',
+  loadedForShop: ''
+};
+
+function setMktBanner(msg, type = 'warn') {
+  const el = document.getElementById('mktStatusBanner');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    return;
+  }
+  el.style.display = 'block';
+  el.textContent = msg;
+  if (type === 'error') {
+    el.style.background = '#FEF2F2';
+    el.style.borderColor = '#FECACA';
+    el.style.color = '#991B1B';
+  } else if (type === 'ok') {
+    el.style.background = '#F0FDF4';
+    el.style.borderColor = '#BBF7D0';
+    el.style.color = '#166534';
+  } else {
+    el.style.background = '#FFFBEB';
+    el.style.borderColor = '#FDE68A';
+    el.style.color = '#92400E';
+  }
+}
+
+function getMktWorkerBase() {
+  return getEffectiveWorkerUrl();
+}
+
+async function mktFetch(path, opts = {}) {
+  const base = getMktWorkerBase();
+  if (!base) throw new Error('URL Cloudflare Worker belum diatur di Setting → Worker & Webhook.');
+  const resp = await fetch(`${base}${path}`, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  });
+  const text = await resp.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`Respon Worker tidak valid (HTTP ${resp.status}). Pastikan Worker terbaru sudah di-deploy.`);
+  }
+  if (!resp.ok || data?.error) {
+    throw new Error(data?.message || data?.error || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+function populateMktStoreSelect() {
+  const sel = document.getElementById('mktStoreSelect');
+  if (!sel) return;
+  const shopeeStores = (state.authorizedStores || []).filter(s => String(s.marketplace || '').toLowerCase() === 'shopee' && s.shopId);
+  if (!shopeeStores.length) {
+    sel.innerHTML = `<option value="">Belum ada toko Shopee terhubung</option>`;
+    mktState.shopId = '';
+    return;
+  }
+  const prev = mktState.shopId || String(shopeeStores[0].shopId);
+  sel.innerHTML = shopeeStores.map(s => `<option value="${escHtml(String(s.shopId))}">${escHtml(s.storeName || `Shopee ${s.shopId}`)}</option>`).join('');
+  sel.value = shopeeStores.some(s => String(s.shopId) === prev) ? prev : String(shopeeStores[0].shopId);
+  mktState.shopId = sel.value;
+}
+
+function getGroupedMktProducts() {
+  const byItem = new Map();
+  for (const p of (mktState.products || [])) {
+    const id = String(p.item_id || p.itemId || '');
+    if (!id) continue;
+    if (!byItem.has(id)) {
+      byItem.set(id, {
+        item_id: Number(id),
+        name: p.name || p.item_name || `Item #${id}`,
+        image_url: p.image_url || p.image || p.imageUrl || '',
+        minPrice: Number(p.price || p.original_price || 0),
+        totalStock: 0,
+        models: []
+      });
+    }
+    const grp = byItem.get(id);
+    const pr = Number(p.price || p.original_price || 0);
+    if (pr > 0 && (grp.minPrice <= 0 || pr < grp.minPrice)) grp.minPrice = pr;
+    grp.totalStock += Number(p.stock || 0);
+    if (p.model_id) {
+      grp.models.push({
+        model_id: Number(p.model_id),
+        variation: p.variation || '-',
+        price: pr,
+        stock: Number(p.stock || 0)
+      });
+    }
+  }
+  return Array.from(byItem.values());
+}
+
+function renderMktProductPickers() {
+  const prods = getGroupedMktProducts();
+  const discList = document.getElementById('mktDiscProductList');
+  const fsList = document.getElementById('mktFsProductList');
+  const boostList = document.getElementById('mktBoostProductList');
+
+  const updateCounts = () => {
+    const dc = document.getElementById('mktDiscSelectedCount');
+    const fc = document.getElementById('mktFsSelectedCount');
+    const bc = document.getElementById('mktBoostQueueCount');
+    if (dc) dc.textContent = String(mktState.discSelected.size);
+    if (fc) fc.textContent = String(mktState.fsSelected.size);
+    if (bc) bc.textContent = String(mktState.boostSelected.size);
+  };
+
+  if (!prods.length) {
+    const empty = `<div style="padding:14px;font-size:12px;color:var(--text-muted);">Belum ada produk Shopee. Klik "Muat Data Shopee".</div>`;
+    if (discList) discList.innerHTML = empty;
+    if (fsList) fsList.innerHTML = empty;
+    if (boostList) boostList.innerHTML = empty;
+    updateCounts();
+    return;
+  }
+
+  const renderRow = (p, selectedSet, key) => {
+    const itemId = String(p.item_id || '');
+    const checked = selectedSet.has(itemId) ? 'checked' : '';
+    const img = p.image_url || '';
+    const varLabel = p.models.length ? ` · ${p.models.length} varian` : '';
+    return `
+      <label class="mkt-product-row">
+        <input type="checkbox" data-mkt-pick="${key}" data-item-id="${escHtml(itemId)}" ${checked} />
+        ${img ? `<img src="${escHtml(img)}" alt="" class="mkt-product-thumb" />` : `<div class="mkt-product-thumb"></div>`}
+        <div class="mkt-product-meta">
+          <div class="mkt-product-name">${escHtml(p.name)}</div>
+          <div class="mkt-product-sub">${escHtml(formatIDR(p.minPrice))} · Stok: ${p.totalStock}${varLabel} · ID: ${escHtml(itemId)}</div>
+        </div>
+      </label>`;
+  };
+
+  if (discList) discList.innerHTML = prods.map(p => renderRow(p, mktState.discSelected, 'disc')).join('');
+  if (fsList) fsList.innerHTML = prods.map(p => renderRow(p, mktState.fsSelected, 'fs')).join('');
+  if (boostList) boostList.innerHTML = prods.map(p => renderRow(p, mktState.boostSelected, 'boost')).join('');
+
+  document.querySelectorAll('[data-mkt-pick]').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const id = cb.dataset.itemId;
+      const set = cb.dataset.mktPick === 'disc' ? mktState.discSelected
+        : (cb.dataset.mktPick === 'fs' ? mktState.fsSelected : mktState.boostSelected);
+      if (cb.checked) set.add(id);
+      else set.delete(id);
+      updateCounts();
+    });
+  });
+  updateCounts();
+}
+
+function renderMktDiscountsList() {
+  const box = document.getElementById('mktDiscountsList');
+  if (!box) return;
+  const list = mktState.discounts || [];
+  if (!list.length) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:10px 0;">Belum ada promo diskon aktif atau mendatang.</div>`;
+    return;
+  }
+  box.innerHTML = list.map(d => {
+    const id = d.discount_id || d.discountId;
+    const st = String(d.status || '').toLowerCase();
+    const badgeCls = st === 'ongoing' ? 'active' : (st === 'upcoming' ? 'upcoming' : 'ended');
+    const sStr = d.start_time ? new Date(d.start_time * 1000).toLocaleString('id-ID') : '-';
+    const eStr = d.end_time ? new Date(d.end_time * 1000).toLocaleString('id-ID') : '-';
+    return `
+      <div class="erp-card" style="padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span>${escHtml(d.discount_name || `Diskon #${id}`)}</span>
+            <span class="mkt-status-badge ${badgeCls}">${escHtml(d.status || 'aktif')}</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escHtml(sStr)} — ${escHtml(eStr)}</div>
+        </div>
+        ${st !== 'expired' ? `<button type="button" class="btn btn-danger btn-sm" data-end-discount="${escHtml(String(id))}">Akhiri</button>` : ''}
+      </div>`;
+  }).join('');
+  box.querySelectorAll('[data-end-discount]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        await mktFetch('/api/shopee/marketing/discounts/end', {
+          method: 'POST',
+          body: JSON.stringify({ shop_id: mktState.shopId, discount_id: Number(btn.dataset.endDiscount) })
+        });
+        showToast('Promo diskon diakhiri.');
+        loadMktDiscounts();
+      } catch (err) {
+        showToast('Gagal mengakhiri diskon: ' + err.message);
+      }
+    });
+  });
+}
+
+function renderMktFlashSales() {
+  const activeBox = document.getElementById('mktFsActiveList');
+  if (activeBox) {
+    const list = mktState.flashSales || [];
+    activeBox.innerHTML = !list.length
+      ? `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">Belum ada jadwal Flash Sale.</div>`
+      : list.map(fs => {
+          const s = fs.start_time ? new Date(fs.start_time * 1000).toLocaleString('id-ID') : '-';
+          const e = fs.end_time ? new Date(fs.end_time * 1000).toLocaleString('id-ID') : '-';
+          const badgeCls = fs.type === 2 ? 'active' : (fs.type === 1 ? 'upcoming' : 'ended');
+          const lbl = fs.type === 2 ? 'Berjalan' : (fs.type === 1 ? 'Mendatang' : 'Selesai');
+          return `
+            <div class="erp-card" style="padding:9px 11px;">
+              <div style="font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span>FS #${escHtml(String(fs.flash_sale_id || fs.timeslot_id || ''))}</span>
+                <span class="mkt-status-badge ${badgeCls}">${lbl}</span>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escHtml(s)} — ${escHtml(e)}</div>
+            </div>`;
+        }).join('');
+  }
+
+  const recBox = document.getElementById('mktFsRecurringList');
+  if (recBox) {
+    const rules = mktState.recurringFs || [];
+    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    recBox.innerHTML = !rules.length
+      ? `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">Belum ada aturan otomatis berulang.</div>`
+      : rules.map(r => {
+          const ds = r.daysOfWeek || r.days || [];
+          return `
+          <div class="erp-card" style="padding:9px 11px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <div style="font-weight:700;font-size:12px;">${escHtml(r.name || 'Flash Sale Berulang')}</div>
+              <div style="font-size:11px;color:var(--text-muted);">
+                ${ds.map(d => dayNames[Number(d)] || d).join(', ')} · ${r.startHour}:00–${r.endHour}:00 WIB · ${(r.items || []).length} produk
+              </div>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm" data-del-rec-fs="${escHtml(String(r.id || ''))}">Hapus</button>
+          </div>`;
+        }).join('');
+    recBox.querySelectorAll('[data-del-rec-fs]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await mktFetch(`/api/shopee/marketing/flash-sale/recurring?shop_id=${encodeURIComponent(mktState.shopId)}&id=${encodeURIComponent(btn.dataset.delRecFs)}`, { method: 'DELETE' });
+          showToast('Aturan berulang dihapus.');
+          loadMktFlashSales();
+        } catch (err) {
+          showToast('Gagal menghapus aturan: ' + err.message);
+        }
+      });
+    });
+  }
+}
+
+function renderMktBoostUI() {
+  const st = mktState.boostStatus || {};
+  const toggle = document.getElementById('mktBoostEnabledToggle');
+  const cnt = document.getElementById('mktBoostActiveCount');
+  const list = document.getElementById('mktBoostActiveList');
+  const meta = document.getElementById('mktBoostMeta');
+  if (toggle) toggle.checked = Boolean(st.enabled);
+  const boosted = st.boosted || [];
+  if (cnt) cnt.textContent = String(boosted.length);
+  if (meta) {
+    meta.textContent = st.lastRunAt
+      ? `Terakhir otomatis: ${new Date(st.lastRunAt).toLocaleString('id-ID')}`
+      : 'Belum pernah dijalankan otomatis';
+  }
+  if (list) {
+    if (!boosted.length) {
+      list.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">Belum ada produk yang sedang dinaikkan saat ini.</span>`;
+    } else {
+      list.innerHTML = boosted.map(b => {
+        const id = String(b.item_id || b.itemId || b);
+        const prod = mktState.products.find(p => String(p.item_id || p.itemId) === id);
+        const cd = b.cooldown_second ? ` (${Math.ceil(b.cooldown_second / 60)} mnt lagi)` : '';
+        return `<span class="mkt-status-badge active">${escHtml(prod ? prod.name.slice(0, 28) : `Item #${id}`)}${escHtml(cd)}</span>`;
+      }).join('');
+    }
+  }
+}
+
+async function loadMktProducts() {
+  if (!mktState.shopId) return;
+  try {
+    const data = await mktFetch(`/api/shopee/products?shop_id=${encodeURIComponent(mktState.shopId)}&page_size=100`);
+    const items = data.products || data.items || data.response?.item || [];
+    mktState.products = Array.isArray(items) ? items : [];
+    renderMktProductPickers();
+  } catch (err) {
+    setMktBanner(`Gagal memuat produk Shopee: ${err.message}`, 'warn');
+  }
+}
+
+async function loadMktDiscounts() {
+  if (!mktState.shopId) return;
+  try {
+    const data = await mktFetch(`/api/shopee/marketing/discounts?shop_id=${encodeURIComponent(mktState.shopId)}`);
+    mktState.discounts = data.discounts || data.response?.discount_list || [];
+    renderMktDiscountsList();
+  } catch (err) {
+    setMktBanner(`Gagal memuat diskon: ${err.message}`, 'warn');
+  }
+}
+
+async function loadMktFlashSaleSlots() {
+  const dateInput = document.getElementById('mktFsSingleDate');
+  const sel = document.getElementById('mktFsSlotSelect');
+  if (!mktState.shopId || !sel) return;
+  const dateStr = dateInput?.value || new Date().toISOString().slice(0, 10);
+  try {
+    const startTs = Math.floor(new Date(`${dateStr}T00:00:00+07:00`).getTime() / 1000);
+    const endTs = startTs + 86399;
+    const data = await mktFetch(`/api/shopee/marketing/flash-sale/slots?shop_id=${encodeURIComponent(mktState.shopId)}&start_time=${startTs}&end_time=${endTs}`);
+    const slots = data.slots || data.response?.time_slot_list || [];
+    mktState.fsSlots = slots;
+    if (!slots.length) {
+      sel.innerHTML = `<option value="">Tidak ada slot tersedia di tanggal ini</option>`;
+    } else {
+      sel.innerHTML = slots.map(s => {
+        const sTxt = new Date(s.start_time * 1000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+        const eTxt = new Date(s.end_time * 1000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+        return `<option value="${escHtml(String(s.timeslot_id))}">${sTxt}–${eTxt} WIB</option>`;
+      }).join('');
+    }
+  } catch (err) {
+    sel.innerHTML = `<option value="">Gagal memuat slot (${escHtml(err.message)})</option>`;
+  }
+}
+
+async function loadMktFlashSales() {
+  if (!mktState.shopId) return;
+  try {
+    const [fsData, recData] = await Promise.all([
+      mktFetch(`/api/shopee/marketing/flash-sale/list?shop_id=${encodeURIComponent(mktState.shopId)}`),
+      mktFetch(`/api/shopee/marketing/flash-sale/recurring?shop_id=${encodeURIComponent(mktState.shopId)}`).catch(() => ({ rules: [] }))
+    ]);
+    mktState.flashSales = fsData.flashSales || fsData.flash_sales || fsData.response?.flash_sale_list || [];
+    mktState.recurringFs = recData.rules || [];
+    renderMktFlashSales();
+  } catch (err) {
+    setMktBanner(`Gagal memuat Flash Sale: ${err.message}`, 'warn');
+  }
+}
+
+async function loadMktBoostStatus() {
+  if (!mktState.shopId) return;
+  try {
+    const data = await mktFetch(`/api/shopee/marketing/boost/status?shop_id=${encodeURIComponent(mktState.shopId)}`);
+    mktState.boostStatus = {
+      boosted: data.boostedList || data.boosted || data.response?.item_list || [],
+      queue: data.config?.itemIds || [],
+      enabled: Boolean(data.config?.enabled),
+      lastRunAt: data.config?.lastBoostAt || data.config?.lastRunAt || 0
+    };
+    mktState.boostSelected = new Set((mktState.boostStatus.queue || []).map(String));
+    renderMktBoostUI();
+    renderMktProductPickers();
+  } catch (err) {
+    setMktBanner(`Gagal memuat status Auto-Boost: ${err.message}`, 'warn');
+  }
+}
+
+async function loadAllMarketingData() {
+  if (!mktState.shopId) {
+    setMktBanner('Hubungkan toko Shopee terlebih dahulu di Setting → Integrasi Marketplace.', 'warn');
+    return;
+  }
+  setMktBanner('');
+  await Promise.all([loadMktProducts(), loadMktDiscounts(), loadMktFlashSales(), loadMktBoostStatus()]);
+  loadMktFlashSaleSlots();
+  mktState.loadedForShop = mktState.shopId;
+}
+
+function initMarketingPage() {
+  populateMktStoreSelect();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const singleDate = document.getElementById('mktFsSingleDate');
+  const bulkStart = document.getElementById('mktFsBulkStartDate');
+  const bulkEnd = document.getElementById('mktFsBulkEndDate');
+  if (singleDate && !singleDate.value) singleDate.value = todayStr;
+  if (bulkStart && !bulkStart.value) bulkStart.value = todayStr;
+  if (bulkEnd && !bulkEnd.value) {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    bulkEnd.value = d.toISOString().slice(0, 10);
+  }
+  if (mktState.shopId && mktState.loadedForShop !== mktState.shopId) {
+    loadAllMarketingData();
+  }
+}
+
+document.querySelectorAll('#mktMainTabs [data-mkt-tab]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    mktState.activeTab = btn.dataset.mktTab;
+    document.querySelectorAll('#mktMainTabs [data-mkt-tab]').forEach(b => b.classList.toggle('active', b === btn));
+    ['discount', 'flashsale', 'boost'].forEach(t => {
+      document.getElementById(`mktPanel-${t}`)?.classList.toggle('active', t === mktState.activeTab);
+    });
+  });
+});
+
+document.querySelectorAll('#mktFsModeTabs [data-fs-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    mktState.fsMode = btn.dataset.fsMode;
+    document.querySelectorAll('#mktFsModeTabs [data-fs-mode]').forEach(b => b.classList.toggle('active', b === btn));
+    ['single', 'bulk', 'recurring'].forEach(m => {
+      document.getElementById(`mktFsMode-${m}`)?.classList.toggle('active', m === mktState.fsMode);
+    });
+  });
+});
+
+onId('mktStoreSelect', 'change', (e) => {
+  mktState.shopId = e.target.value;
+  mktState.loadedForShop = '';
+  loadAllMarketingData();
+});
+onId('mktRefreshAllBtn', 'click', () => withButtonLoading('mktRefreshAllBtn', 'Memuat...', loadAllMarketingData));
+onId('mktReloadDiscountsBtn', 'click', () => withButtonLoading('mktReloadDiscountsBtn', 'Memuat...', loadMktDiscounts));
+onId('mktReloadFsBtn', 'click', () => withButtonLoading('mktReloadFsBtn', 'Memuat...', loadMktFlashSales));
+onId('mktReloadBoostBtn', 'click', () => withButtonLoading('mktReloadBoostBtn', 'Memuat...', loadMktBoostStatus));
+onId('mktFsSingleDate', 'change', loadMktFlashSaleSlots);
+
+function buildSelectedDiscountItems(discountPct) {
+  const grouped = getGroupedMktProducts();
+  return Array.from(mktState.discSelected).map(id => {
+    const g = grouped.find(x => String(x.item_id) === id);
+    if (!g) return null;
+    if (g.models.length) {
+      return {
+        item_id: g.item_id,
+        purchase_limit: 0,
+        model_list: g.models.map(m => ({
+          model_id: m.model_id,
+          promotion_price: Math.max(100, Math.round(m.price * (1 - discountPct / 100)))
+        }))
+      };
+    }
+    return {
+      item_id: g.item_id,
+      purchase_limit: 0,
+      promotion_price: Math.max(100, Math.round(g.minPrice * (1 - discountPct / 100)))
+    };
+  }).filter(Boolean);
+}
+
+onId('mktCreateDiscountBtn', 'click', async () => {
+  if (!mktState.shopId) return showToast('Pilih toko Shopee dulu.');
+  const name = document.getElementById('mktDiscName')?.value.trim();
+  const startVal = document.getElementById('mktDiscStart')?.value;
+  const endVal = document.getElementById('mktDiscEnd')?.value;
+  const pct = Number(document.getElementById('mktDiscPercent')?.value || 10);
+  if (!name || !startVal || !endVal) return showToast('Lengkapi nama promo serta waktu mulai/berakhir.');
+  if (!mktState.discSelected.size) return showToast('Pilih minimal 1 produk untuk diskon.');
+  await withButtonLoading('mktCreateDiscountBtn', 'Membuat...', async () => {
+    try {
+      await mktFetch('/api/shopee/marketing/discounts/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          shop_id: mktState.shopId,
+          discount_name: name,
+          start_time: Math.floor(new Date(startVal).getTime() / 1000),
+          end_time: Math.floor(new Date(endVal).getTime() / 1000),
+          items: buildSelectedDiscountItems(pct)
+        })
+      });
+      showToast('Promo diskon Shopee berhasil dibuat!');
+      loadMktDiscounts();
+    } catch (err) {
+      showToast('Gagal membuat diskon: ' + err.message);
+    }
+  });
+});
+
+function buildSelectedFsItems(discountPct, stock) {
+  const grouped = getGroupedMktProducts();
+  return Array.from(mktState.fsSelected).map(id => {
+    const g = grouped.find(x => String(x.item_id) === id);
+    if (!g) return null;
+    if (g.models.length) {
+      return {
+        item_id: g.item_id,
+        purchase_limit: 0,
+        models: g.models.map(m => ({
+          model_id: m.model_id,
+          input_promo_price: Math.max(100, Math.round(m.price * (1 - discountPct / 100))),
+          stock: Math.max(1, Math.min(stock, m.stock > 0 ? m.stock : stock))
+        }))
+      };
+    }
+    return {
+      item_id: g.item_id,
+      purchase_limit: 0,
+      item_input_promo_price: Math.max(100, Math.round(g.minPrice * (1 - discountPct / 100))),
+      item_stock: Math.max(1, stock)
+    };
+  }).filter(Boolean);
+}
+
+onId('mktCreateSingleFsBtn', 'click', async () => {
+  const slotId = Number(document.getElementById('mktFsSlotSelect')?.value || 0);
+  const pct = Number(document.getElementById('mktFsSingleDiscount')?.value || 15);
+  const stock = Number(document.getElementById('mktFsSingleStock')?.value || 10);
+  if (!slotId) return showToast('Pilih slot waktu Flash Sale Shopee dulu.');
+  if (!mktState.fsSelected.size) return showToast('Pilih minimal 1 produk untuk Flash Sale.');
+  await withButtonLoading('mktCreateSingleFsBtn', 'Membuat...', async () => {
+    try {
+      await mktFetch('/api/shopee/marketing/flash-sale/create', {
+        method: 'POST',
+        body: JSON.stringify({ shop_id: mktState.shopId, timeslot_id: slotId, items: buildSelectedFsItems(pct, stock) })
+      });
+      showToast('Flash Sale berhasil dibuat!');
+      loadMktFlashSales();
+    } catch (err) {
+      showToast('Gagal membuat Flash Sale: ' + err.message);
+    }
+  });
+});
+
+onId('mktCreateBulkFsBtn', 'click', async () => {
+  const startDate = document.getElementById('mktFsBulkStartDate')?.value;
+  const endDate = document.getElementById('mktFsBulkEndDate')?.value;
+  const startHour = Number(document.getElementById('mktFsBulkStartHour')?.value ?? 9);
+  const endHour = Number(document.getElementById('mktFsBulkEndHour')?.value ?? 22);
+  const pct = Number(document.getElementById('mktFsBulkDiscount')?.value || 15);
+  const stock = Number(document.getElementById('mktFsBulkStock')?.value || 10);
+  if (!startDate || !endDate) return showToast('Pilih rentang tanggal Flash Sale massal.');
+  if (!mktState.fsSelected.size) return showToast('Pilih minimal 1 produk untuk Flash Sale.');
+  const startTime = Math.floor(new Date(`${startDate}T00:00:00+07:00`).getTime() / 1000);
+  const endTime = Math.floor(new Date(`${endDate}T23:59:59+07:00`).getTime() / 1000);
+  await withButtonLoading('mktCreateBulkFsBtn', 'Memproses...', async () => {
+    try {
+      const data = await mktFetch('/api/shopee/marketing/flash-sale/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          shop_id: mktState.shopId,
+          startTime,
+          endTime,
+          startHour,
+          endHour,
+          items: buildSelectedFsItems(pct, stock)
+        })
+      });
+      showToast(`Flash Sale massal selesai: ${data.createdCount ?? data.created ?? 0} dari ${data.matchedCount ?? 0} slot dibuat.`);
+      loadMktFlashSales();
+    } catch (err) {
+      showToast('Gagal membuat Flash Sale massal: ' + err.message);
+    }
+  });
+});
+
+onId('mktSaveRecFsBtn', 'click', async () => {
+  const name = document.getElementById('mktFsRecName')?.value.trim() || 'Flash Sale Otomatis';
+  const daysOfWeek = Array.from(document.querySelectorAll('#mktFsRecDays input:checked')).map(el => Number(el.value));
+  const startHour = Number(document.getElementById('mktFsRecStartHour')?.value ?? 12);
+  const endHour = Number(document.getElementById('mktFsRecEndHour')?.value ?? 21);
+  const pct = Number(document.getElementById('mktFsRecDiscount')?.value || 15);
+  const stock = Number(document.getElementById('mktFsRecStock')?.value || 10);
+  if (!daysOfWeek.length) return showToast('Pilih minimal 1 hari aktif.');
+  if (!mktState.fsSelected.size) return showToast('Pilih minimal 1 produk untuk Flash Sale berulang.');
+  await withButtonLoading('mktSaveRecFsBtn', 'Menyimpan...', async () => {
+    try {
+      await mktFetch('/api/shopee/marketing/flash-sale/recurring', {
+        method: 'POST',
+        body: JSON.stringify({
+          shop_id: mktState.shopId,
+          name,
+          daysOfWeek,
+          startHour,
+          endHour,
+          items: buildSelectedFsItems(pct, stock),
+          autoEnable: true,
+          runNow: true
+        })
+      });
+      showToast('Aturan Flash Sale otomatis berulang disimpan!');
+      loadMktFlashSales();
+    } catch (err) {
+      showToast('Gagal menyimpan aturan: ' + err.message);
+    }
+  });
+});
+
+onId('mktSaveBoostConfigBtn', 'click', async () => {
+  if (!mktState.shopId) return showToast('Pilih toko Shopee dulu.');
+  const enabled = Boolean(document.getElementById('mktBoostEnabledToggle')?.checked);
+  const itemIds = Array.from(mktState.boostSelected).map(Number).filter(Boolean);
+  await withButtonLoading('mktSaveBoostConfigBtn', 'Menyimpan...', async () => {
+    try {
+      await mktFetch('/api/shopee/marketing/boost/config', {
+        method: 'POST',
+        body: JSON.stringify({ shop_id: mktState.shopId, enabled, itemIds })
+      });
+      showToast('Antrean Auto-Boost berhasil disimpan!');
+      loadMktBoostStatus();
+    } catch (err) {
+      showToast('Gagal menyimpan Auto-Boost: ' + err.message);
+    }
+  });
+});
+
+onId('mktBoostNowBtn', 'click', async () => {
+  if (!mktState.shopId) return showToast('Pilih toko Shopee dulu.');
+  const itemIds = Array.from(mktState.boostSelected).map(Number).filter(Boolean);
+  await withButtonLoading('mktBoostNowBtn', 'Menaikkan...', async () => {
+    try {
+      const res = await mktFetch('/api/shopee/marketing/boost/now', {
+        method: 'POST',
+        body: JSON.stringify({ shop_id: mktState.shopId, itemIds })
+      });
+      showToast(res.message || `Berhasil menaikkan ${(res.boosted || []).length} produk.`);
+      loadMktBoostStatus();
+    } catch (err) {
+      showToast('Gagal menaikkan produk: ' + err.message);
+    }
+  });
+});
 
 // Boot
 updateAuthGateUI();

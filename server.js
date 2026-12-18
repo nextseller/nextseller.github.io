@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import * as webpush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,6 +30,84 @@ function sendHtmlFile(res, relPath) {
 // In-memory store for incoming Shopee Open Platform webhook events during verification/sandbox
 const recentWebhookEvents = [];
 
+// Web Push VAPID setup (env vars take precedence; falls back to auto-generated persisted server keys)
+const VAPID_KEYS_FILE = path.join(__dirname, '.vapid-keys.json');
+const PUSH_SUBS_FILE = path.join(__dirname, '.push-subs.json');
+function loadOrCreateVapidKeys() {
+  const envPub = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = String(process.env.VAPID_SUBJECT || 'mailto:admin@nextseller.app').trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv, subject };
+  }
+  try {
+    if (fs.existsSync(VAPID_KEYS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_KEYS_FILE, 'utf8'));
+      if (parsed?.publicKey && parsed?.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey, subject };
+      }
+    }
+  } catch {}
+  const generated = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(generated, null, 2), { mode: 0o600 });
+  } catch {}
+  return { publicKey: generated.publicKey, privateKey: generated.privateKey, subject };
+}
+const vapidConfig = loadOrCreateVapidKeys();
+try {
+  webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
+} catch (e) {
+  console.warn('Web Push VAPID setup warning:', e?.message || e);
+}
+
+function loadPushSubs() {
+  try {
+    if (fs.existsSync(PUSH_SUBS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PUSH_SUBS_FILE, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {}
+  return [];
+}
+function savePushSubs(list) {
+  try {
+    fs.writeFileSync(PUSH_SUBS_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+  } catch {}
+}
+async function sendPushToUser(uid, payloadObj) {
+  const cleanUid = String(uid || '').trim();
+  let subs = loadPushSubs();
+  const targets = cleanUid ? subs.filter((s) => s.uid === cleanUid) : subs;
+  if (targets.length === 0) return { sent: 0, failed: 0, total: 0 };
+  const payloadStr = JSON.stringify({
+    title: String(payloadObj?.title || 'NextSeller OMS'),
+    body: String(payloadObj?.body || ''),
+    url: String(payloadObj?.url || '/m/orders'),
+    tag: String(payloadObj?.tag || `ns-${Date.now()}`),
+  });
+  let sent = 0;
+  let failed = 0;
+  const expiredEndpoints = new Set();
+  await Promise.all(targets.map(async (item) => {
+    try {
+      await webpush.sendNotification(item.subscription, payloadStr, { TTL: 86400 });
+      sent++;
+    } catch (err) {
+      failed++;
+      const status = Number(err?.statusCode || 0);
+      if (status === 404 || status === 410) {
+        expiredEndpoints.add(item.subscription?.endpoint);
+      }
+    }
+  }));
+  if (expiredEndpoints.size > 0) {
+    subs = subs.filter((s) => !expiredEndpoints.has(s.subscription?.endpoint));
+    savePushSubs(subs);
+  }
+  return { sent, failed, total: targets.length };
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, mode: 'production', timestamp: new Date().toISOString() });
 });
@@ -36,7 +115,64 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/runtime-config', (_req, res) => {
   res.json({
     workerUrl: String(process.env.CLOUDFLARE_WORKER_URL || '').trim().replace(/\/+$/, ''),
+    vapidPublicKey: vapidConfig.publicKey,
   });
+});
+
+app.get('/api/push/public-key', (_req, res) => {
+  res.json({ ok: true, publicKey: vapidConfig.publicKey });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  const { uid = '', subscription = null, userAgent = '' } = req.body || {};
+  const cleanUid = String(uid || '').trim().slice(0, 128);
+  if (!cleanUid || !subscription || typeof subscription.endpoint !== 'string' || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+    return res.status(400).json({ ok: false, error: 'Subscription Push tidak valid atau akun belum login.' });
+  }
+  const subs = loadPushSubs().filter((s) => s.subscription?.endpoint !== subscription.endpoint);
+  subs.push({
+    id: crypto.createHash('sha256').update(subscription.endpoint).digest('hex').slice(0, 24),
+    uid: cleanUid,
+    subscription: {
+      endpoint: subscription.endpoint,
+      expirationTime: subscription.expirationTime ?? null,
+      keys: {
+        p256dh: String(subscription.keys.p256dh),
+        auth: String(subscription.keys.auth),
+      },
+    },
+    userAgent: String(userAgent || req.headers['user-agent'] || '').slice(0, 180),
+    createdAt: new Date().toISOString(),
+  });
+  savePushSubs(subs);
+  return res.json({ ok: true, totalDevices: subs.filter((s) => s.uid === cleanUid).length });
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const { endpoint = '' } = req.body || {};
+  const cleanEp = String(endpoint || '').trim();
+  if (!cleanEp) return res.status(400).json({ ok: false, error: 'Endpoint tidak boleh kosong.' });
+  const before = loadPushSubs();
+  const after = before.filter((s) => s.subscription?.endpoint !== cleanEp);
+  savePushSubs(after);
+  return res.json({ ok: true, removed: before.length - after.length });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  const { uid = '', title = 'NextSeller OMS — Tes Notifikasi', body = 'Push notifikasi HP aktif! Notifikasi pesanan dan chat akan masuk meski aplikasi tertutup.', url = '/m/orders' } = req.body || {};
+  const cleanUid = String(uid || '').trim().slice(0, 128);
+  if (!cleanUid) return res.status(400).json({ ok: false, error: 'Silakan login terlebih dahulu.' });
+  const result = await sendPushToUser(cleanUid, { title, body, url, tag: 'nextseller-test' });
+  if (result.total === 0) {
+    return res.status(404).json({ ok: false, error: 'Belum ada perangkat HP/browser yang mengaktifkan push notifikasi untuk akun ini.', ...result });
+  }
+  return res.json({ ok: result.sent > 0, ...result });
+});
+
+app.post('/api/push/send', async (req, res) => {
+  const { uid = '', title = 'NextSeller OMS', body = '', url = '/m/orders', tag = 'nextseller-event' } = req.body || {};
+  const result = await sendPushToUser(String(uid || '').trim().slice(0, 128), { title, body, url, tag });
+  return res.json({ ok: result.sent > 0 || result.total === 0, ...result });
 });
 
 app.get('/api/shopee/events', (_req, res) => {
@@ -219,51 +355,73 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
       return '';
     };
 
-    let interaction;
-    let usedModel = 'gemini-4-hydrogen';
-    try {
-      interaction = await withTimeout(
-        ai.interactions.create({
-          model: usedModel,
-          input: userPrompt,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        }),
-        11000,
+    const modelCandidates = [
+      { name: 'gemini-helium', thinking: 'low', timeoutMs: 11000 },
+      { name: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: 11000 },
+      { name: 'gemini-4-hydrogen', thinking: 'low', timeoutMs: 11000 },
+    ];
+
+    const isRetryableError = (err) => {
+      const msg = getSdkErrText(err);
+      const code = Number(err?.status || err?.statusCode || 0);
+      return (
+        code === 404 ||
+        code === 429 ||
+        code === 500 ||
+        code === 502 ||
+        code === 503 ||
+        code === 504 ||
+        /high demand|spikes in demand|overloaded|temporarily unavailable|unavailable|resource_exhausted|quota|not found|unsupported|no longer available|not available|timeout|abort|try again/i.test(msg)
       );
-    } catch (primaryErr) {
-      const pMsg = getSdkErrText(primaryErr);
-      const statusCode = Number(primaryErr?.status || primaryErr?.statusCode || 0);
-      if (statusCode === 400 && /thinking/i.test(pMsg)) {
+    };
+
+    let interaction = null;
+    let usedModel = modelCandidates[0].name;
+    let lastErr = null;
+    for (const candidate of modelCandidates) {
+      usedModel = candidate.name;
+      try {
         interaction = await withTimeout(
           ai.interactions.create({
-            model: usedModel,
+            model: candidate.name,
             input: userPrompt,
             system_instruction: systemInstruction,
+            generation_config: { thinking_level: candidate.thinking },
             store: false,
           }),
-          11000,
+          candidate.timeoutMs,
         );
-      } else if (
-        statusCode === 404 ||
-        statusCode === 504 ||
-        /not found|unsupported|no longer available|not available|timeout|abort/i.test(pMsg)
-      ) {
-        usedModel = 'gemini-3.5-flash-lite';
-        interaction = await withTimeout(
-          ai.interactions.create({
-            model: usedModel,
-            input: userPrompt,
-            system_instruction: systemInstruction,
-            generation_config: { thinking_level: 'minimal' },
-            store: false,
-          }),
-          12000,
-        );
-      } else {
-        throw primaryErr;
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const pMsg = getSdkErrText(err);
+        const statusCode = Number(err?.status || err?.statusCode || 0);
+        if (statusCode === 400 && /thinking|generation_config/i.test(pMsg)) {
+          try {
+            interaction = await withTimeout(
+              ai.interactions.create({
+                model: candidate.name,
+                input: userPrompt,
+                system_instruction: systemInstruction,
+                store: false,
+              }),
+              candidate.timeoutMs,
+            );
+            lastErr = null;
+            break;
+          } catch (retryErr) {
+            lastErr = retryErr;
+            if (!isRetryableError(retryErr)) throw retryErr;
+          }
+        } else if (!isRetryableError(err)) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 250));
       }
+    }
+    if (!interaction && lastErr) {
+      throw lastErr;
     }
 
     const replyText = extractReply(interaction);
@@ -290,6 +448,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
 
 app.get(['/web', '/web/', '/web/orders', '/web/orders/'], (_req, res) => sendHtmlFile(res, 'web/orders/index.html'));
 app.get(['/web/home', '/web/home/'], (_req, res) => sendHtmlFile(res, 'web/home/index.html'));
+app.get(['/web/marketing', '/web/marketing/'], (_req, res) => sendHtmlFile(res, 'web/marketing/index.html'));
 app.get(['/web/chat', '/web/chat/'], (_req, res) => sendHtmlFile(res, 'web/chat/index.html'));
 app.get(['/web/setting', '/web/setting/'], (_req, res) => sendHtmlFile(res, 'web/setting/index.html'));
 app.get(['/web/integration', '/web/integration/'], (_req, res) => sendHtmlFile(res, 'web/integration/index.html'));
@@ -297,13 +456,14 @@ app.get(['/web/service', '/web/service/'], (_req, res) => sendHtmlFile(res, 'web
 
 app.get(['/m', '/m/', '/m/orders', '/m/orders/'], (_req, res) => sendHtmlFile(res, 'm/orders/index.html'));
 app.get(['/m/home', '/m/home/'], (_req, res) => sendHtmlFile(res, 'm/home/index.html'));
+app.get(['/m/marketing', '/m/marketing/'], (_req, res) => sendHtmlFile(res, 'm/marketing/index.html'));
 app.get(['/m/chat', '/m/chat/'], (_req, res) => sendHtmlFile(res, 'm/chat/index.html'));
 app.get(['/m/mine', '/m/mine/'], (_req, res) => sendHtmlFile(res, 'm/mine/index.html'));
 app.get(['/m/setting', '/m/setting/'], (_req, res) => sendHtmlFile(res, 'm/setting/index.html'));
 app.get(['/m/integration', '/m/integration/'], (_req, res) => sendHtmlFile(res, 'm/integration/index.html'));
 app.get(['/m/service', '/m/service/'], (_req, res) => sendHtmlFile(res, 'm/service/index.html'));
 
-app.get(['/', '/home', '/home/', '/orders', '/orders/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
+app.get(['/', '/home', '/home/', '/orders', '/orders/', '/marketing', '/marketing/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
   const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase() || 'orders';
   const webTab = cleanTab === 'mine' ? 'orders' : cleanTab;
   const rawUrl = String(req.originalUrl || '');

@@ -3,6 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#4934b2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="NextSeller" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <title>Akun & Pengaturan — NextSeller OMS</title>
   <meta name="description" content="Enterprise Omnichannel Order Management System: kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, Summary List SKU, dan AI balas chat." />
   <meta property="og:title" content="Akun & Pengaturan — NextSeller OMS" />
@@ -15,8 +22,14 @@
 </head>
 <body data-surface="mobile" data-page-route="mine">
   <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
+  <div id="offlineToastBar" class="offline-toast-bar" role="status">Koneksi internet terputus. Menampilkan data terakhir.</div>
+  <div id="appBootSplash" class="app-boot-splash" aria-label="Memuat aplikasi">
+    <div class="boot-splash-logo">N</div>
+    <div class="boot-splash-spinner"></div>
+    <div class="boot-splash-text">Memuat NextSeller OMS...</div>
+  </div>
   <!-- Google Login Gate -->
-  <main class="auth-gate" id="authGate">
+  <main class="auth-gate" id="authGate" style="display:none;">
     <div class="auth-card">
       <div class="auth-brand">
         <span class="brand-icon" style="background:var(--erp-purple);color:#FFFFFF;">N</span>
@@ -50,10 +63,10 @@
   <div class="m-shell" id="appShell" style="display:none;">
     <header class="m-topbar">
       <div class="m-topbar-left">
-        <button type="button" class="m-icon-btn m-back-btn" id="mobileBackBtn" aria-label="Kembali">
+        <button type="button" class="m-icon-btn m-back-btn visible" id="mobileBackBtn" aria-label="Kembali">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
-        <span class="m-topbar-title" id="mobileHeaderTitle">Akun & Pengaturan</span>
+        <span class="m-topbar-title" id="mobileHeaderTitle">Akun</span>
       </div>
       <div class="m-topbar-right">
         <div class="dropdown-wrap">
@@ -293,6 +306,13 @@
               </span>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
+            <button type="button" class="mobile-mine-row" data-mine-panel="pwa">
+              <span class="mobile-mine-row-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span>Install App &amp; Notifikasi HP</span>
+              </span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
             <button type="button" class="mobile-mine-row" id="mobileMineSyncBtn">
               <span class="mobile-mine-row-left">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -322,6 +342,241 @@
         </div>
       </section>
 
+                <!-- Module 5: Marketing (Shopee Open Platform v2) -->
+        <section class="module-view" id="module-marketing">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Marketing Shopee</h2>
+              <p class="module-sub">Atur Diskon Produk, Flash Sale (Satu-Satu, Massal, &amp; Otomatis Berulang), serta Naikkan Produk Otomatis (5 produk / 4 jam).</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <select id="mktStoreSelect" class="erp-select-sm" style="min-width:170px;"><option value="">Pilih Toko Shopee...</option></select>
+              <button type="button" class="btn btn-secondary btn-sm" id="mktRefreshAllBtn">Muat Data Shopee</button>
+            </div>
+          </div>
+
+          <div class="erp-card" style="padding:14px 16px;">
+            <div class="mkt-tabs" id="mktMainTabs">
+              <button type="button" class="mkt-tab-btn active" data-mkt-tab="discount">Diskon</button>
+              <button type="button" class="mkt-tab-btn" data-mkt-tab="flashsale">Flash Sale</button>
+              <button type="button" class="mkt-tab-btn" data-mkt-tab="boost">Naikkan Produk Otomatis</button>
+            </div>
+
+            <div id="mktStatusBanner" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:6px;font-size:12px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;"></div>
+
+            <!-- Panel: Diskon -->
+            <div class="mkt-panel active" id="mktPanel-discount">
+              <div class="grid-2" style="gap:14px;">
+                <div style="display:flex;flex-direction:column;gap:10px;">
+                  <h3 style="margin:0;font-size:13.5px;">Buat Promo Diskon Baru</h3>
+                  <div class="form-grid">
+                    <div class="field-group" style="grid-column:1 / -1;">
+                      <label class="field-label" for="mktDiscName">Nama Promo Diskon</label>
+                      <input type="text" id="mktDiscName" class="erp-input" placeholder="Contoh: Promo Akhir Pekan" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="mktDiscStart">Mulai (WIB)</label>
+                      <input type="datetime-local" id="mktDiscStart" class="erp-input" />
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="mktDiscEnd">Berakhir (WIB)</label>
+                      <input type="datetime-local" id="mktDiscEnd" class="erp-input" />
+                    </div>
+                    <div class="field-group" style="grid-column:1 / -1;">
+                      <label class="field-label" for="mktDiscPercent">Persentase Diskon Default (%)</label>
+                      <input type="number" id="mktDiscPercent" class="erp-input" min="1" max="99" value="10" placeholder="Misal: 10" />
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label">Pilih Produk untuk Diskon (<span id="mktDiscSelectedCount">0</span> dipilih)</label>
+                    <div class="mkt-product-picker" id="mktDiscProductList">
+                      <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk menampilkan daftar produk.</div>
+                    </div>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;">
+                    <button type="button" class="btn btn-primary" id="mktCreateDiscountBtn">Buat Promo Diskon</button>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:10px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <h3 style="margin:0;font-size:13.5px;">Daftar Diskon Aktif &amp; Mendatang</h3>
+                    <button type="button" class="btn btn-secondary btn-sm" id="mktReloadDiscountsBtn">Refresh</button>
+                  </div>
+                  <div id="mktDiscountsList" style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+                    <div style="font-size:12px;color:var(--text-muted);padding:12px 0;">Belum ada data promo diskon dimuat.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel: Flash Sale -->
+            <div class="mkt-panel" id="mktPanel-flashsale">
+              <div class="mkt-mode-tabs" id="mktFsModeTabs">
+                <button type="button" class="mkt-mode-btn active" data-fs-mode="single">Satu-Satu (Tanggal &amp; Jam)</button>
+                <button type="button" class="mkt-mode-btn" data-fs-mode="bulk">Massal (Rentang Tanggal &amp; Waktu)</button>
+                <button type="button" class="mkt-mode-btn" data-fs-mode="recurring">Otomatis Berulang</button>
+              </div>
+
+              <!-- Flash Sale Mode 1: Single -->
+              <div id="mktFsMode-single" class="mkt-panel active">
+                <div class="form-grid" style="margin-bottom:10px;">
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsSingleDate">Tanggal Flash Sale</label>
+                    <input type="date" id="mktFsSingleDate" class="erp-input" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsSlotSelect">Slot Waktu Shopee</label>
+                    <select id="mktFsSlotSelect" class="erp-select"><option value="">Pilih tanggal untuk memuat slot...</option></select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsSingleDiscount">Diskon Default (%)</label>
+                    <input type="number" id="mktFsSingleDiscount" class="erp-input" min="1" max="99" value="15" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsSingleStock">Stok Promo Default</label>
+                    <input type="number" id="mktFsSingleStock" class="erp-input" min="1" value="10" />
+                  </div>
+                </div>
+                <div style="margin-bottom:10px;display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary" id="mktCreateSingleFsBtn">Buat Flash Sale</button>
+                </div>
+              </div>
+
+              <!-- Flash Sale Mode 2: Bulk -->
+              <div id="mktFsMode-bulk" class="mkt-panel">
+                <div class="form-grid" style="margin-bottom:10px;">
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkStartDate">Dari Tanggal</label>
+                    <input type="date" id="mktFsBulkStartDate" class="erp-input" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkEndDate">Sampai Tanggal</label>
+                    <input type="date" id="mktFsBulkEndDate" class="erp-input" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkStartHour">Jam Mulai (WIB, 0–23)</label>
+                    <input type="number" id="mktFsBulkStartHour" class="erp-input" min="0" max="23" value="9" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkEndHour">Jam Selesai (WIB, 1–24)</label>
+                    <input type="number" id="mktFsBulkEndHour" class="erp-input" min="1" max="24" value="22" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkDiscount">Diskon Default (%)</label>
+                    <input type="number" id="mktFsBulkDiscount" class="erp-input" min="1" max="99" value="15" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsBulkStock">Stok Promo Default</label>
+                    <input type="number" id="mktFsBulkStock" class="erp-input" min="1" value="10" />
+                  </div>
+                </div>
+                <div style="margin-bottom:10px;display:flex;justify-content:flex-end;">
+                  <button type="button" class="btn btn-primary" id="mktCreateBulkFsBtn">Buat Flash Sale Massal</button>
+                </div>
+              </div>
+
+              <!-- Flash Sale Mode 3: Auto-Recurring -->
+              <div id="mktFsMode-recurring" class="mkt-panel">
+                <div class="form-grid" style="margin-bottom:10px;">
+                  <div class="field-group" style="grid-column:1 / -1;">
+                    <label class="field-label" for="mktFsRecName">Nama Aturan Berulang</label>
+                    <input type="text" id="mktFsRecName" class="erp-input" placeholder="Contoh: Flash Sale Harian Pagi" />
+                  </div>
+                  <div class="field-group" style="grid-column:1 / -1;">
+                    <label class="field-label">Hari Aktif (WIB)</label>
+                    <div class="mkt-day-checks" id="mktFsRecDays">
+                      <label class="mkt-day-chip"><input type="checkbox" value="1" checked /> Sen</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="2" checked /> Sel</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="3" checked /> Rab</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="4" checked /> Kam</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="5" checked /> Jum</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="6" checked /> Sab</label>
+                      <label class="mkt-day-chip"><input type="checkbox" value="0" checked /> Min</label>
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsRecStartHour">Jam Mulai (WIB, 0–23)</label>
+                    <input type="number" id="mktFsRecStartHour" class="erp-input" min="0" max="23" value="12" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsRecEndHour">Jam Selesai (WIB, 1–24)</label>
+                    <input type="number" id="mktFsRecEndHour" class="erp-input" min="1" max="24" value="21" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsRecDiscount">Diskon Default (%)</label>
+                    <input type="number" id="mktFsRecDiscount" class="erp-input" min="1" max="99" value="15" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mktFsRecStock">Stok Promo Default</label>
+                    <input type="number" id="mktFsRecStock" class="erp-input" min="1" value="10" />
+                  </div>
+                </div>
+                <div style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:11.5px;color:var(--text-muted);">Aturan disimpan di Cloudflare Worker dan dijalankan otomatis oleh Cron saat slot Shopee tersedia.</span>
+                  <button type="button" class="btn btn-primary" id="mktSaveRecFsBtn">Simpan Aturan Berulang</button>
+                </div>
+              </div>
+
+              <div class="field-group" style="margin-bottom:14px;">
+                <label class="field-label">Produk untuk Flash Sale (<span id="mktFsSelectedCount">0</span> dipilih)</label>
+                <div class="mkt-product-picker" id="mktFsProductList">
+                  <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk memilih produk Flash Sale.</div>
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap:14px;">
+                <div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                    <h3 style="margin:0;font-size:13px;">Jadwal Flash Sale Shopee</h3>
+                    <button type="button" class="btn btn-secondary btn-sm" id="mktReloadFsBtn">Refresh</button>
+                  </div>
+                  <div id="mktFsActiveList" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+                    <div style="font-size:12px;color:var(--text-muted);">Belum ada jadwal dimuat.</div>
+                  </div>
+                </div>
+                <div>
+                  <h3 style="margin:0 0 8px;font-size:13px;">Aturan Otomatis Berulang Aktif</h3>
+                  <div id="mktFsRecurringList" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+                    <div style="font-size:12px;color:var(--text-muted);">Belum ada aturan berulang.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel: Auto-Boost -->
+            <div class="mkt-panel" id="mktPanel-boost">
+              <div class="ns-toggle-row" style="margin-bottom:12px;">
+                <div class="ns-toggle-meta">
+                  <span class="ns-toggle-title">Naikkan Produk Otomatis (Auto-Boost Bergantian)</span>
+                  <span class="ns-toggle-sub">Shopee mengizinkan maksimal 5 produk per 4 jam. Worker Cron otomatis merotasi produk pilihan begitu slot kosong.</span>
+                </div>
+                <label class="ns-switch" aria-label="Aktifkan Auto-Boost Produk">
+                  <input type="checkbox" id="mktBoostEnabledToggle" />
+                  <span class="ns-switch-slider"></span>
+                </label>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+                <button type="button" class="btn btn-primary btn-sm" id="mktSaveBoostConfigBtn">Simpan Antrean Auto-Boost</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="mktBoostNowBtn">Naikkan Sekarang</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="mktReloadBoostBtn">Cek Status Boost</button>
+                <span id="mktBoostMeta" style="font-size:12px;color:var(--text-muted);margin-left:auto;"></span>
+              </div>
+              <div style="margin-bottom:12px;">
+                <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Sedang Dinaikkan Saat Ini (Slot Shopee: <span id="mktBoostActiveCount">0</span>/5)</div>
+                <div id="mktBoostActiveList" style="display:flex;flex-wrap:wrap;gap:6px;">
+                  <span style="font-size:12px;color:var(--text-muted);">Belum ada produk sedang dinaikkan.</span>
+                </div>
+              </div>
+              <div class="field-group">
+                <label class="field-label">Pilih Produk untuk Rotasi Otomatis (<span id="mktBoostQueueCount">0</span> dalam antrean)</label>
+                <div class="mkt-product-picker" id="mktBoostProductList">
+                  <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk memilih produk Auto-Boost.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Module 2: Unified Setting Center -->
         <section class="module-view" id="module-setting">
           <div class="setting-layout">
@@ -331,6 +586,7 @@
               <button type="button" class="setting-nav-item" data-setting-nav="ai"><span>Service &amp; AI Chat</span></button>
               <button type="button" class="setting-nav-item" data-setting-nav="stores"><span>Integrasi Marketplace</span></button>
               <button type="button" class="setting-nav-item" data-setting-nav="worker"><span>Worker &amp; Webhook</span></button>
+              <button type="button" class="setting-nav-item" data-setting-nav="pwa"><span>Aplikasi &amp; Notifikasi HP</span></button>
             </aside>
 
             <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
@@ -448,11 +704,10 @@
                         </div>
                         <div class="field-group">
                           <label class="field-label" for="tplFontSizeSel">Ukuran Huruf Tabel</label>
-                          <select id="tplFontSizeSel" class="erp-select">
-                            <option value="8.5">Kecil / Padat (8.5 pt)</option>
-                            <option value="9.5">Standar (9.5 pt)</option>
-                            <option value="11">Besar / Jelas (11 pt)</option>
-                          </select>
+                          <div class="num-unit-wrap">
+                            <input type="number" id="tplFontSizeSel" class="erp-input" min="1" step="1" value="9.5" aria-label="Ukuran huruf tabel dalam pt" />
+                            <span class="num-unit-badge">pt</span>
+                          </div>
                         </div>
                         <div class="field-group">
                           <label class="field-label" for="tplSortBySel">Urutan Baris SKU</label>
@@ -519,10 +774,19 @@
                     <h3 style="margin:0 0 4px;font-size:14px;">Pengaturan AI Balas Chat Shopee</h3>
                     <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Tersinkron ke Firebase Firestore &amp; siap dihubungkan ke webhook chat Shopee.</p>
                     <div class="form-grid">
-                      <div class="field-group">
-                        <label class="field-label" for="aiChatEnabled">Status AI Balas Chat</label>
-                        <select id="aiChatEnabled" class="erp-select">
-                          <option value="true">Aktif (Balas Otomatis 24/7)</option>
+                      <div class="field-group" style="grid-column:1 / -1;">
+                        <div class="ns-toggle-row">
+                          <div class="ns-toggle-meta">
+                            <span class="ns-toggle-title">Status Balasan AI Otomatis</span>
+                            <span class="ns-toggle-sub" id="aiChatToggleLabel">Aktif — AI siap membalas chat pembeli</span>
+                          </div>
+                          <label class="ns-switch" aria-label="Aktifkan atau matikan balasan AI">
+                            <input type="checkbox" id="aiChatEnabledToggle" checked />
+                            <span class="ns-switch-slider"></span>
+                          </label>
+                        </div>
+                        <select id="aiChatEnabled" class="erp-select" style="display:none;" aria-hidden="true">
+                          <option value="true">Aktif</option>
                           <option value="false">Nonaktif</option>
                         </select>
                       </div>
@@ -668,6 +932,37 @@
                 </div>
                 <pre id="apiConsoleOutput" class="font-mono" style="margin:12px 0 0;background:#111827;color:#E5E7EB;padding:10px;border-radius:5px;font-size:11.5px;overflow-x:auto;display:none;"></pre>
               </div>
+
+              <!-- Setting Panel 6: Aplikasi & Notifikasi HP (PWA) -->
+              <div id="settingPanel-pwa" class="erp-card" style="padding:16px;display:none;">
+                <h3 style="margin:0 0 4px;font-size:14.5px;">Aplikasi Web (PWA) &amp; Push Notifikasi HP</h3>
+                <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Install NextSeller ke layar utama HP Android/iOS dan aktifkan notifikasi pesanan, chat, &amp; retur meski aplikasi sedang tertutup.</p>
+                <div class="pwa-card">
+                  <div class="pwa-status-row">
+                    <div>
+                      <div style="font-weight:700;color:var(--text-main);">Install Aplikasi ke Layar Utama</div>
+                      <div id="pwaInstallStatusText" style="font-size:11.5px;color:var(--text-muted);">Tersedia untuk Android Chrome &amp; iOS Safari (Tambah ke Layar Utama).</div>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-sm" id="pwaInstallAppBtn">Install App</button>
+                  </div>
+                  <div class="pwa-status-row">
+                    <div>
+                      <div style="font-weight:700;color:var(--text-main);">Push Notifikasi HP (Background)</div>
+                      <div id="pushNotifStatusText" style="font-size:11.5px;color:var(--text-muted);">Belum diaktifkan di perangkat ini.</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                      <label class="ns-switch" aria-label="Aktifkan Push Notifikasi">
+                        <input type="checkbox" id="pushNotifToggle" />
+                        <span class="ns-switch-slider"></span>
+                      </label>
+                      <button type="button" class="btn btn-secondary btn-sm" id="pushNotifTestBtn">Test Notif</button>
+                    </div>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-muted);line-height:1.5;">
+                    Catatan iOS: Pada iPhone/iPad (iOS 16.4+), buka di Safari → ikon Share → <strong>Add to Home Screen</strong> terlebih dahulu, lalu buka aplikasi dari layar utama untuk mengaktifkan notifikasi push.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -686,6 +981,10 @@
       <button type="button" class="mobile-nav-btn" data-mobile-nav="chat">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>Chat</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-mobile-nav="marketing">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+        <span>Promo</span>
       </button>
       <button type="button" class="mobile-nav-btn active" data-mobile-nav="mine">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -857,6 +1156,28 @@
       </div>
       <div class="mobile-bulk-quickbar" id="mobileBulkQuickBar"></div>
       <div class="modal-body" id="mobileBulkSheetBody" style="display:grid;gap:10px;background:var(--bg-page);"></div>
+    </div>
+  </div>
+
+    <!-- iOS Install PWA Guide Modal -->
+  <div class="modal-backdrop" id="iosInstallModal">
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-head">
+        <span>Install NextSeller di iPhone / iPad</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="iosInstallModal">Tutup</button>
+      </div>
+      <div class="modal-body" style="font-size:13px;line-height:1.6;color:var(--text-secondary);">
+        <p style="margin:0 0 10px;">Untuk menginstall NextSeller sebagai aplikasi penuh dan menerima notifikasi push di iOS:</p>
+        <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;">
+          <li>Buka halaman ini menggunakan <strong>Safari</strong>.</li>
+          <li>Ketuk ikon <strong>Share</strong> (kotak dengan panah ke atas) di bagian bawah layar.</li>
+          <li>Gulir ke bawah lalu pilih <strong>Add to Home Screen / Tambah ke Layar Utama</strong>.</li>
+          <li>Ketuk <strong>Add</strong>, lalu buka NextSeller dari layar utama HP Anda.</li>
+        </ol>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close-modal="iosInstallModal">Mengerti</button>
+      </div>
     </div>
   </div>
 
