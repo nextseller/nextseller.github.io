@@ -2841,6 +2841,17 @@ async function mergePdfBlobs(blobs) {
   return new Blob([mergedBytes], { type: 'application/pdf' });
 }
 
+async function getPdfPageCount(blob) {
+  try {
+    const { PDFDocument } = await ensurePdfLibLoaded();
+    const bytes = await blob.arrayBuffer();
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    return doc.getPageCount();
+  } catch {
+    return -1;
+  }
+}
+
 async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
   const resp = await fetch(`${cfBase}/api/shopee/shipping-document`, {
     method: 'POST',
@@ -2858,19 +2869,30 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
   const ct = (resp.headers.get('content-type') || '').toLowerCase();
   if (resp.ok && ct.includes('pdf')) {
     const blob = await resp.blob();
+    const hasNewHeaders = resp.headers.has('X-Shopee-Included-Sns') || resp.headers.has('X-Shopee-Included-Count');
     const includedHeader = (resp.headers.get('X-Shopee-Included-Sns') || '').trim();
     const missingHeader = (resp.headers.get('X-Shopee-Missing-Sns') || '').trim();
     const failedHeader = (resp.headers.get('X-Shopee-Failed-Sns') || '').trim();
+    const altDocType = (resp.headers.get('X-Shopee-Alt-Doc-Type') || '').trim();
+    const altDocSnsHeader = (resp.headers.get('X-Shopee-Alt-Doc-Sns') || '').trim();
+    const reasonsHeader = (resp.headers.get('X-Shopee-Failed-Reasons') || '').trim();
+    let failedReasons = [];
+    if (reasonsHeader) {
+      try { failedReasons = decodeURIComponent(reasonsHeader).split(' | ').filter(Boolean); } catch {}
+    }
     const includedSns = includedHeader
       ? includedHeader.split(',').map(s => s.trim()).filter(Boolean)
-      : chunkOrders.map(o => o.orderSn);
+      : (hasNewHeaders ? [] : chunkOrders.map(o => o.orderSn));
     const missingSns = missingHeader
       ? missingHeader.split(',').map(s => s.trim()).filter(Boolean)
       : [];
     const failedSns = failedHeader
       ? failedHeader.split(',').map(s => s.trim()).filter(Boolean)
       : [];
-    return { ok: true, blob, includedSns, missingSns, failedSns };
+    const altDocSns = altDocSnsHeader
+      ? altDocSnsHeader.split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    return { ok: true, blob, hasNewHeaders, includedSns, missingSns, failedSns, altDocType, altDocSns, failedReasons };
   }
   const errData = await safeJson(resp);
   return {
@@ -2880,7 +2902,8 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
     missingSns: Array.isArray(errData?.missing_sns) && errData.missing_sns.length
       ? errData.missing_sns
       : chunkOrders.map(o => o.orderSn),
-    failedSns: Array.isArray(errData?.failed_sns) ? errData.failed_sns : []
+    failedSns: Array.isArray(errData?.failed_sns) ? errData.failed_sns : [],
+    failedReasons: Array.isArray(errData?.failed_reasons) ? errData.failed_reasons : []
   };
 }
 
@@ -2905,11 +2928,11 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   }
 
   const docType = state.automation?.printPaperSize === 'A4' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
-  const CHUNK_SIZE = 20;
+  const CHUNK_SIZE = 15;
   const tasks = [];
   for (const [shopId, orders] of byShop.entries()) {
     for (let i = 0; i < orders.length; i += CHUNK_SIZE) {
-      tasks.push({ shopId, orders: orders.slice(i, i + CHUNK_SIZE) });
+      tasks.push({ shopId, orders: orders.slice(i, i + CHUNK_SIZE), docType });
     }
   }
 
@@ -2920,41 +2943,57 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   const blobs = [];
   const includedSet = new Set();
   const retryTasks = [];
+  const failedReasons = [];
+  let workerIsOld = false;
   let lastErrorMsg = '';
   let doneOrders = 0;
 
-  // Run chunks in parallel (max 3 concurrent) for speed while staying safe on Worker limits
-  const MAX_CONCURRENCY = 3;
+  // Run chunks in parallel (max 4 concurrent) so every chunk stays under Worker's 50-subrequest limit
+  const MAX_CONCURRENCY = 4;
   for (let i = 0; i < tasks.length; i += MAX_CONCURRENCY) {
     const batch = tasks.slice(i, i + MAX_CONCURRENCY);
     const results = await Promise.all(batch.map(async (t) => {
       try {
-        const res = await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, docType);
+        const res = await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, t.docType);
         return { task: t, res };
       } catch (err) {
-        return { task: t, res: { ok: false, retryable: true, error: err?.message || 'Koneksi gagal', missingSns: t.orders.map(o => o.orderSn), failedSns: [] } };
+        return { task: t, res: { ok: false, retryable: true, error: err?.message || 'Koneksi gagal', missingSns: t.orders.map(o => o.orderSn), failedSns: [], failedReasons: [] } };
       }
     }));
 
     for (const { task, res } of results) {
       if (res.ok) {
+        if (!res.hasNewHeaders) workerIsOld = true;
         blobs.push(res.blob);
         for (const sn of res.includedSns) includedSet.add(sn);
         doneOrders += res.includedSns.length;
+        if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+          failedReasons.push(...res.failedReasons);
+        }
+        // Queue alternate docType orders immediately if Worker detected a mismatch
+        if (res.altDocType && Array.isArray(res.altDocSns) && res.altDocSns.length > 0) {
+          const altOrders = res.altDocSns.filter(sn => !includedSet.has(sn)).map(sn => orderBySn.get(sn)).filter(Boolean);
+          if (altOrders.length > 0) {
+            retryTasks.push({ shopId: task.shopId, orders: altOrders, docType: res.altDocType });
+          }
+        }
         const failedSet = new Set(res.failedSns || []);
         const missingOrders = (res.missingSns || [])
           .filter(sn => !includedSet.has(sn) && !failedSet.has(sn))
           .map(sn => orderBySn.get(sn))
           .filter(Boolean);
         if (missingOrders.length > 0) {
-          retryTasks.push({ shopId: task.shopId, orders: missingOrders });
+          retryTasks.push({ shopId: task.shopId, orders: missingOrders, docType: task.docType });
         }
       } else {
         lastErrorMsg = res.error || lastErrorMsg;
+        if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+          failedReasons.push(...res.failedReasons);
+        }
         if (res.retryable) {
           const retryOrders = (res.missingSns || []).map(sn => orderBySn.get(sn)).filter(Boolean);
           if (retryOrders.length > 0) {
-            retryTasks.push({ shopId: task.shopId, orders: retryOrders });
+            retryTasks.push({ shopId: task.shopId, orders: retryOrders, docType: task.docType });
           }
         }
       }
@@ -2964,25 +3003,31 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
     }
   }
 
-  // One automatic retry pass for any labels Shopee was still processing
+  // One automatic retry pass for slow/processing orders and alternate-docType orders
   if (retryTasks.length > 0) {
     const retryTotal = retryTasks.reduce((acc, t) => acc + t.orders.length, 0);
     showToast(`Mengambil ${retryTotal} resi tersisa dari Shopee...`);
     await new Promise(r => setTimeout(r, 600));
     const retryResults = await Promise.all(retryTasks.map(async (t) => {
       try {
-        const res = await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, docType);
-        return res;
+        return await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, t.docType);
       } catch (err) {
-        return { ok: false, error: err?.message || 'Koneksi gagal' };
+        return { ok: false, error: err?.message || 'Koneksi gagal', failedReasons: [] };
       }
     }));
     for (const res of retryResults) {
       if (res.ok) {
+        if (!res.hasNewHeaders) workerIsOld = true;
         blobs.push(res.blob);
         for (const sn of res.includedSns) includedSet.add(sn);
-      } else if (res.error) {
-        lastErrorMsg = res.error;
+        if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+          failedReasons.push(...res.failedReasons);
+        }
+      } else {
+        if (res.error) lastErrorMsg = res.error;
+        if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+          failedReasons.push(...res.failedReasons);
+        }
       }
     }
   }
@@ -2992,27 +3037,63 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   }
 
   const mergedBlob = blobs.length === 1 ? blobs[0] : await mergePdfBlobs(blobs);
+  const actualPages = await getPdfPageCount(mergedBlob);
   const printedOrders = shopeeOrders.filter(o => includedSet.has(o.orderSn));
-  const missingCount = Math.max(0, shopeeOrders.length - printedOrders.length);
-  if (missingCount > 0) {
-    showToast(`${printedOrders.length}/${shopeeOrders.length} resi siap dicetak (${missingCount} belum siap/gagal di Shopee).`, 5000);
+  const missingOrdersList = shopeeOrders.filter(o => !includedSet.has(o.orderSn));
+  const missingCount = missingOrdersList.length;
+  const pageShort = actualPages >= 0 && actualPages < shopeeOrders.length;
+
+  const diagnosticInfo = {
+    requestedCount: shopeeOrders.length,
+    includedCount: printedOrders.length,
+    actualPages,
+    missingCount,
+    workerIsOld,
+    missingSns: missingOrdersList.map(o => o.orderSn),
+    failedReasons: Array.from(new Set(failedReasons)).slice(0, 6),
+    lastErrorMsg: pageShort && !failedReasons.length ? lastErrorMsg : ''
+  };
+
+  if (missingCount > 0 || pageShort || workerIsOld) {
+    const shownCount = actualPages >= 0 ? actualPages : printedOrders.length;
+    showToast(`PDF berisi ${shownCount}/${shopeeOrders.length} resi.${workerIsOld ? ' Deploy ulang Cloudflare Worker.' : ''}`);
   }
   return {
     blob: mergedBlob,
     shopOrders: printedOrders.length > 0 ? printedOrders : shopeeOrders,
     firstShopId: Array.from(byShop.keys())[0],
-    missingCount
+    missingCount,
+    diagnosticInfo
   };
 }
 
-function showPrintConfirmModal(targetOrders, flagsToMark, docLabel, openedDocs) {
+function showPrintConfirmModal(targetOrders, flagsToMark, docLabel, openedDocs, diagnosticInfo = null) {
   pendingPrintConfirm = {
     orderIds: targetOrders.map(o => o.id),
     flagsToMark
   };
   const msgEl = document.getElementById('printConfirmMessage');
   if (msgEl) {
-    msgEl.innerHTML = `Dokumen PDF <strong>${escHtml(docLabel)}</strong> untuk <strong>${targetOrders.length} pesanan</strong> telah berhasil dimuat dan dibuka di tab baru. Apakah pesanan ini sudah dicetak?`;
+    const diag = diagnosticInfo;
+    const isIncomplete = diag && (
+      diag.missingCount > 0 ||
+      (diag.actualPages >= 0 && diag.actualPages < diag.requestedCount) ||
+      diag.workerIsOld
+    );
+    let html = `Dokumen PDF <strong>${escHtml(docLabel)}</strong> untuk <strong>${targetOrders.length} pesanan</strong> telah berhasil dimuat dan dibuka di tab baru. Apakah pesanan ini sudah dicetak?`;
+    if (isIncomplete) {
+      const pageTxt = diag.actualPages >= 0 ? `${diag.actualPages} halaman PDF` : `${diag.includedCount} resi`;
+      html += `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font-size:12px;line-height:1.45;">
+          <strong>Peringatan: Resi belum lengkap (${escHtml(pageTxt)} dari ${diag.requestedCount} pesanan).</strong>
+          ${diag.workerIsOld ? '<div style="margin-top:4px;"><strong>Cloudflare Worker masih versi lama.</strong> Deploy ulang <code>cloudflare/worker.js</code> terbaru ke Cloudflare agar perbaikan batas resi &amp; diagnosa error aktif.</div>' : ''}
+          ${diag.missingSns?.length ? `<div style="margin-top:4px;">Order belum masuk (${diag.missingSns.length}): <span class="font-mono">${escHtml(diag.missingSns.slice(0, 8).join(', '))}${diag.missingSns.length > 8 ? ', ...' : ''}</span></div>` : ''}
+          ${diag.failedReasons?.length ? `<div style="margin-top:4px;">Alasan Shopee:<br/>${diag.failedReasons.map(r => `• ${escHtml(r)}`).join('<br/>')}</div>` : ''}
+          ${!diag.failedReasons?.length && diag.lastErrorMsg ? `<div style="margin-top:4px;">Info: ${escHtml(diag.lastErrorMsg)}</div>` : ''}
+        </div>
+      `;
+    }
+    msgEl.innerHTML = html;
   }
   const unmarkBtn = document.getElementById('printConfirmUnmarkBtn');
   if (unmarkBtn) {
@@ -3059,6 +3140,7 @@ async function printOrders(list, mode) {
   let printedTargetOrders = list;
   let flagsToMark = {};
   let docLabel = 'Dokumen PDF';
+  let diagnosticInfo = null;
 
   try {
     if (mode === 'label') {
@@ -3073,6 +3155,7 @@ async function printOrders(list, mode) {
         }
         blob = pdfRes.blob;
         printedTargetOrders = pdfRes.shopOrders;
+        diagnosticInfo = pdfRes.diagnosticInfo || null;
       } else {
         blob = generateManualLabelPdfBlob(manualOrders);
         printedTargetOrders = manualOrders;
@@ -3109,6 +3192,7 @@ async function printOrders(list, mode) {
           return;
         }
         printedTargetOrders = pdfRes.shopOrders;
+        diagnosticInfo = pdfRes.diagnosticInfo || null;
         const labelUrl = URL.createObjectURL(pdfRes.blob);
         const pickBlob = generateSummaryListPdfBlob(pdfRes.shopOrders);
         const pickUrl = URL.createObjectURL(pickBlob);
@@ -3159,7 +3243,7 @@ async function printOrders(list, mode) {
       }
     }
 
-    showPrintConfirmModal(printedTargetOrders, flagsToMark, docLabel, openedDocs);
+    showPrintConfirmModal(printedTargetOrders, flagsToMark, docLabel, openedDocs, diagnosticInfo);
   } catch (err) {
     if (tabPrimary && !tabPrimary.closed) tabPrimary.close();
     if (tabSecondary && !tabSecondary.closed) tabSecondary.close();

@@ -2146,12 +2146,22 @@ export default {
 
       const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
       const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
-      const exposeHeaders = 'X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns';
+      const exposeHeaders = 'X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
 
-      const buildPdfResponse = (buffer, docType, includedSns, missingSns, failedSns) => {
+      const buildPdfResponse = (buffer, docType, includedSns, missingSns, failedSns, reasonBySn = null, altDocType = '', altDocSns = []) => {
         const cleanInc = Array.from(new Set(includedSns.filter(Boolean)));
-        const cleanMiss = Array.from(new Set([...missingSns, ...overflowSns].filter((sn) => sn && !cleanInc.includes(sn))));
-        const cleanFail = Array.from(new Set(failedSns.filter((sn) => sn && !cleanInc.includes(sn))));
+        const cleanAlt = Array.from(new Set((altDocSns || []).filter((sn) => sn && !cleanInc.includes(sn))));
+        const cleanMiss = Array.from(new Set([...missingSns, ...overflowSns].filter((sn) => sn && !cleanInc.includes(sn) && !cleanAlt.includes(sn))));
+        const cleanFail = Array.from(new Set(failedSns.filter((sn) => sn && !cleanInc.includes(sn) && !cleanAlt.includes(sn))));
+        const reasonsArr = [];
+        if (reasonBySn && reasonBySn.size > 0) {
+          for (const [sn, msg] of reasonBySn.entries()) {
+            if (cleanInc.includes(sn)) continue;
+            reasonsArr.push(`${sn}: ${String(msg || '').slice(0, 70)}`);
+            if (reasonsArr.length >= 6) break;
+          }
+        }
+        const encodedReasons = reasonsArr.length ? encodeURIComponent(reasonsArr.join(' | ')).slice(0, 1200) : '';
         return new Response(buffer, {
           status: 200,
           headers: {
@@ -2162,6 +2172,9 @@ export default {
             'X-Shopee-Included-Sns': cleanInc.join(','),
             'X-Shopee-Missing-Sns': cleanMiss.join(','),
             'X-Shopee-Failed-Sns': cleanFail.join(','),
+            'X-Shopee-Failed-Reasons': encodedReasons,
+            'X-Shopee-Alt-Doc-Type': altDocType || '',
+            'X-Shopee-Alt-Doc-Sns': cleanAlt.join(','),
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
             'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -2190,6 +2203,7 @@ export default {
         const statusBySn = new Map();
         const readyRefsMap = new Map();
         const failedSnSet = new Set();
+        const reasonBySn = new Map();
         let lastErrObj = null;
 
         const recordResults = (results) => {
@@ -2204,8 +2218,11 @@ export default {
                 ...(r.package_number || baseRefBySn.get(sn)?.package_number ? { package_number: r.package_number || baseRefBySn.get(sn).package_number } : {}),
               });
               failedSnSet.delete(sn);
+              reasonBySn.delete(sn);
             } else if (st === 'FAILED') {
               failedSnSet.add(sn);
+              const reasonText = String(r.fail_message || r.fail_error || 'document_failed').trim();
+              reasonBySn.set(sn, reasonText);
               if (!lastErrObj) {
                 lastErrObj = { error: r.fail_error || 'document_failed', message: r.fail_message || 'Dokumen resi gagal dibuat oleh Shopee.' };
               }
@@ -2239,10 +2256,12 @@ export default {
 
             if (createRes?.error && !/exist|created|ready/i.test(String(createRes.error))) {
               lastErrObj = { error: createRes.error, message: createRes.message || 'Gagal membuat dokumen pengiriman Shopee.' };
-              // Only treat as hard failure if nothing else is ready or processing
+              for (const nc of needCreate) {
+                reasonBySn.set(nc.order_sn, `${createRes.error}: ${createRes.message || ''}`.trim());
+              }
               const hasActiveOrReady = readyRefsMap.size > 0 || Array.from(statusBySn.values()).some((st) => st === 'PROCESSING');
               if (!hasActiveOrReady) {
-                return { ok: false, step: 'create_shipping_document', ...lastErrObj };
+                return { ok: false, step: 'create_shipping_document', ...lastErrObj, reasonBySn };
               }
             } else {
               for (const r of (createRes?.response?.result_list || [])) {
@@ -2250,11 +2269,13 @@ export default {
                 if (!sn) continue;
                 if (r.fail_error && !/exist|created|ready/i.test(String(r.fail_error))) {
                   failedSnSet.add(sn);
+                  reasonBySn.set(sn, `${r.fail_error}${r.fail_message ? `: ${r.fail_message}` : ''}`);
                   if (!lastErrObj) {
                     lastErrObj = { error: r.fail_error, message: r.fail_message || 'Sebagian dokumen gagal dibuat.' };
                   }
                 } else {
                   failedSnSet.delete(sn);
+                  reasonBySn.delete(sn);
                   if (statusBySn.get(sn) !== 'READY') statusBySn.set(sn, 'PROCESSING');
                 }
               }
@@ -2285,6 +2306,9 @@ export default {
         const readyRefs = Array.from(readyRefsMap.values());
         if (readyRefs.length === 0) {
           const stillProcessing = baseOrderRefs.filter((ref) => !failedSnSet.has(ref.order_sn)).map((ref) => ref.order_sn);
+          for (const sn of stillProcessing) {
+            if (!reasonBySn.has(sn)) reasonBySn.set(sn, `status_${statusBySn.get(sn) || 'PROCESSING'}`);
+          }
           return {
             ok: false,
             retryable: stillProcessing.length > 0,
@@ -2293,7 +2317,35 @@ export default {
             message: lastErrObj?.message || (stillProcessing.length > 0 ? 'Shopee masih memproses dokumen resi. Silakan coba lagi.' : 'Dokumen resi gagal dibuat oleh Shopee.'),
             missing_sns: stillProcessing,
             failed_sns: Array.from(failedSnSet),
+            failed_reasons: Array.from(reasonBySn.entries()).slice(0, 6).map(([sn, m]) => `${sn}: ${String(m).slice(0, 70)}`),
+            reasonBySn,
           };
+        }
+
+        // For any orders that failed with this docType, probe get_shipping_document_parameter once to see if another docType works
+        let altDocType = '';
+        const altDocSns = [];
+        if (failedSnSet.size > 0) {
+          const failedRefs = baseOrderRefs.filter((ref) => failedSnSet.has(ref.order_sn));
+          const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: { order_list: failedRefs },
+          }).catch(() => null);
+          for (const p of (paramRes?.response?.result_list || [])) {
+            const sn = String(p?.order_sn || '').trim();
+            if (!sn) continue;
+            const suggested = String(p?.suggest_shipping_document_type || '').trim();
+            const selectable = Array.isArray(p?.selectable_shipping_document_type) ? p.selectable_shipping_document_type : [];
+            const candidate = (suggested && suggested !== docType)
+              ? suggested
+              : (selectable.find((t) => t !== docType) || '');
+            if (candidate) {
+              if (!altDocType) altDocType = candidate;
+              if (candidate === altDocType) altDocSns.push(sn);
+            }
+          }
         }
 
         const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
@@ -2309,6 +2361,9 @@ export default {
           const missingSns = baseOrderRefs
             .filter((r) => !readyRefsMap.has(r.order_sn))
             .map((r) => r.order_sn);
+          for (const sn of missingSns) {
+            if (!reasonBySn.has(sn)) reasonBySn.set(sn, `status_${statusBySn.get(sn) || 'PROCESSING'}`);
+          }
           return {
             ok: true,
             docType,
@@ -2316,6 +2371,9 @@ export default {
             includedSns,
             missingSns,
             failedSns: Array.from(failedSnSet),
+            reasonBySn,
+            altDocType,
+            altDocSns,
           };
         }
 
@@ -2334,7 +2392,16 @@ export default {
       // Primary attempt with requested docType (no extra get_shipping_document_parameter round-trip!)
       const primary = await fetchPdfForDocType(requestedDocType, true);
       if (primary.ok) {
-        return buildPdfResponse(primary.buffer, primary.docType, primary.includedSns, primary.missingSns, primary.failedSns);
+        return buildPdfResponse(
+          primary.buffer,
+          primary.docType,
+          primary.includedSns,
+          primary.missingSns,
+          primary.failedSns,
+          primary.reasonBySn,
+          primary.altDocType,
+          primary.altDocSns
+        );
       }
 
       // Only query get_shipping_document_parameter & fallback docType if primary returned ZERO PDFs and isn't merely still processing
@@ -2357,7 +2424,16 @@ export default {
         if (altType && altType !== requestedDocType) {
           const fallback = await fetchPdfForDocType(altType, true);
           if (fallback.ok) {
-            return buildPdfResponse(fallback.buffer, fallback.docType, fallback.includedSns, fallback.missingSns, fallback.failedSns);
+            return buildPdfResponse(
+              fallback.buffer,
+              fallback.docType,
+              fallback.includedSns,
+              fallback.missingSns,
+              fallback.failedSns,
+              fallback.reasonBySn,
+              fallback.altDocType,
+              fallback.altDocSns
+            );
           }
           return jsonResponse(fallback, 400);
         }
