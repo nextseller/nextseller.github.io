@@ -951,6 +951,15 @@ function reportFirestoreError(error, operationType, path) {
     path
   };
   console.warn('Firestore Error:', JSON.stringify(errInfo));
+  const errCode = String(error?.code || '').toLowerCase();
+  const errMsg = String(error?.message || error || '');
+  if (errCode === 'resource-exhausted' || /quota exceeded|resource.?exhausted/i.test(errMsg)) {
+    const firstTrigger = Date.now() >= firestoreQuotaBackoffUntil;
+    firestoreQuotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+    if (firstTrigger) {
+      showToast('Kuota harian Firestore habis — sementara memakai data lokal & Worker. Reset sekitar 14.00–15.00 WIB.');
+    }
+  }
   return errInfo;
 }
 
@@ -965,8 +974,14 @@ async function testFirestoreConnection() {
   }
 }
 
+let firestoreQuotaBackoffUntil = 0;
+function isFirestorePaused() {
+  return Date.now() < firestoreQuotaBackoffUntil;
+}
+
 const firestoreDocsCache = new Map();
 const pendingSyncOverrides = new Map();
+const deletedFictionalIds = new Set();
 
 function buildFirestoreCreateOrder(order, uid) {
   const cleanSn = String(order.orderSn || order.id || 'ORD001').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -1015,8 +1030,21 @@ function buildFirestoreCreateOrder(order, uid) {
 }
 
 async function persistOrderToFirestore(order, updateMode = 'shipping') {
-  if (!currentUser || !db || !order?.id) return;
+  if (!currentUser || !db || !order?.id || isFirestorePaused()) return;
+  const isShopeeOrder = String(order.id).startsWith('shopee_');
+  // Cloudflare Worker owns live Shopee order state across all devices (0 Firestore writes).
+  // Firestore only stores print status marks for Shopee orders and manual non-Shopee orders.
+  if (isShopeeOrder && updateMode !== 'print') return;
   const safeId = String(order.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const nextStatus = order.status;
+  const nextCancelPending = Boolean(order.cancelPending);
+  const nextMethod = ['', 'pickup', 'dropoff'].includes(order.shippingMethod) ? order.shippingMethod : '';
+  const nextTracking = String(order.trackingNumber || '').slice(0, 80);
+  const nextNote = String(order.note || '').slice(0, 160);
+  const nextPickupAddress = String(state.automation.defaultPickupAddress || '').slice(0, 300);
+  const nextPrinted = Boolean(order.labelPrinted || order.pickListPrinted || order.invoicePrinted || order.receiptPrinted);
+  const nextPrintedAt = encodePrintedAt(order).slice(0, 40);
+
   try {
     const docRef = doc(db, 'orders', safeId);
     let cached = firestoreDocsCache.get(safeId);
@@ -1025,71 +1053,125 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
         const snap = await getDoc(docRef);
         if (snap.exists()) {
           const d = snap.data();
-          cached = { exists: true, status: d.status, cancelPending: Boolean(d.cancelPending) };
+          cached = {
+            exists: true,
+            status: d.status,
+            cancelPending: Boolean(d.cancelPending),
+            trackingNumber: String(d.trackingNumber || '').slice(0, 80),
+            shippingMethod: String(d.shippingMethod || ''),
+            dropoffNote: String(d.dropoffNote || '').slice(0, 160),
+            pickupAddress: String(d.pickupAddress || '').slice(0, 300),
+            printed: Boolean(d.printed),
+            printedAt: String(d.printedAt || '').slice(0, 40)
+          };
           firestoreDocsCache.set(safeId, cached);
         }
-      } catch {}
+      } catch (readErr) {
+        reportFirestoreError(readErr, OperationType.GET, `orders/${safeId}`);
+        if (isFirestorePaused()) return;
+      }
     }
 
     if (!cached?.exists) {
       try {
         await setDoc(docRef, buildFirestoreCreateOrder(order, currentUser.uid));
-        firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
+        firestoreDocsCache.set(safeId, {
+          exists: true,
+          status: nextStatus,
+          cancelPending: nextCancelPending,
+          trackingNumber: nextTracking,
+          shippingMethod: nextMethod || 'pickup',
+          dropoffNote: nextNote,
+          pickupAddress: nextPickupAddress,
+          printed: nextPrinted,
+          printedAt: nextPrintedAt
+        });
         return;
-      } catch {
-        cached = { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) };
+      } catch (createErr) {
+        const msg = String(createErr?.message || createErr || '');
+        if (String(createErr?.code || '') === 'resource-exhausted' || /quota/i.test(msg)) {
+          reportFirestoreError(createErr, OperationType.WRITE, `orders/${safeId}`);
+          return;
+        }
+        cached = { exists: true, status: nextStatus, cancelPending: nextCancelPending };
       }
     }
 
     if (
       cached.status === 'completed' ||
       cached.status === 'voided' ||
-      (cached.status === 'cancel' && !cached.cancelPending && !(order.status === 'cancel' && order.cancelPending))
+      (cached.status === 'cancel' && !cached.cancelPending && !(nextStatus === 'cancel' && nextCancelPending))
     ) {
       return;
     }
 
     if (updateMode === 'print') {
-      const encodedPrinted = encodePrintedAt(order).slice(0, 40);
-      order.printedAt = encodedPrinted;
+      if (cached.printed === nextPrinted && cached.printedAt === nextPrintedAt && cached.status === nextStatus) {
+        return;
+      }
+      order.printedAt = nextPrintedAt;
       await updateDoc(docRef, {
-        printed: Boolean(order.labelPrinted || order.pickListPrinted || order.invoicePrinted || order.receiptPrinted),
-        printedAt: encodedPrinted,
-        status: order.status,
+        printed: nextPrinted,
+        printedAt: nextPrintedAt,
+        status: nextStatus,
         updatedAt: serverTimestamp()
       });
+      firestoreDocsCache.set(safeId, { ...cached, status: nextStatus, printed: nextPrinted, printedAt: nextPrintedAt });
     } else if (updateMode === 'cancel' && cached.status === 'cancel' && cached.cancelPending) {
+      if (cached.status === nextStatus && Boolean(cached.cancelPending) === nextCancelPending) {
+        return;
+      }
       await updateDoc(docRef, {
-        cancelPending: Boolean(order.cancelPending),
-        status: order.status,
+        cancelPending: nextCancelPending,
+        status: nextStatus,
         updatedAt: serverTimestamp()
       });
+      firestoreDocsCache.set(safeId, { ...cached, status: nextStatus, cancelPending: nextCancelPending });
     } else {
+      // Skip no-op writes when every persisted shipping field is unchanged
+      if (
+        cached.status === nextStatus &&
+        Boolean(cached.cancelPending) === nextCancelPending &&
+        (cached.shippingMethod || '') === nextMethod &&
+        (cached.trackingNumber || '') === nextTracking &&
+        (cached.dropoffNote || '') === nextNote
+      ) {
+        return;
+      }
       await updateDoc(docRef, {
-        status: order.status,
-        cancelPending: Boolean(order.cancelPending),
-        shippingMethod: ['', 'pickup', 'dropoff'].includes(order.shippingMethod) ? order.shippingMethod : '',
+        status: nextStatus,
+        cancelPending: nextCancelPending,
+        shippingMethod: nextMethod,
         pickupSlot: '',
-        pickupAddress: String(state.automation.defaultPickupAddress || '').slice(0, 300),
-        dropoffNote: String(order.note || '').slice(0, 160),
-        trackingNumber: String(order.trackingNumber || '').slice(0, 80),
-        autoArranged: Boolean(order.shippingMethod),
+        pickupAddress: nextPickupAddress,
+        dropoffNote: nextNote,
+        trackingNumber: nextTracking,
+        autoArranged: Boolean(nextMethod),
         updatedAt: serverTimestamp()
+      });
+      firestoreDocsCache.set(safeId, {
+        ...cached,
+        status: nextStatus,
+        cancelPending: nextCancelPending,
+        shippingMethod: nextMethod,
+        trackingNumber: nextTracking,
+        dropoffNote: nextNote,
+        pickupAddress: nextPickupAddress
       });
     }
-    firestoreDocsCache.set(safeId, { exists: true, status: order.status, cancelPending: Boolean(order.cancelPending) });
   } catch (err) {
     reportFirestoreError(err, OperationType.WRITE, `orders/${safeId}`);
   }
 }
 
 async function persistAiSettingsToFirestore() {
-  if (!currentUser || !db) return;
+  if (!currentUser || !db || isFirestorePaused()) return;
   try {
     const uid = currentUser.uid;
     const ref = doc(db, 'aiChatSettings', uid);
     let snap = null;
     try { snap = await getDoc(ref); } catch {}
+    const existingMain = snap?.exists() ? snap.data() : null;
     const payload = {
       enabled: Boolean(state.aiChat.enabled),
       autoSendMode: ['auto_send', 'draft_only'].includes(state.aiChat.autoSendMode) ? state.aiChat.autoSendMode : 'auto_send',
@@ -1100,14 +1182,24 @@ async function persistAiSettingsToFirestore() {
       replyDelaySeconds: Math.min(300, Math.max(0, Math.round(Number(state.aiChat.replyDelaySeconds || 0)))),
       updatedAt: serverTimestamp()
     };
-    if (snap?.exists()) {
-      await updateDoc(ref, payload);
-    } else {
-      try {
-        await setDoc(ref, { ownerId: uid, ...payload, createdAt: serverTimestamp() });
-      } catch (createErr) {
-        if (!snap) await updateDoc(ref, payload);
-        else throw createErr;
+    const mainChanged = !existingMain
+      || Boolean(existingMain.enabled) !== payload.enabled
+      || String(existingMain.autoSendMode || '') !== payload.autoSendMode
+      || String(existingMain.tone || '') !== payload.tone
+      || String(existingMain.shopPersona || '') !== payload.shopPersona
+      || String(existingMain.handoffKeywords || '') !== payload.handoffKeywords
+      || Number(existingMain.replyDelaySeconds || 0) !== payload.replyDelaySeconds;
+
+    if (mainChanged) {
+      if (snap?.exists()) {
+        await updateDoc(ref, payload);
+      } else {
+        try {
+          await setDoc(ref, { ownerId: uid, ...payload, createdAt: serverTimestamp() });
+        } catch (createErr) {
+          if (!snap) await updateDoc(ref, payload);
+          else throw createErr;
+        }
       }
     }
 
@@ -1118,6 +1210,7 @@ async function persistAiSettingsToFirestore() {
       existingDocs = existingSnap.docs;
     } catch (listErr) {
       reportFirestoreError(listErr, OperationType.LIST, `aiChatSettings/${uid}/faqs`);
+      if (isFirestorePaused()) return;
     }
     const existingIds = new Map(existingDocs.map(d => [d.id, d.data()]));
 
@@ -1138,7 +1231,15 @@ async function persistAiSettingsToFirestore() {
     const ops = [];
     for (const f of validFaqs) {
       const fRef = doc(db, 'aiChatSettings', uid, 'faqs', f.id);
-      if (existingIds.has(f.id)) {
+      const prev = existingIds.get(f.id);
+      if (prev) {
+        if (
+          Number(prev.orderIndex || 0) === f.orderIndex &&
+          String(prev.question || '') === f.question &&
+          String(prev.answer || '') === f.answer
+        ) {
+          continue; // Skip unchanged FAQ write
+        }
         ops.push({
           type: 'update',
           ref: fRef,
@@ -1185,15 +1286,11 @@ async function persistAiSettingsToFirestore() {
 
 async function persistAutomationToFirestore(options = {}) {
   const { allowClearWorkerUrl = false } = options;
-  if (!currentUser || !db) return { ok: false, error: 'Belum masuk akun Firebase' };
+  if (!currentUser || !db || isFirestorePaused()) return { ok: false, error: isFirestorePaused() ? 'Kuota Firestore sementara penuh' : 'Belum masuk akun Firebase' };
   try {
     const ref = doc(db, 'automationSettings', currentUser.uid);
     let snap = null;
-    try {
-      snap = await getDocFromServer(ref);
-    } catch {
-      try { snap = await getDoc(ref); } catch {}
-    }
+    try { snap = await getDoc(ref); } catch {}
     const existingData = snap?.exists() ? snap.data() : null;
     const existingWorkerUrl = normalizeWorkerUrl(existingData?.courierRules?.cfWorkerUrl || '');
     let effectiveCfWorkerUrl = normalizeWorkerUrl(state.shopeeConfig?.cfWorkerUrl || '');
@@ -1234,6 +1331,23 @@ async function persistAutomationToFirestore(options = {}) {
       shopeeShopId: String(state.shopeeConfig?.shopId || '').slice(0, 40),
       updatedAt: serverTimestamp()
     };
+    const existingCr = (existingData?.courierRules && typeof existingData.courierRules === 'object') ? existingData.courierRules : {};
+    const autoChanged = !existingData
+      || Boolean(existingData.enabled) !== payload.enabled
+      || String(existingData.defaultMode || '') !== payload.defaultMode
+      || String(existingData.pickupSlot || '') !== payload.pickupSlot
+      || String(existingData.pickupAddress || '') !== payload.pickupAddress
+      || String(existingData.shopeeShopId || '') !== payload.shopeeShopId
+      || String(existingCr.cfWorkerUrl || '') !== courierRulesPayload.cfWorkerUrl
+      || String(existingCr.printPaperSize || '') !== courierRulesPayload.printPaperSize
+      || Boolean(existingCr.autoUpdatePrinted) !== courierRulesPayload.autoUpdatePrinted
+      || String(existingCr.pickupDatePref || '') !== courierRulesPayload.pickupDatePref
+      || String(existingCr.pickupTimePref || '') !== courierRulesPayload.pickupTimePref
+      || String(existingCr.storesJson || '') !== courierRulesPayload.storesJson
+      || String(existingCr.summaryTemplateJson || '') !== courierRulesPayload.summaryTemplateJson;
+
+    if (!autoChanged) return { ok: true, skipped: true };
+
     if (snap?.exists()) {
       await updateDoc(ref, payload);
     } else {
@@ -1251,14 +1365,23 @@ async function persistAutomationToFirestore(options = {}) {
   }
 }
 
-async function attachFirestoreSync(user) {
-  if (!db || !user) return;
-  if (unsubOrders) unsubOrders();
-  const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid));
-  unsubOrders = onSnapshot(q, async (snap) => {
-    const imgLookup = buildProductImageLookup();
+let lastFirestoreMetaFetchAt = 0;
+
+async function loadOrderMetaFromFirestore(user, force = false) {
+  if (!db || !user || isFirestorePaused()) return;
+  const now = Date.now();
+  if (!force && lastFirestoreMetaFetchAt > 0 && (now - lastFirestoreMetaFetchAt) < 180000) return;
+  lastFirestoreMetaFetchAt = now;
+
+  try {
+    const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid), limit(250));
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+
     const existingById = new Map(state.orders.map(o => [o.id, o]));
-    const remoteOrders = [];
+    let changed = false;
+    const imgLookup = buildProductImageLookup();
+
     for (const d of snap.docs) {
       const data = d.data();
       const candidate = {
@@ -1268,120 +1391,123 @@ async function attachFirestoreSync(user) {
         items: Array.isArray(data.items) ? data.items : []
       };
       if (isFictionalOrder(candidate)) {
-        deleteDoc(doc(db, 'orders', d.id)).catch(() => null);
+        if (!deletedFictionalIds.has(d.id) && !isFirestorePaused()) {
+          deletedFictionalIds.add(d.id);
+          deleteDoc(doc(db, 'orders', d.id)).catch(() => null);
+        }
         firestoreDocsCache.delete(d.id);
         continue;
       }
-      firestoreDocsCache.set(d.id, { exists: true, status: data.status, cancelPending: Boolean(data.cancelPending) });
-      const fallbackCreatedMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now();
-      const tsMs = data.orderTime ? parseOrderTimeMs(data.orderTime, fallbackCreatedMs) : fallbackCreatedMs;
-      const storeLabel = data.store || 'Shopee';
-      const shopIdMatch = storeLabel.match(/#(\d+)/)?.[1] || '';
+      firestoreDocsCache.set(d.id, {
+        exists: true,
+        status: data.status,
+        cancelPending: Boolean(data.cancelPending),
+        trackingNumber: String(data.trackingNumber || '').slice(0, 80),
+        shippingMethod: String(data.shippingMethod || ''),
+        dropoffNote: String(data.dropoffNote || '').slice(0, 160),
+        pickupAddress: String(data.pickupAddress || '').slice(0, 300),
+        printed: Boolean(data.printed),
+        printedAt: String(data.printedAt || '').slice(0, 40)
+      });
+
       const decodedFlags = decodePrintedFlags(data.printed, data.printedAt);
       const prev = existingById.get(d.id);
-      const enrichedItems = enrichOrderItemImages(candidate.items, imgLookup, prev?.items || []);
-
-      const toPickupSet = getToPickupOverrideSet(user.uid);
-      const snVal = data.orderSn || d.id;
-      const remoteStatus = data.status || 'in_process';
-      let resolvedSnapshotStatus = (remoteStatus === 'in_process' && (toPickupSet.has(snVal) || prev?.status === 'to_pickup'))
-        ? 'to_pickup'
-        : remoteStatus;
-      let resolvedCancelPending = Boolean(data.cancelPending);
-      let resolvedTracking = data.trackingNumber || '';
-      let resolvedMethod = data.shippingMethod || '';
-      if (remoteStatus !== 'in_process' && remoteStatus !== 'to_pickup') {
-        setToPickupOverride(snVal, false, user.uid);
-      }
-
-      const ov = pendingSyncOverrides.get(d.id);
-      if (ov) {
-        if (ov.expiresAt > Date.now() && (ov.status !== resolvedSnapshotStatus || Boolean(ov.cancelPending) !== resolvedCancelPending)) {
-          resolvedSnapshotStatus = ov.status;
-          resolvedCancelPending = Boolean(ov.cancelPending);
-          if (ov.trackingNumber) resolvedTracking = ov.trackingNumber;
-          if (ov.shippingMethod) resolvedMethod = ov.shippingMethod;
-        } else {
-          pendingSyncOverrides.delete(d.id);
+      if (prev) {
+        // Only merge print flags onto live Shopee orders so Firestore never overwrites fresh Worker state
+        if (
+          prev.labelPrinted !== (prev.labelPrinted || decodedFlags.labelPrinted) ||
+          prev.pickListPrinted !== (prev.pickListPrinted || decodedFlags.pickListPrinted) ||
+          prev.invoicePrinted !== (prev.invoicePrinted || decodedFlags.invoicePrinted) ||
+          prev.receiptPrinted !== (prev.receiptPrinted || decodedFlags.receiptPrinted) ||
+          (!prev.printedAt && data.printedAt)
+        ) {
+          prev.labelPrinted = Boolean(prev.labelPrinted || decodedFlags.labelPrinted);
+          prev.pickListPrinted = Boolean(prev.pickListPrinted || decodedFlags.pickListPrinted);
+          prev.invoicePrinted = Boolean(prev.invoicePrinted || decodedFlags.invoicePrinted);
+          prev.receiptPrinted = Boolean(prev.receiptPrinted || decodedFlags.receiptPrinted);
+          if (data.printedAt) prev.printedAt = data.printedAt;
+          changed = true;
         }
+      } else if (!String(d.id).startsWith('shopee_')) {
+        // Preserve manual non-Shopee orders stored only in Firestore
+        const fallbackCreatedMs = data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now();
+        const tsMs = data.orderTime ? parseOrderTimeMs(data.orderTime, fallbackCreatedMs) : fallbackCreatedMs;
+        state.orders.push({
+          id: d.id,
+          userId: data.ownerId || user.uid,
+          shopId: '',
+          packageNumber: '',
+          internalNo: `#ORD${String(d.id).replace(/\D/g, '').slice(-6) || '001'}`,
+          orderSn: data.orderSn || d.id,
+          marketplace: data.channel || 'Shopee',
+          storeName: data.store || 'Shopee',
+          status: data.status || 'in_process',
+          shopeeOrderStatus: '',
+          cancelPending: Boolean(data.cancelPending),
+          buyerUsername: data.buyerName || '',
+          recipientMasked: data.buyerName || '',
+          province: 'Indonesia',
+          country: 'Indonesia',
+          address: data.buyerAddress || '',
+          courier: data.courier || 'Shopee-ID-SPX',
+          shippingMethod: data.shippingMethod || '',
+          trackingNumber: data.trackingNumber || '',
+          paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
+          warehouse: 'Default Warehouse',
+          labelPrinted: decodedFlags.labelPrinted,
+          pickListPrinted: decodedFlags.pickListPrinted,
+          invoicePrinted: decodedFlags.invoicePrinted,
+          receiptPrinted: decodedFlags.receiptPrinted,
+          printedAt: data.printedAt || '',
+          marked: false,
+          preOrder: false,
+          note: data.cancelReason || data.dropoffNote || '',
+          riskBuyer: 'low',
+          priorityDelivery: false,
+          createdAt: fmtShopeeTs(Math.floor(tsMs / 1000)),
+          expireNote: data.shipBy || '',
+          paidAt: data.status === 'unpaid' ? 'Unpaid' : fmtShopeeTs(Math.floor(tsMs / 1000)),
+          createdTs: tsMs,
+          items: enrichOrderItemImages(candidate.items, imgLookup, [])
+        });
+        changed = true;
       }
+    }
 
-      remoteOrders.push({
-        id: d.id,
-        userId: data.ownerId || user.uid,
-        shopId: prev?.shopId || shopIdMatch,
-        packageNumber: prev?.packageNumber || '',
-        internalNo: prev?.internalNo || (d.id.startsWith('shopee_') ? `#SHP${String(data.orderSn || '').slice(-6)}` : `#ORD${String(d.id).replace(/\D/g, '').slice(-6) || '001'}`),
-        orderSn: snVal,
-        marketplace: data.channel || 'Shopee',
-        storeName: prev?.storeName && !isPlaceholderShopName(prev.storeName, shopIdMatch) ? prev.storeName : storeLabel,
-        status: resolvedSnapshotStatus,
-        shopeeOrderStatus: prev?.shopeeOrderStatus || '',
-        cancelPending: resolvedCancelPending,
-        buyerUsername: data.buyerName || '',
-        recipientMasked: prev?.recipientMasked || data.buyerName || '',
-        province: prev?.province || 'Indonesia',
-        country: 'Indonesia',
-        address: data.buyerAddress || '',
-        courier: data.courier || 'Shopee-ID-SPX',
-        shippingMethod: resolvedMethod,
-        trackingNumber: resolvedTracking,
-        paymentMethod: data.isCod ? 'COD' : (data.paymentMethod || 'Prepaid'),
-        warehouse: prev?.warehouse || 'Default Warehouse',
-        labelPrinted: decodedFlags.labelPrinted,
-        pickListPrinted: decodedFlags.pickListPrinted,
-        invoicePrinted: decodedFlags.invoicePrinted,
-        receiptPrinted: decodedFlags.receiptPrinted,
-        printedAt: data.printedAt || '',
-        marked: prev ? Boolean(prev.marked) : false,
-        preOrder: prev ? Boolean(prev.preOrder) : false,
-        note: data.cancelReason || data.dropoffNote || '',
-        riskBuyer: prev?.riskBuyer || 'low',
-        priorityDelivery: prev ? Boolean(prev.priorityDelivery) : false,
-        createdAt: fmtShopeeTs(Math.floor(tsMs / 1000)),
-        expireNote: data.shipBy || '',
-        paidAt: data.status === 'unpaid'
-          ? 'Unpaid'
-          : (prev?.paidAt && /\bWIB\b/i.test(prev.paidAt) ? prev.paidAt : fmtShopeeTs(Math.floor(tsMs / 1000))),
-        createdTs: tsMs,
-        items: enrichedItems
-      });
+    if (changed) {
+      state.orders.sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
+      ensureStoresFromOrders();
+      saveLocalState();
+      renderAll();
     }
-    if (remoteOrders.length === 0 && state.orders.length > 0 && snap.metadata?.fromCache) {
-      return;
-    }
-    if (remoteOrders.length === 0 && state.orders.length > 0) {
-      const unsynced = state.orders.filter(o => !isFictionalOrder(o) && !firestoreDocsCache.has(String(o.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)));
-      if (unsynced.length > 0) {
-        for (let i = 0; i < unsynced.length; i += 8) {
-          await Promise.all(unsynced.slice(i, i + 8).map(o => persistOrderToFirestore(o)));
-        }
-        return;
-      }
-    }
-    remoteOrders.sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
-    state.orders = remoteOrders;
-    ensureStoresFromOrders();
-    saveLocalState();
-    renderIntegrationPage();
-    renderAll();
-  }, (err) => {
+  } catch (err) {
     reportFirestoreError(err, OperationType.LIST, 'orders');
-  });
+  }
+}
 
-  const readFreshDoc = async (ref) => {
+async function attachFirestoreSync(user) {
+  if (!db || !user) return;
+  if (unsubOrders) {
+    unsubOrders();
+    unsubOrders = null;
+  }
+
+  // One-time lightweight read (no continuous real-time onSnapshot listener burning 50k updates/day)
+  await loadOrderMetaFromFirestore(user, true);
+
+  const readCachedDoc = async (ref) => {
     try {
-      return await getDocFromServer(ref);
-    } catch {
       return await getDoc(ref);
+    } catch {
+      return { exists: () => false, data: () => ({}) };
     }
   };
 
   try {
     const [aiSnap, faqSnap, autoSnap] = await Promise.all([
-      readFreshDoc(doc(db, 'aiChatSettings', user.uid)),
+      readCachedDoc(doc(db, 'aiChatSettings', user.uid)),
       getDocs(query(collection(db, 'aiChatSettings', user.uid, 'faqs'), where('ownerId', '==', user.uid), limit(500))).catch(() => null),
-      readFreshDoc(doc(db, 'automationSettings', user.uid))
+      readCachedDoc(doc(db, 'automationSettings', user.uid))
     ]);
     const remoteFaqs = faqSnap
       ? faqSnap.docs
@@ -3106,14 +3232,16 @@ let workerAutoSyncTimer = null;
 let workerVisibilityBound = false;
 let workerAutoSyncActive = false;
 
+let lastVisibilitySyncAt = 0;
+
 function scheduleNextWorkerSync(delayMs = 15000) {
   if (workerAutoSyncTimer) {
     clearTimeout(workerAutoSyncTimer);
     workerAutoSyncTimer = null;
   }
-  if (!workerAutoSyncActive || !getEffectiveWorkerUrl()) return;
+  if (!workerAutoSyncActive || !getEffectiveWorkerUrl() || document.visibilityState !== 'visible') return;
   workerAutoSyncTimer = setTimeout(() => {
-    if (workerAutoSyncActive && currentUser && getEffectiveWorkerUrl()) {
+    if (workerAutoSyncActive && currentUser && getEffectiveWorkerUrl() && document.visibilityState === 'visible') {
       syncFromCloudflareWorker(true);
     }
   }, delayMs);
@@ -3126,11 +3254,27 @@ function startWorkerAutoSync() {
   if (!workerVisibilityBound) {
     workerVisibilityBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && currentUser && getEffectiveWorkerUrl()) {
-        if ((activeModule === 'setting' && activeSettingPanel === 'stores') || document.getElementById('connectShopeeModal')?.classList.contains('open')) {
-          fetchConnectedShops(true, true);
+      if (document.visibilityState !== 'visible') {
+        if (workerAutoSyncTimer) {
+          clearTimeout(workerAutoSyncTimer);
+          workerAutoSyncTimer = null;
         }
-        syncFromCloudflareWorker(true);
+        return;
+      }
+      if (currentUser && getEffectiveWorkerUrl()) {
+        const now = Date.now();
+        if (now - lastVisibilitySyncAt > 10000) {
+          lastVisibilitySyncAt = now;
+          if ((activeModule === 'setting' && activeSettingPanel === 'stores') || document.getElementById('connectShopeeModal')?.classList.contains('open')) {
+            fetchConnectedShops(true, true);
+          }
+          // Fast live order sync via Cloudflare Worker (0 Firestore cost)
+          syncFromCloudflareWorker(true);
+          // Throttled print-status sync from Firestore (at most every 3 min)
+          loadOrderMetaFromFirestore(currentUser, false);
+        } else {
+          scheduleNextWorkerSync(15000);
+        }
       }
     });
   }
@@ -3220,6 +3364,8 @@ async function fetchConnectedShops(silent = false, forceRefresh = false) {
     }
     const data = await safeJson(resp);
     if (Array.isArray(data.shops)) {
+      const prevStoresSig = JSON.stringify((state.authorizedStores || []).map(s => `${s.shop_id}:${s.shop_name}:${s.status}`));
+      const prevShopId = String(state.shopeeConfig?.shopId || '');
       for (const s of data.shops) {
         upsertAuthorizedStore({
           marketplace: s.marketplace || 'Shopee',
@@ -3237,7 +3383,10 @@ async function fetchConnectedShops(silent = false, forceRefresh = false) {
         localStorage.setItem(`nextseller_shopee_shop_id_${uid}`, state.shopeeConfig.shopId);
       }
       saveLocalState();
-      await persistAutomationToFirestore();
+      const nextStoresSig = JSON.stringify((state.authorizedStores || []).map(s => `${s.shop_id}:${s.shop_name}:${s.status}`));
+      if (!silent || nextStoresSig !== prevStoresSig || String(state.shopeeConfig?.shopId || '') !== prevShopId) {
+        await persistAutomationToFirestore();
+      }
       renderIntegrationPage();
       fillSettingPageForm();
       renderAll();
@@ -3310,7 +3459,7 @@ async function syncFromCloudflareWorker(silent = false) {
       .slice(0, 1000)
       .map(o => o.orderSn);
 
-    const reconcileKey = `nextseller_reconcile_v3_${uid}`;
+    const reconcileKey = `nextseller_reconcile_v4_${uid}`;
     const needsReconcile = !localStorage.getItem(reconcileKey);
     const isInitialEmpty = state.orders.length === 0;
     const savedLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
@@ -3582,10 +3731,19 @@ async function syncFromCloudflareWorker(silent = false) {
           toPersist.push(target);
         }
       } else {
+        const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        const cachedMeta = firestoreDocsCache.get(docSafeId);
+        if (cachedMeta?.printed || cachedMeta?.printedAt) {
+          const cfFlags = decodePrintedFlags(cachedMeta.printed, cachedMeta.printedAt);
+          mapped.labelPrinted = Boolean(mapped.labelPrinted || cfFlags.labelPrinted);
+          mapped.pickListPrinted = Boolean(mapped.pickListPrinted || cfFlags.pickListPrinted);
+          mapped.invoicePrinted = Boolean(mapped.invoicePrinted || cfFlags.invoicePrinted);
+          mapped.receiptPrinted = Boolean(mapped.receiptPrinted || cfFlags.receiptPrinted);
+          if (cachedMeta.printedAt) mapped.printedAt = cachedMeta.printedAt;
+        }
         state.orders.unshift(mapped);
         addedCount++;
         changed = true;
-        const docSafeId = String(target.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
         pendingSyncOverrides.set(docSafeId, {
           status: target.status,
           cancelPending: Boolean(target.cancelPending),
@@ -3600,7 +3758,9 @@ async function syncFromCloudflareWorker(silent = false) {
     }
     const storesAdded = ensureStoresFromOrders();
     const namesApplied = applyResolvedStoreNamesToOrders();
-    if ((state.authorizedStores || []).some(s => isPlaceholderShopName(s.shop_name, s.shop_id))) {
+    const placeholderShopPresent = (state.authorizedStores || []).some(s => isPlaceholderShopName(s.shop_name, s.shop_id));
+    if (placeholderShopPresent && (!silent || (Date.now() - (window.__nsLastShopRefreshAt || 0)) > 300000)) {
+      window.__nsLastShopRefreshAt = Date.now();
       fetchConnectedShops(true, true);
     }
 
@@ -3611,10 +3771,10 @@ async function syncFromCloudflareWorker(silent = false) {
       if (activeModule === 'setting') renderIntegrationPage();
     }
 
-    if (toPersist.length > 0) {
-      for (let i = 0; i < toPersist.length; i += 10) {
-        await Promise.all(toPersist.slice(i, i + 10).map(t => persistOrderToFirestore(t)));
-      }
+    // Live Shopee orders stay synced straight from Cloudflare Worker (0 Firestore write units!).
+    // On manual Sync click, also pull latest cross-device print status flags from Firestore once.
+    if (!silent && currentUser) {
+      loadOrderMetaFromFirestore(currentUser, true);
     }
     if (data.last_sync_sec && !hasFatalSyncErr && !workerNeedsRedeploy) {
       localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
@@ -3694,7 +3854,7 @@ async function syncFromCloudflareWorker(silent = false) {
     if (settingSyncBtn) { settingSyncBtn.disabled = false; settingSyncBtn.classList.remove('is-loading'); settingSyncBtn.textContent = 'Sync Order Shopee'; }
     if (mobileSyncSvg) mobileSyncSvg.classList.remove('spin-icon');
     if (mobileMineSvg) mobileMineSvg.classList.remove('spin-icon');
-    if (workerAutoSyncActive) scheduleNextWorkerSync(document.visibilityState === 'visible' ? 15000 : 30000);
+    if (workerAutoSyncActive) scheduleNextWorkerSync(15000);
   }
 }
 
