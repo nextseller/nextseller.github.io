@@ -2013,10 +2013,10 @@ export default {
       }
       const body = await request.json().catch(() => ({}));
       let shopId = String(body.shopId || body.shop_id || '').trim();
-      const rawOrders = Array.isArray(body.orderList) && body.orderList.length
+      const rawOrdersInput = Array.isArray(body.orderList) && body.orderList.length
         ? body.orderList
         : (body.orderSn || body.order_sn ? [{ order_sn: body.orderSn || body.order_sn, package_number: body.packageNumber || body.package_number || '', tracking_number: body.trackingNumber || body.tracking_number || '' }] : []);
-      if (!rawOrders.length) {
+      if (!rawOrdersInput.length) {
         return jsonResponse({ ok: false, error: 'orderList atau orderSn wajib diisi.' }, 400);
       }
       if (!shopId) {
@@ -2026,214 +2026,344 @@ export default {
       if (!shopId) {
         return jsonResponse({ ok: false, error: 'shopId tidak ditemukan di KV.' }, 400);
       }
-      const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
+
+      // Deduplicate and respect Shopee Open Platform max 50 orders per API call
+      const dedupMap = new Map();
+      for (const o of rawOrdersInput) {
+        const sn = String(o.order_sn || o.orderSn || '').trim();
+        if (!sn || dedupMap.has(sn)) continue;
+        dedupMap.set(sn, {
+          order_sn: sn,
+          package_number: String(o.package_number || o.packageNumber || '').trim(),
+          tracking_number: String(o.tracking_number || o.trackingNumber || '').trim(),
+        });
+        if (dedupMap.size >= 50) break;
+      }
+      const rawOrders = Array.from(dedupMap.values());
+      const overflowSns = rawOrdersInput
+        .map((o) => String(o.order_sn || o.orderSn || '').trim())
+        .filter((sn) => sn && !dedupMap.has(sn));
+
+      // Read token & cached orders in parallel (2 KV subrequests total)
+      const [rawTok, rawCache] = await Promise.all([
+        env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null),
+        env.SHOPEE_KV.get(getOrdersCacheKey(env, shopId)).catch(() => null),
+      ]);
       let tok = safeJsonParse(rawTok, null);
       if (!tok?.access_token) {
         return jsonResponse({ ok: false, error: `Token toko ${shopId} belum tersimpan. Hubungkan toko Shopee terlebih dahulu.` }, 401);
       }
 
-      // Enrich missing package_number / tracking_number
-      const orderList = [];
-      const missingSn = rawOrders.filter((o) => !o.package_number).map((o) => o.order_sn).filter(Boolean);
-      const pkgMap = new Map();
-      if (missingSn.length > 0) {
+      const ensureFreshToken = async (resObj) => {
+        if (resObj?.error && /token|auth/i.test(String(resObj.error)) && tok.refresh_token) {
+          const refreshed = await refreshShopToken(env, shopId, tok);
+          if (refreshed?.access_token) {
+            tok = refreshed;
+            return true;
+          }
+        }
+        return false;
+      };
+
+      // Backfill package_number & tracking_number from KV orders_cache first (0 Shopee API calls!)
+      const cacheObj = safeJsonParse(rawCache, null);
+      const cachedBySn = new Map();
+      for (const co of (Array.isArray(cacheObj?.orders) ? cacheObj.orders : [])) {
+        if (co?.order_sn) cachedBySn.set(String(co.order_sn), co);
+      }
+      for (const o of rawOrders) {
+        const co = cachedBySn.get(o.order_sn);
+        if (!co) continue;
+        if (!o.package_number) {
+          o.package_number = String(co.package_number || co.package_list?.[0]?.package_number || '').trim();
+        }
+        if (!o.tracking_number) {
+          o.tracking_number = String(co.tracking_number || '').trim();
+        }
+      }
+
+      // Batch-fetch missing package_number in ONE single get_order_detail call
+      const missingPkgSns = rawOrders.filter((o) => !o.package_number).map((o) => o.order_sn);
+      if (missingPkgSns.length > 0) {
         let det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
           method: 'GET',
           accessToken: tok.access_token,
           shopId,
-          query: { order_sn_list: missingSn.slice(0, 50).join(','), response_optional_fields: 'package_list' },
-        });
-        if (det.error && /token|auth/i.test(String(det.error)) && tok.refresh_token) {
-          const refreshed = await refreshShopToken(env, shopId, tok);
-          if (refreshed?.access_token) {
-            tok = refreshed;
-            det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
-              method: 'GET',
-              accessToken: tok.access_token,
-              shopId,
-              query: { order_sn_list: missingSn.slice(0, 50).join(','), response_optional_fields: 'package_list' },
-            });
-          }
-        }
-        for (const od of (det.response?.order_list || [])) {
-          const pkgNo = od.package_list?.[0]?.package_number || '';
-          if (od.order_sn && pkgNo) pkgMap.set(od.order_sn, pkgNo);
-        }
-      }
-
-      for (const o of rawOrders.slice(0, 50)) {
-        const orderSn = String(o.order_sn || o.orderSn || '').trim();
-        if (!orderSn) continue;
-        let trackingNo = String(o.tracking_number || o.trackingNumber || '').trim();
-        const pkgNo = String(o.package_number || o.packageNumber || pkgMap.get(orderSn) || '').trim();
-        if (!trackingNo) {
-          const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+          query: { order_sn_list: missingPkgSns.slice(0, 50).join(','), response_optional_fields: 'package_list' },
+        }).catch(() => null);
+        if (await ensureFreshToken(det)) {
+          det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
             method: 'GET',
             accessToken: tok.access_token,
             shopId,
-            query: { order_sn: orderSn, ...(pkgNo ? { package_number: pkgNo } : {}) },
+            query: { order_sn_list: missingPkgSns.slice(0, 50).join(','), response_optional_fields: 'package_list' },
           }).catch(() => null);
-          trackingNo = String(trRes?.response?.tracking_number || '').trim();
         }
-        orderList.push({
-          order_sn: orderSn,
-          ...(pkgNo ? { package_number: pkgNo } : {}),
-          ...(trackingNo ? { tracking_number: trackingNo } : {}),
-        });
+        const pkgMap = new Map();
+        for (const od of (det?.response?.order_list || [])) {
+          const pkgNo = String(od.package_list?.[0]?.package_number || '').trim();
+          if (od.order_sn && pkgNo) pkgMap.set(od.order_sn, pkgNo);
+        }
+        for (const o of rawOrders) {
+          if (!o.package_number && pkgMap.has(o.order_sn)) o.package_number = pkgMap.get(o.order_sn);
+        }
       }
 
-      const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
-      const baseOrderRefs = orderList.map((o) => ({
+      // Fetch missing tracking_number in PARALLEL (capped at 15 to stay under Cloudflare's 50-subrequest limit)
+      const missingTrackingOrders = rawOrders.filter((o) => !o.tracking_number).slice(0, 15);
+      if (missingTrackingOrders.length > 0) {
+        const concurrency = 6;
+        for (let i = 0; i < missingTrackingOrders.length; i += concurrency) {
+          const slice = missingTrackingOrders.slice(i, i + concurrency);
+          await Promise.all(slice.map(async (o) => {
+            const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+              method: 'GET',
+              accessToken: tok.access_token,
+              shopId,
+              query: { order_sn: o.order_sn, ...(o.package_number ? { package_number: o.package_number } : {}) },
+            }).catch(() => null);
+            const tn = String(trRes?.response?.tracking_number || '').trim();
+            if (tn) o.tracking_number = tn;
+          }));
+        }
+      }
+
+      const orderList = rawOrders.map((o) => ({
         order_sn: o.order_sn,
         ...(o.package_number ? { package_number: o.package_number } : {}),
+        ...(o.tracking_number ? { tracking_number: o.tracking_number } : {}),
       }));
+      const baseRefBySn = new Map();
+      const baseOrderRefs = orderList.map((o) => {
+        const ref = {
+          order_sn: o.order_sn,
+          ...(o.package_number ? { package_number: o.package_number } : {}),
+        };
+        baseRefBySn.set(o.order_sn, ref);
+        return ref;
+      });
+      const orderObjBySn = new Map(orderList.map((o) => [o.order_sn, o]));
 
-      // Query Shopee for allowed/suggested shipping document types for these packages
-      const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
-        method: 'POST',
-        accessToken: tok.access_token,
-        shopId,
-        body: { order_list: baseOrderRefs },
-      }).catch(() => null);
-      const paramList = paramRes?.response?.result_list || [];
-      const selectableTypes = Array.isArray(paramList[0]?.selectable_shipping_document_type)
-        ? paramList[0].selectable_shipping_document_type
-        : [];
-      const suggestedType = String(paramList[0]?.suggest_shipping_document_type || '').trim();
+      const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+      const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
+      const exposeHeaders = 'X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns';
 
-      const candidateTypes = [];
-      if (selectableTypes.length > 0) {
-        if (selectableTypes.includes(requestedDocType)) candidateTypes.push(requestedDocType);
-        if (suggestedType && selectableTypes.includes(suggestedType) && !candidateTypes.includes(suggestedType)) {
-          candidateTypes.push(suggestedType);
-        }
-        for (const t of selectableTypes) {
-          if (!candidateTypes.includes(t)) candidateTypes.push(t);
-        }
-      } else {
-        candidateTypes.push(requestedDocType);
-        if (requestedDocType !== 'NORMAL_AIR_WAYBILL') candidateTypes.push('NORMAL_AIR_WAYBILL');
-        if (requestedDocType !== 'THERMAL_AIR_WAYBILL') candidateTypes.push('THERMAL_AIR_WAYBILL');
-      }
+      const buildPdfResponse = (buffer, docType, includedSns, missingSns, failedSns) => {
+        const cleanInc = Array.from(new Set(includedSns.filter(Boolean)));
+        const cleanMiss = Array.from(new Set([...missingSns, ...overflowSns].filter((sn) => sn && !cleanInc.includes(sn))));
+        const cleanFail = Array.from(new Set(failedSns.filter((sn) => sn && !cleanInc.includes(sn))));
+        return new Response(buffer, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `inline; filename="resi-shopee-${cleanInc[0] || 'label'}.pdf"`,
+            'X-Shopee-Doc-Type': docType,
+            'X-Shopee-Included-Count': String(cleanInc.length),
+            'X-Shopee-Included-Sns': cleanInc.join(','),
+            'X-Shopee-Missing-Sns': cleanMiss.join(','),
+            'X-Shopee-Failed-Sns': cleanFail.join(','),
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+            'Access-Control-Expose-Headers': exposeHeaders,
+          },
+        });
+      };
 
-      async function fetchPdfForDocType(docType) {
-        const createOrderList = orderList.map((o) => ({
-          ...o,
-          shipping_document_type: docType,
-        }));
-        const createRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+      const fetchPdfForDocType = async (docType, allowCreate = true) => {
+        // FAST-PATH: check if documents are ALREADY READY on Shopee before calling create_shipping_document
+        let firstCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
           method: 'POST',
           accessToken: tok.access_token,
           shopId,
-          body: { shipping_document_type: docType, order_list: createOrderList },
-        });
-
-        const failItem = (createRes.response?.result_list || []).find((r) => r.fail_error);
-        if (createRes.error || (failItem && !/exist|created|ready/i.test(String(failItem.fail_error || '')))) {
-          return {
-            ok: false,
-            step: 'create_shipping_document',
-            error: createRes.error || failItem?.fail_error,
-            message: createRes.message || failItem?.fail_message || 'Gagal membuat dokumen pengiriman Shopee.',
-            shopee_response: createRes,
-          };
-        }
-
-        // Poll until Shopee marks shipping document READY
-        let lastResult = null;
-        let isReady = false;
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const resCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
+          body: { shipping_document_type: docType, order_list: baseOrderRefs },
+        }).catch(() => null);
+        if (await ensureFreshToken(firstCheck)) {
+          firstCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
             method: 'POST',
             accessToken: tok.access_token,
             shopId,
             body: { shipping_document_type: docType, order_list: baseOrderRefs },
           }).catch(() => null);
-          lastResult = resCheck;
-          const results = resCheck?.response?.result_list || [];
-          if (results.length > 0 && results.every((r) => r.status === 'READY')) {
-            isReady = true;
-            break;
-          }
-          if (results.length > 0 && results.every((r) => r.status === 'FAILED')) {
-            return {
-              ok: false,
-              step: 'get_shipping_document_result',
-              error: results[0].fail_error || 'document_failed',
-              message: results[0].fail_message || 'Dokumen resi gagal dibuat oleh Shopee.',
-            };
-          }
-          await new Promise((r) => setTimeout(r, 550));
         }
 
-        // If partial READY (e.g. batch), filter ready refs; otherwise still attempt download once
-        const readyRefs = (lastResult?.response?.result_list || [])
-          .filter((r) => r.status === 'READY')
-          .map((r) => ({
-            order_sn: r.order_sn,
-            ...(r.package_number ? { package_number: r.package_number } : {}),
-          }));
-        const downloadRefs = readyRefs.length > 0 ? readyRefs : baseOrderRefs;
+        const statusBySn = new Map();
+        const readyRefsMap = new Map();
+        const failedSnSet = new Set();
+        let lastErrObj = null;
 
-        if (!isReady && readyRefs.length === 0) {
-          const firstRes = lastResult?.response?.result_list?.[0];
-          if (firstRes?.status && firstRes.status !== 'PROCESSING') {
-            return {
-              ok: false,
-              step: 'get_shipping_document_result',
-              error: firstRes.fail_error || `status_${firstRes.status}`,
-              message: firstRes.fail_message || `Status dokumen Shopee: ${firstRes.status}`,
-            };
+        const recordResults = (results) => {
+          for (const r of (results || [])) {
+            const sn = String(r?.order_sn || '').trim();
+            if (!sn) continue;
+            const st = String(r?.status || '').toUpperCase();
+            statusBySn.set(sn, st);
+            if (st === 'READY') {
+              readyRefsMap.set(sn, {
+                order_sn: sn,
+                ...(r.package_number || baseRefBySn.get(sn)?.package_number ? { package_number: r.package_number || baseRefBySn.get(sn).package_number } : {}),
+              });
+              failedSnSet.delete(sn);
+            } else if (st === 'FAILED') {
+              failedSnSet.add(sn);
+              if (!lastErrObj) {
+                lastErrObj = { error: r.fail_error || 'document_failed', message: r.fail_message || 'Dokumen resi gagal dibuat oleh Shopee.' };
+              }
+            }
           }
+        };
+
+        recordResults(firstCheck?.response?.result_list);
+
+        // If every single order is already READY, skip create_shipping_document & jump straight to download!
+        const allInitiallyReady = baseOrderRefs.length > 0 && readyRefsMap.size === baseOrderRefs.length;
+        if (!allInitiallyReady && allowCreate) {
+          // Only create documents for orders NOT already READY and NOT already PROCESSING
+          const needCreate = baseOrderRefs
+            .filter((ref) => {
+              const st = statusBySn.get(ref.order_sn) || '';
+              return st !== 'READY' && st !== 'PROCESSING';
+            })
+            .map((ref) => ({
+              ...(orderObjBySn.get(ref.order_sn) || ref),
+              shipping_document_type: docType,
+            }));
+
+          if (needCreate.length > 0) {
+            const createRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+              method: 'POST',
+              accessToken: tok.access_token,
+              shopId,
+              body: { shipping_document_type: docType, order_list: needCreate },
+            }).catch(() => null);
+
+            if (createRes?.error && !/exist|created|ready/i.test(String(createRes.error))) {
+              lastErrObj = { error: createRes.error, message: createRes.message || 'Gagal membuat dokumen pengiriman Shopee.' };
+              // Only treat as hard failure if nothing else is ready or processing
+              const hasActiveOrReady = readyRefsMap.size > 0 || Array.from(statusBySn.values()).some((st) => st === 'PROCESSING');
+              if (!hasActiveOrReady) {
+                return { ok: false, step: 'create_shipping_document', ...lastErrObj };
+              }
+            } else {
+              for (const r of (createRes?.response?.result_list || [])) {
+                const sn = String(r?.order_sn || '').trim();
+                if (!sn) continue;
+                if (r.fail_error && !/exist|created|ready/i.test(String(r.fail_error))) {
+                  failedSnSet.add(sn);
+                  if (!lastErrObj) {
+                    lastErrObj = { error: r.fail_error, message: r.fail_message || 'Sebagian dokumen gagal dibuat.' };
+                  }
+                } else {
+                  failedSnSet.delete(sn);
+                  if (statusBySn.get(sn) !== 'READY') statusBySn.set(sn, 'PROCESSING');
+                }
+              }
+            }
+          }
+        }
+
+        // Poll until ALL non-failed orders are READY (adaptive backoff up to ~13s total; stops immediately once complete)
+        if (readyRefsMap.size < baseOrderRefs.length) {
+          const delays = [300, 400, 500, 650, 800, 950, 1050, 1150, 1200, 1200, 1200, 1200, 1200];
+          for (let attempt = 0; attempt < delays.length; attempt++) {
+            const pendingRefs = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
+            if (pendingRefs.length === 0) break;
+            await new Promise((r) => setTimeout(r, delays[attempt]));
+            const resCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
+              method: 'POST',
+              accessToken: tok.access_token,
+              shopId,
+              body: { shipping_document_type: docType, order_list: pendingRefs },
+            }).catch(() => null);
+            const results = resCheck?.response?.result_list || [];
+            if (results.length > 0) recordResults(results);
+            const stillPending = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
+            if (stillPending.length === 0) break;
+          }
+        }
+
+        const readyRefs = Array.from(readyRefsMap.values());
+        if (readyRefs.length === 0) {
+          const stillProcessing = baseOrderRefs.filter((ref) => !failedSnSet.has(ref.order_sn)).map((ref) => ref.order_sn);
+          return {
+            ok: false,
+            retryable: stillProcessing.length > 0,
+            step: 'get_shipping_document_result',
+            error: lastErrObj?.error || (stillProcessing.length > 0 ? 'still_processing' : 'document_failed'),
+            message: lastErrObj?.message || (stillProcessing.length > 0 ? 'Shopee masih memproses dokumen resi. Silakan coba lagi.' : 'Dokumen resi gagal dibuat oleh Shopee.'),
+            missing_sns: stillProcessing,
+            failed_sns: Array.from(failedSnSet),
+          };
         }
 
         const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
           method: 'POST',
           accessToken: tok.access_token,
           shopId,
-          body: { shipping_document_type: docType, order_list: downloadRefs },
+          body: { shipping_document_type: docType, order_list: readyRefs },
         });
 
         const headStr = new TextDecoder().decode(dl.buffer.slice(0, 8));
         if (dl.contentType.includes('pdf') || headStr.startsWith('%PDF')) {
-          return { ok: true, docType, buffer: dl.buffer };
+          const includedSns = readyRefs.map((r) => r.order_sn);
+          const missingSns = baseOrderRefs
+            .filter((r) => !readyRefsMap.has(r.order_sn))
+            .map((r) => r.order_sn);
+          return {
+            ok: true,
+            docType,
+            buffer: dl.buffer,
+            includedSns,
+            missingSns,
+            failedSns: Array.from(failedSnSet),
+          };
         }
 
         const dlText = new TextDecoder().decode(dl.buffer);
         const dlJson = safeJsonParse(dlText, null);
         return {
           ok: false,
+          retryable: true,
           step: 'download_shipping_document',
           error: dlJson?.error || `http_${dl.resp.status}`,
           message: dlJson?.message || dlText.slice(0, 200) || 'Shopee belum mengembalikan file PDF resi.',
+          missing_sns: readyRefs.map((r) => r.order_sn),
         };
+      };
+
+      // Primary attempt with requested docType (no extra get_shipping_document_parameter round-trip!)
+      const primary = await fetchPdfForDocType(requestedDocType, true);
+      if (primary.ok) {
+        return buildPdfResponse(primary.buffer, primary.docType, primary.includedSns, primary.missingSns, primary.failedSns);
       }
 
-      let lastErr = null;
-      for (const dt of candidateTypes) {
-        const res = await fetchPdfForDocType(dt);
-        if (res.ok) {
-          return new Response(res.buffer, {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/pdf',
-              'Content-Disposition': `inline; filename="resi-shopee-${orderList[0]?.order_sn || 'label'}.pdf"`,
-              'X-Shopee-Doc-Type': res.docType,
-              'Access-Control-Allow-Origin': '*',
-              'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-              'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-            },
-          });
+      // Only query get_shipping_document_parameter & fallback docType if primary returned ZERO PDFs and isn't merely still processing
+      if (!primary.retryable) {
+        const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
+          method: 'POST',
+          accessToken: tok.access_token,
+          shopId,
+          body: { order_list: baseOrderRefs },
+        }).catch(() => null);
+        const paramList = paramRes?.response?.result_list || [];
+        const selectable = Array.isArray(paramList[0]?.selectable_shipping_document_type)
+          ? paramList[0].selectable_shipping_document_type
+          : [];
+        const suggested = String(paramList[0]?.suggest_shipping_document_type || '').trim();
+        const altType = (suggested && suggested !== requestedDocType)
+          ? suggested
+          : (selectable.find((t) => t !== requestedDocType) || fallbackDocType);
+
+        if (altType && altType !== requestedDocType) {
+          const fallback = await fetchPdfForDocType(altType, true);
+          if (fallback.ok) {
+            return buildPdfResponse(fallback.buffer, fallback.docType, fallback.includedSns, fallback.missingSns, fallback.failedSns);
+          }
+          return jsonResponse(fallback, 400);
         }
-        lastErr = res;
       }
 
-      return jsonResponse(lastErr || {
-        ok: false,
-        step: 'download_shipping_document',
-        error: 'no_pdf',
-        message: 'Shopee belum mengembalikan file PDF resi.',
-      }, 400);
+      return jsonResponse(primary, primary.retryable ? 409 : 400);
     }
 
     // 4c. Arrange Shopee Shipment (Pack -> ship_order)

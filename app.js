@@ -2804,6 +2804,86 @@ function generateInvoiceOrReceiptPdfBlob(list, mode) {
   return pdf.output('blob');
 }
 
+let __pdfLibPromise = null;
+function ensurePdfLibLoaded() {
+  if (window.PDFLib?.PDFDocument) return Promise.resolve(window.PDFLib);
+  if (__pdfLibPromise) return __pdfLibPromise;
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => (window.PDFLib?.PDFDocument ? resolve(window.PDFLib) : reject(new Error('PDFLib not available')));
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+  __pdfLibPromise = loadScript('/vendor/pdf-lib/pdf-lib.min.js')
+    .catch(() => loadScript('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'))
+    .catch((err) => {
+      __pdfLibPromise = null;
+      throw err;
+    });
+  return __pdfLibPromise;
+}
+
+async function mergePdfBlobs(blobs) {
+  if (!blobs.length) throw new Error('Tidak ada file PDF untuk digabungkan.');
+  if (blobs.length === 1) return blobs[0];
+  const { PDFDocument } = await ensurePdfLibLoaded();
+  const merged = await PDFDocument.create();
+  for (const blob of blobs) {
+    const bytes = await blob.arrayBuffer();
+    const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const indices = srcDoc.getPageIndices();
+    const copied = await merged.copyPages(srcDoc, indices);
+    copied.forEach((p) => merged.addPage(p));
+  }
+  const mergedBytes = await merged.save();
+  return new Blob([mergedBytes], { type: 'application/pdf' });
+}
+
+async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
+  const resp = await fetch(`${cfBase}/api/shopee/shipping-document`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      shopId,
+      documentType: docType,
+      orderList: chunkOrders.map(o => ({
+        order_sn: o.orderSn,
+        package_number: o.packageNumber || '',
+        tracking_number: o.trackingNumber || ''
+      }))
+    })
+  });
+  const ct = (resp.headers.get('content-type') || '').toLowerCase();
+  if (resp.ok && ct.includes('pdf')) {
+    const blob = await resp.blob();
+    const includedHeader = (resp.headers.get('X-Shopee-Included-Sns') || '').trim();
+    const missingHeader = (resp.headers.get('X-Shopee-Missing-Sns') || '').trim();
+    const failedHeader = (resp.headers.get('X-Shopee-Failed-Sns') || '').trim();
+    const includedSns = includedHeader
+      ? includedHeader.split(',').map(s => s.trim()).filter(Boolean)
+      : chunkOrders.map(o => o.orderSn);
+    const missingSns = missingHeader
+      ? missingHeader.split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    const failedSns = failedHeader
+      ? failedHeader.split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    return { ok: true, blob, includedSns, missingSns, failedSns };
+  }
+  const errData = await safeJson(resp);
+  return {
+    ok: false,
+    retryable: resp.status === 409 || Boolean(errData?.retryable),
+    error: errData?.message || errData?.error || `HTTP ${resp.status}`,
+    missingSns: Array.isArray(errData?.missing_sns) && errData.missing_sns.length
+      ? errData.missing_sns
+      : chunkOrders.map(o => o.orderSn),
+    failedSns: Array.isArray(errData?.failed_sns) ? errData.failed_sns : []
+  };
+}
+
 async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   const cfBase = getEffectiveWorkerUrl();
   if (!cfBase) {
@@ -2815,44 +2895,114 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   const byShop = new Map();
   for (const ord of shopeeOrders) {
     const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || fallbackShopId).trim();
+    if (!sid) continue;
     if (!byShop.has(sid)) byShop.set(sid, []);
     byShop.get(sid).push(ord);
   }
-
-  const [firstShopId, shopOrders] = Array.from(byShop.entries())[0];
-  if (!firstShopId) {
+  if (byShop.size === 0) {
     showToast('Shop ID tidak ditemukan. Hubungkan toko Shopee di Setting > Integrasi.');
     return null;
   }
-  if (byShop.size > 1) {
-    showToast(`Menampilkan PDF resi resmi untuk toko #${firstShopId} (${shopOrders.length} paket).`);
-  }
 
   const docType = state.automation?.printPaperSize === 'A4' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
-  showToast('Mengambil resi resmi PDF dari Shopee...');
-  const resp = await fetch(`${cfBase}/api/shopee/shipping-document`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      shopId: firstShopId,
-      documentType: docType,
-      orderList: shopOrders.map(o => ({
-        order_sn: o.orderSn,
-        package_number: o.packageNumber || '',
-        tracking_number: o.trackingNumber || ''
-      }))
-    })
-  });
-
-  const ct = (resp.headers.get('content-type') || '').toLowerCase();
-  if (resp.ok && ct.includes('pdf')) {
-    const blob = await resp.blob();
-    return { blob, shopOrders, firstShopId };
+  const CHUNK_SIZE = 20;
+  const tasks = [];
+  for (const [shopId, orders] of byShop.entries()) {
+    for (let i = 0; i < orders.length; i += CHUNK_SIZE) {
+      tasks.push({ shopId, orders: orders.slice(i, i + CHUNK_SIZE) });
+    }
   }
 
-  const errData = await safeJson(resp);
-  const msg = errData.message || errData.error || `HTTP ${resp.status}`;
-  throw new Error(msg);
+  const totalCount = shopeeOrders.length;
+  showToast(`Mengambil ${totalCount} resi resmi PDF dari Shopee...`);
+
+  const orderBySn = new Map(shopeeOrders.map(o => [o.orderSn, o]));
+  const blobs = [];
+  const includedSet = new Set();
+  const retryTasks = [];
+  let lastErrorMsg = '';
+  let doneOrders = 0;
+
+  // Run chunks in parallel (max 3 concurrent) for speed while staying safe on Worker limits
+  const MAX_CONCURRENCY = 3;
+  for (let i = 0; i < tasks.length; i += MAX_CONCURRENCY) {
+    const batch = tasks.slice(i, i + MAX_CONCURRENCY);
+    const results = await Promise.all(batch.map(async (t) => {
+      try {
+        const res = await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, docType);
+        return { task: t, res };
+      } catch (err) {
+        return { task: t, res: { ok: false, retryable: true, error: err?.message || 'Koneksi gagal', missingSns: t.orders.map(o => o.orderSn), failedSns: [] } };
+      }
+    }));
+
+    for (const { task, res } of results) {
+      if (res.ok) {
+        blobs.push(res.blob);
+        for (const sn of res.includedSns) includedSet.add(sn);
+        doneOrders += res.includedSns.length;
+        const failedSet = new Set(res.failedSns || []);
+        const missingOrders = (res.missingSns || [])
+          .filter(sn => !includedSet.has(sn) && !failedSet.has(sn))
+          .map(sn => orderBySn.get(sn))
+          .filter(Boolean);
+        if (missingOrders.length > 0) {
+          retryTasks.push({ shopId: task.shopId, orders: missingOrders });
+        }
+      } else {
+        lastErrorMsg = res.error || lastErrorMsg;
+        if (res.retryable) {
+          const retryOrders = (res.missingSns || []).map(sn => orderBySn.get(sn)).filter(Boolean);
+          if (retryOrders.length > 0) {
+            retryTasks.push({ shopId: task.shopId, orders: retryOrders });
+          }
+        }
+      }
+    }
+    if (tasks.length > 1 && doneOrders > 0 && doneOrders < totalCount) {
+      showToast(`Mengambil resi Shopee (${doneOrders}/${totalCount})...`);
+    }
+  }
+
+  // One automatic retry pass for any labels Shopee was still processing
+  if (retryTasks.length > 0) {
+    const retryTotal = retryTasks.reduce((acc, t) => acc + t.orders.length, 0);
+    showToast(`Mengambil ${retryTotal} resi tersisa dari Shopee...`);
+    await new Promise(r => setTimeout(r, 600));
+    const retryResults = await Promise.all(retryTasks.map(async (t) => {
+      try {
+        const res = await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, docType);
+        return res;
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Koneksi gagal' };
+      }
+    }));
+    for (const res of retryResults) {
+      if (res.ok) {
+        blobs.push(res.blob);
+        for (const sn of res.includedSns) includedSet.add(sn);
+      } else if (res.error) {
+        lastErrorMsg = res.error;
+      }
+    }
+  }
+
+  if (blobs.length === 0) {
+    throw new Error(lastErrorMsg || 'Shopee belum mengembalikan file PDF resi.');
+  }
+
+  const mergedBlob = blobs.length === 1 ? blobs[0] : await mergePdfBlobs(blobs);
+  const printedOrders = shopeeOrders.filter(o => includedSet.has(o.orderSn));
+  const missingCount = Math.max(0, shopeeOrders.length - printedOrders.length);
+  if (missingCount > 0) {
+    showToast(`${printedOrders.length}/${shopeeOrders.length} resi siap dicetak (${missingCount} belum siap/gagal di Shopee).`, 5000);
+  }
+  return {
+    blob: mergedBlob,
+    shopOrders: printedOrders.length > 0 ? printedOrders : shopeeOrders,
+    firstShopId: Array.from(byShop.keys())[0],
+    missingCount
+  };
 }
 
 function showPrintConfirmModal(targetOrders, flagsToMark, docLabel, openedDocs) {
@@ -3459,7 +3609,7 @@ async function syncFromCloudflareWorker(silent = false) {
       .slice(0, 1000)
       .map(o => o.orderSn);
 
-    const reconcileKey = `nextseller_reconcile_v4_${uid}`;
+    const reconcileKey = `nextseller_reconcile_v5_${uid}`;
     const needsReconcile = !localStorage.getItem(reconcileKey);
     const isInitialEmpty = state.orders.length === 0;
     const savedLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
@@ -3756,6 +3906,32 @@ async function syncFromCloudflareWorker(silent = false) {
         }
       }
     }
+    // Reconcile local shopee_* orders strictly with Worker's canonical list on full sync
+    // so laptop & mobile always show identical counts with zero extra Firestore reads/writes.
+    let prunedCount = 0;
+    if (forceFullSync && !data.incremental && !hasFatalSyncErr && !workerNeedsRedeploy && mappedList.length > 0) {
+      const canonicalSns = new Set(mappedList.map(m => m.orderSn).filter(Boolean));
+      const canonicalIds = new Set(mappedList.map(m => m.id).filter(Boolean));
+      const syncedShopSet = new Set(connectedShops.map(String).filter(Boolean));
+      const kept = [];
+      for (const ord of state.orders) {
+        const isShopeeOrd = String(ord?.id || '').startsWith('shopee_');
+        if (!isShopeeOrd) {
+          kept.push(ord);
+          continue;
+        }
+        const ordShop = String(ord.shopId || '').trim();
+        const inSyncedScope = syncedShopSet.size === 0 || !ordShop || syncedShopSet.has(ordShop);
+        if (!inSyncedScope || canonicalSns.has(ord.orderSn) || canonicalIds.has(ord.id)) {
+          kept.push(ord);
+        } else {
+          prunedCount++;
+        }
+      }
+      if (prunedCount > 0) {
+        state.orders = kept;
+      }
+    }
     const storesAdded = ensureStoresFromOrders();
     const namesApplied = applyResolvedStoreNamesToOrders();
     const placeholderShopPresent = (state.authorizedStores || []).some(s => isPlaceholderShopName(s.shop_name, s.shop_id));
@@ -3764,7 +3940,7 @@ async function syncFromCloudflareWorker(silent = false) {
       fetchConnectedShops(true, true);
     }
 
-    if (addedCount > 0 || updatedCount > 0 || productsUpdated || storesAdded || namesApplied || state.orders.length !== beforeLen) {
+    if (addedCount > 0 || updatedCount > 0 || prunedCount > 0 || productsUpdated || storesAdded || namesApplied || state.orders.length !== beforeLen) {
       state.orders.sort((a, b) => Number(b.createdTs || 0) - Number(a.createdTs || 0));
       saveLocalState();
       renderAll();

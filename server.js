@@ -15,6 +15,7 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '2mb' }));
 app.use('/vendor/jspdf', express.static(path.join(__dirname, 'node_modules/jspdf/dist')));
+app.use('/vendor/pdf-lib', express.static(path.join(__dirname, 'node_modules/pdf-lib/dist')));
 function isMobileUserAgent(ua = '') {
   return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(String(ua || ''));
 }
