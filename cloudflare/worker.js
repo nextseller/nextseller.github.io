@@ -329,10 +329,12 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
 async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {}) {
   if (!env.LABELS_R2 || !accessToken) return { ok: false, skipped: true, reason: 'r2_or_token_missing' };
   const cleanShop = String(shopId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || '0';
-  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 6)));
+  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 5)));
   const maxInspect = Math.max(maxDownloads, Math.min(30, Number(options.maxInspect || 20)));
+  const maxTrackingFetch = Math.max(0, Math.min(10, Number(options.maxTrackingFetch ?? 6)));
   const envTag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
   const shopPrefix = `labels/${envTag}/${cleanShop}/`;
+  const cursorKey = `r2_cron_cursor:${envTag}:${cleanShop}`;
   const nowSec = Math.floor(Date.now() / 1000);
 
   const summary = {
@@ -341,7 +343,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     totalProcessed: 0,
     alreadyCached: 0,
     uncached: 0,
+    cursorStart: 0,
+    nextCursor: 0,
     inspected: 0,
+    withPkg: 0,
+    withTracking: 0,
     readyNow: 0,
     saved: 0,
     created: 0,
@@ -350,12 +356,31 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     savedSns: [],
   };
 
-  // 1. Single R2.list() for the entire shop
+  const errSeen = new Set();
+  const addSampleErr = (msg) => {
+    const clean = String(msg || '').trim().slice(0, 140);
+    if (!clean || errSeen.has(clean) || summary.errors.length >= 6) return;
+    errSeen.add(clean);
+    summary.errors.push(clean);
+  };
+
+  // 1. Read R2 list + KV orders_cache + rotating cursor in parallel
+  const [rawCache, rawCursor] = await Promise.all([
+    env.SHOPEE_KV ? env.SHOPEE_KV.get(getOrdersCacheKey(env, cleanShop)).catch(() => null) : Promise.resolve(null),
+    env.SHOPEE_KV ? env.SHOPEE_KV.get(cursorKey).catch(() => null) : Promise.resolve(null),
+  ]);
+  const cachedOrderBySn = new Map();
+  const cacheObj = safeJsonParse(rawCache, null);
+  for (const co of (Array.isArray(cacheObj?.orders) ? cacheObj.orders : [])) {
+    if (co?.order_sn) cachedOrderBySn.set(String(co.order_sn), co);
+  }
+  const cursorOffset = Math.max(0, Number.parseInt(String(rawCursor || '0'), 10) || 0);
+
   const cachedKeysBySn = new Map();
   let r2Cursor = undefined;
   for (let p = 0; p < 3; p++) {
     const listed = await env.LABELS_R2.list({ prefix: shopPrefix, limit: 1000, cursor: r2Cursor }).catch((e) => {
-      summary.errors.push(`r2_list:${e?.message || 'err'}`);
+      addSampleErr(`r2_list:${e?.message || 'err'}`);
       return null;
     });
     if (!listed) break;
@@ -388,11 +413,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       shopId: cleanShop,
       query,
     }).catch((e) => {
-      summary.errors.push(`proc_list:${e?.message || 'err'}`);
+      addSampleErr(`proc_list:${e?.message || 'err'}`);
       return null;
     });
     if (procRes?.error) {
-      summary.errors.push(`proc_list:${procRes.error}:${procRes.message || ''}`);
+      addSampleErr(`proc_list:${procRes.error}:${procRes.message || ''}`);
       break;
     }
     for (const item of (procRes?.response?.order_list || [])) {
@@ -408,37 +433,92 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   summary.alreadyCached = procSns.length - uncachedSns.length;
   summary.uncached = uncachedSns.length;
 
-  // 3. Batch inspect -> create missing -> download READY PDFs
+  // 3. Rotating slice so failing orders NEVER block the remaining queue!
   if (uncachedSns.length > 0) {
-    const batchSns = uncachedSns.slice(0, maxInspect);
+    const startIdx = cursorOffset % uncachedSns.length;
+    const batchSns = [];
+    const batchCount = Math.min(maxInspect, uncachedSns.length);
+    for (let i = 0; i < batchCount; i++) {
+      batchSns.push(uncachedSns[(startIdx + i) % uncachedSns.length]);
+    }
+    const nextCursor = (startIdx + batchCount) % uncachedSns.length;
+    summary.cursorStart = startIdx;
+    summary.nextCursor = nextCursor;
     summary.inspected = batchSns.length;
 
-    // 3a. Single get_order_detail batch for package_number
+    if (env.SHOPEE_KV) {
+      await env.SHOPEE_KV.put(cursorKey, String(nextCursor)).catch(() => null);
+    }
+
+    // 3a. Fill package_number & tracking_number from KV orders_cache first (0 API calls)
     const pkgBySn = new Map();
-    const detRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
-      method: 'GET',
-      accessToken,
-      shopId: cleanShop,
-      query: { order_sn_list: batchSns.join(','), response_optional_fields: 'package_list' },
-    }).catch((e) => {
-      summary.errors.push(`detail:${e?.message || 'err'}`);
-      return null;
-    });
-    if (detRes?.error) {
-      summary.errors.push(`detail:${detRes.error}`);
-    } else {
-      for (const ord of (detRes?.response?.order_list || [])) {
-        const sn = String(ord?.order_sn || '').trim();
-        const pkg = String(ord?.package_list?.[0]?.package_number || '').trim();
-        if (sn && pkg) pkgBySn.set(sn, pkg);
+    const trackingBySn = new Map();
+    for (const sn of batchSns) {
+      const co = cachedOrderBySn.get(sn);
+      if (!co) continue;
+      const pkg = String(co.package_number || co.package_list?.[0]?.package_number || '').trim();
+      const tn = String(co.tracking_number || '').trim();
+      if (pkg) pkgBySn.set(sn, pkg);
+      if (tn) trackingBySn.set(sn, tn);
+    }
+
+    // Single get_order_detail batch for any missing package_number
+    const missingPkgSns = batchSns.filter((sn) => !pkgBySn.has(sn));
+    if (missingPkgSns.length > 0) {
+      const detRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
+        method: 'GET',
+        accessToken,
+        shopId: cleanShop,
+        query: { order_sn_list: missingPkgSns.join(','), response_optional_fields: 'package_list' },
+      }).catch((e) => {
+        addSampleErr(`detail:${e?.message || 'err'}`);
+        return null;
+      });
+      if (detRes?.error) {
+        addSampleErr(`detail:${detRes.error}`);
+      } else {
+        for (const ord of (detRes?.response?.order_list || [])) {
+          const sn = String(ord?.order_sn || '').trim();
+          const pkg = String(ord?.package_list?.[0]?.package_number || '').trim();
+          if (sn && pkg) pkgBySn.set(sn, pkg);
+        }
       }
     }
 
+    // Fetch missing tracking_number in parallel (capped to stay under 50 subrequests)
+    const missingTnSns = batchSns.filter((sn) => !trackingBySn.has(sn)).slice(0, maxTrackingFetch);
+    if (missingTnSns.length > 0) {
+      await Promise.all(missingTnSns.map(async (sn) => {
+        const q = { order_sn: sn };
+        if (pkgBySn.has(sn)) q.package_number = pkgBySn.get(sn);
+        const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
+          method: 'GET',
+          accessToken,
+          shopId: cleanShop,
+          query: q,
+        }).catch(() => null);
+        const tn = String(trRes?.response?.tracking_number || '').trim();
+        if (tn) trackingBySn.set(sn, tn);
+      }));
+    }
+
+    summary.withPkg = pkgBySn.size;
+    summary.withTracking = trackingBySn.size;
+
     const orderRefs = batchSns.map((sn) => (pkgBySn.has(sn) ? { order_sn: sn, package_number: pkgBySn.get(sn) } : { order_sn: sn }));
     const refBySn = new Map(orderRefs.map((r) => [r.order_sn, r]));
+    const createRefBySn = new Map(batchSns.map((sn) => [
+      sn,
+      {
+        order_sn: sn,
+        ...(pkgBySn.has(sn) ? { package_number: pkgBySn.get(sn) } : {}),
+        ...(trackingBySn.has(sn) ? { tracking_number: trackingBySn.get(sn) } : {}),
+      },
+    ]));
 
-    // 3b. Two batch status calls: THERMAL + NORMAL
+    // 3b. Two batch status calls: THERMAL + NORMAL (still parses result_list on common.batch_api_all_failed!)
     const checkBatch = async (dt) => {
+      const tag = dt === 'NORMAL_AIR_WAYBILL' ? 'resN' : 'resT';
       const res = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
         method: 'POST',
         accessToken,
@@ -446,12 +526,17 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
         body: { shipping_document_type: dt, order_list: orderRefs },
       }).catch(() => null);
       const map = new Map();
-      if (res?.error) {
-        summary.errors.push(`result_${dt}:${res.error}`);
-        return map;
+      const list = Array.isArray(res?.response?.result_list) ? res.response.result_list : [];
+      for (const r of list) {
+        const sn = String(r?.order_sn || '').trim();
+        if (!sn) continue;
+        const st = String(r.status || '').toUpperCase();
+        const errTxt = [r.fail_error, r.fail_message].filter(Boolean).join(': ');
+        map.set(sn, st || (errTxt ? 'FAILED' : ''));
+        if (errTxt) addSampleErr(`${tag}_${errTxt}`);
       }
-      for (const r of (res?.response?.result_list || [])) {
-        if (r?.order_sn) map.set(String(r.order_sn), String(r.status || '').toUpperCase());
+      if (res?.error && list.length === 0) {
+        addSampleErr(`${tag}:${res.error}${res.message ? `:${res.message}` : ''}`);
       }
       return map;
     };
@@ -481,33 +566,47 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
 
     summary.readyNow = readyQueue.length;
 
-    // 3c. Batch create documents for orders that are not READY / not PROCESSING yet
-    if (needCreateThermal.length > 0) {
+    // 3c. Batch create documents (with tracking_number!) + auto-fallback THERMAL -> NORMAL
+    const createBatch = async (dt, sns) => {
+      if (!sns.length) return { failedSns: [], created: 0 };
+      const tag = dt === 'NORMAL_AIR_WAYBILL' ? 'crN' : 'crT';
       const cRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
         method: 'POST',
         accessToken,
         shopId: cleanShop,
         body: {
-          shipping_document_type: 'THERMAL_AIR_WAYBILL',
-          order_list: needCreateThermal.map((sn) => ({ ...refBySn.get(sn), shipping_document_type: 'THERMAL_AIR_WAYBILL' })),
+          shipping_document_type: dt,
+          order_list: sns.map((sn) => ({ ...createRefBySn.get(sn), shipping_document_type: dt })),
         },
       }).catch(() => null);
-      if (cRes?.error) summary.errors.push(`create_THERMAL:${cRes.error}`);
-      else summary.created += needCreateThermal.length;
-    }
-    if (needCreateNormal.length > 0) {
-      const cRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
-        method: 'POST',
-        accessToken,
-        shopId: cleanShop,
-        body: {
-          shipping_document_type: 'NORMAL_AIR_WAYBILL',
-          order_list: needCreateNormal.map((sn) => ({ ...refBySn.get(sn), shipping_document_type: 'NORMAL_AIR_WAYBILL' })),
-        },
-      }).catch(() => null);
-      if (cRes?.error) summary.errors.push(`create_NORMAL:${cRes.error}`);
-      else summary.created += needCreateNormal.length;
-    }
+      const failedSns = [];
+      let created = 0;
+      const list = Array.isArray(cRes?.response?.result_list) ? cRes.response.result_list : [];
+      if (list.length > 0) {
+        for (const r of list) {
+          const sn = String(r?.order_sn || '').trim();
+          if (!sn) continue;
+          if (r.fail_error && !/exist|created|ready/i.test(String(r.fail_error))) {
+            failedSns.push(sn);
+            addSampleErr(`${tag}_${r.fail_error}${r.fail_message ? `:${r.fail_message}` : ''}`);
+          } else {
+            created++;
+          }
+        }
+      } else if (cRes?.error && !/exist|created|ready/i.test(String(cRes.error))) {
+        addSampleErr(`${tag}:${cRes.error}${cRes.message ? `:${cRes.message}` : ''}`);
+        return { failedSns: [...sns], created: 0 };
+      } else {
+        created = sns.length;
+      }
+      return { failedSns, created };
+    };
+
+    const tOut = await createBatch('THERMAL_AIR_WAYBILL', needCreateThermal);
+    summary.created += tOut.created;
+    const normalQueue = Array.from(new Set([...needCreateNormal, ...tOut.failedSns]));
+    const nOut = await createBatch('NORMAL_AIR_WAYBILL', normalQueue);
+    summary.created += nOut.created;
 
     // 3d. Download & save up to maxDownloads READY PDFs individually (clean per-order files!)
     for (const item of readyQueue.slice(0, maxDownloads)) {
@@ -519,7 +618,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
         body: { shipping_document_type: item.docType, order_list: [ref] },
       }).catch(() => null);
       if (!dl?.buffer) {
-        summary.errors.push(`dl_${item.sn}`);
+        addSampleErr(`dl_${item.sn}`);
         continue;
       }
       const savedOk = await storeLabelPdfInR2(env, cleanShop, item.sn, item.docType, dl.buffer).catch(() => false);
@@ -528,9 +627,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
         summary.savedSns.push(`${item.sn}:${item.docType === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'THERMAL'}`);
         cachedKeysBySn.set(item.sn, [getR2LabelKey(env, cleanShop, item.sn, item.docType)]);
       } else {
-        summary.errors.push(`r2put_${item.sn}`);
+        addSampleErr(`r2put_${item.sn}`);
       }
     }
+  } else if (env.SHOPEE_KV && cursorOffset !== 0) {
+    await env.SHOPEE_KV.put(cursorKey, '0').catch(() => null);
   }
 
   // 4. Delete cached R2 keys ONLY if they exist in R2 AND transitioned to SHIPPED / CANCELLED
@@ -561,7 +662,6 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     }
   }
 
-  if (summary.errors.length > 8) summary.errors = summary.errors.slice(0, 8);
   if (env.SHOPEE_KV) {
     await env.SHOPEE_KV.put('r2_cron_last_status', JSON.stringify(summary)).catch(() => null);
   }
