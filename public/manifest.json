@@ -3,7 +3,7 @@
   "name": "NextSeller OMS",
   "short_name": "NextSeller",
   "description": "Enterprise Omnichannel Order Management System: kelola pesanan Shopee, cetak resi, AI balas chat, dan marketing otomatis.",
-  "start_url": "/m/orders",
+  "start_url": "/m/orders/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -12,25 +12,19 @@
   "lang": "id",
   "icons": [
     {
-      "src": "/icon.svg?v=20261220f",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/pwa-192x192.png?v=20261220f",
+      "src": "/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png?v=20261220f",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png?v=20261220f",
+      "src": "/pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

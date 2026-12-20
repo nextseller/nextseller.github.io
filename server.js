@@ -477,7 +477,13 @@ app.get(['/', '/home', '/home/', '/orders', '/orders/', '/marketing', '/marketin
 const staticNoCacheOpts = {
   index: false,
   setHeaders(res, filePath) {
-    if (/\.(html|js|css)$/i.test(filePath)) {
+    if (/manifest\.json$/i.test(filePath)) {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (/sw\.js$/i.test(filePath)) {
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (/\.(html|js|css)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     }
   }

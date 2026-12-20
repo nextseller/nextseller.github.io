@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nextseller-pwa-v4';
+const CACHE_NAME = 'nextseller-pwa-v5';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg',
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   '/logo-white.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
   '/app.css',
   '/mobile.css',
@@ -48,7 +49,7 @@ self.addEventListener('fetch', (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('/m/orders')))
+      .catch(() => caches.match(req).then((cached) => cached || caches.match('/m/orders/') || caches.match('/m/orders')))
   );
 });
 
