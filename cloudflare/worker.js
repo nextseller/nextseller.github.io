@@ -165,6 +165,153 @@ function getRecurringFsKey(env, shopId) {
   return `marketing_recurring_fs:${tag}:${String(shopId).trim()}`;
 }
 
+// --- Cloudflare R2 Shipping Label Helpers (10GB free, 0 Firestore quota, 24/7 via webhook/cron) ---
+const R2_LABEL_DOC_TYPES = ['THERMAL_AIR_WAYBILL', 'NORMAL_AIR_WAYBILL'];
+const R2_LABEL_MIN_BYTES = 100;
+const R2_LABEL_MAX_BYTES = 1500000;
+
+function isValidR2OrderSn(sn) {
+  return typeof sn === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(sn.trim());
+}
+
+function normalizeR2DocType(raw) {
+  return raw === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+}
+
+function getR2LabelKey(env, shopId, orderSn, docType = 'THERMAL_AIR_WAYBILL') {
+  const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+  const cleanShop = String(shopId || '0').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || '0';
+  const cleanSn = String(orderSn || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const cleanType = normalizeR2DocType(docType);
+  return `labels/${tag}/${cleanShop}/${cleanType}/${cleanSn}.pdf`;
+}
+
+async function storeLabelPdfInR2(env, shopId, orderSn, docType, buffer) {
+  if (!env.LABELS_R2 || !isValidR2OrderSn(orderSn) || !buffer) return false;
+  const byteLength = buffer.byteLength || 0;
+  if (byteLength < R2_LABEL_MIN_BYTES || byteLength > R2_LABEL_MAX_BYTES) return false;
+  const headStr = new TextDecoder().decode(buffer.slice(0, 8));
+  if (!headStr.startsWith('%PDF')) return false;
+  const key = getR2LabelKey(env, shopId, orderSn, docType);
+  await env.LABELS_R2.put(key, buffer, {
+    httpMetadata: { contentType: 'application/pdf' },
+    customMetadata: {
+      orderSn: String(orderSn).trim(),
+      shopId: String(shopId || '').trim(),
+      docType: normalizeR2DocType(docType),
+      savedAt: new Date().toISOString(),
+    },
+  });
+  return true;
+}
+
+async function getLabelPdfFromR2(env, shopId, orderSn, docType) {
+  if (!env.LABELS_R2 || !isValidR2OrderSn(orderSn)) return null;
+  const key = getR2LabelKey(env, shopId, orderSn, docType);
+  const obj = await env.LABELS_R2.get(key).catch(() => null);
+  if (!obj) return null;
+  const buffer = await obj.arrayBuffer();
+  if (!buffer || buffer.byteLength < R2_LABEL_MIN_BYTES) return null;
+  return { buffer, docType: normalizeR2DocType(docType), byteSize: buffer.byteLength };
+}
+
+async function deleteOrderLabelsFromR2(env, shopId, orderSn) {
+  if (!env.LABELS_R2 || !isValidR2OrderSn(orderSn)) return 0;
+  let deleted = 0;
+  for (const dt of R2_LABEL_DOC_TYPES) {
+    const key = getR2LabelKey(env, shopId, orderSn, dt);
+    const meta = await env.LABELS_R2.head(key).catch(() => null);
+    if (meta) {
+      await env.LABELS_R2.delete(key).catch(() => null);
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERMAL_AIR_WAYBILL', packageNumber = '') {
+  if (!env.LABELS_R2 || !env.SHOPEE_KV || !isValidR2OrderSn(orderSn)) return { ok: false, skipped: true };
+  const cleanShop = String(shopId || '').trim();
+  const cleanSn = String(orderSn).trim();
+  if (!cleanShop) return { ok: false, error: 'missing_shop_id' };
+
+  const targetType = normalizeR2DocType(docType);
+  const targetKey = getR2LabelKey(env, cleanShop, cleanSn, targetType);
+  const existing = await env.LABELS_R2.head(targetKey).catch(() => null);
+  if (existing) return { ok: true, alreadyCached: true, docType: targetType };
+
+  const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, cleanShop)).catch(() => null);
+  let tok = safeJsonParse(rawTok, null);
+  if (!tok?.access_token) return { ok: false, error: 'token_missing' };
+
+  let pkgNo = String(packageNumber || '').trim();
+  if (!pkgNo) {
+    const det = await shopeeFetchAuth(env, cleanShop, '/api/v2/order/get_order_detail', {
+      method: 'GET',
+      query: { order_sn_list: cleanSn, response_optional_fields: 'package_list' },
+    }).catch(() => null);
+    pkgNo = String(det?.response?.order_list?.[0]?.package_list?.[0]?.package_number || '').trim();
+  }
+
+  const orderRef = pkgNo ? { order_sn: cleanSn, package_number: pkgNo } : { order_sn: cleanSn };
+  const tryDocType = async (dt) => {
+    const createBody = {
+      shipping_document_type: dt,
+      order_list: [{ ...orderRef, shipping_document_type: dt }],
+    };
+    let statusRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_result', {
+      method: 'POST',
+      body: { shipping_document_type: dt, order_list: [orderRef] },
+    }).catch(() => null);
+    let st = String(statusRes?.response?.result_list?.[0]?.status || '').toUpperCase();
+
+    if (st !== 'READY' && st !== 'PROCESSING') {
+      await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/create_shipping_document', {
+        method: 'POST',
+        body: createBody,
+      }).catch(() => null);
+      st = 'PROCESSING';
+    }
+
+    if (st !== 'READY') {
+      for (const waitMs of [400, 700, 1000, 1200]) {
+        await new Promise((r) => setTimeout(r, waitMs));
+        statusRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_result', {
+          method: 'POST',
+          body: { shipping_document_type: dt, order_list: [orderRef] },
+        }).catch(() => null);
+        st = String(statusRes?.response?.result_list?.[0]?.status || '').toUpperCase();
+        if (st === 'READY' || st === 'FAILED') break;
+      }
+    }
+
+    if (st !== 'READY') return { ok: false, status: st || 'PROCESSING' };
+
+    // Refresh token reference if needed before raw PDF download
+    const freshTokRaw = await env.SHOPEE_KV.get(getTokenKey(env, cleanShop)).catch(() => null);
+    const freshTok = safeJsonParse(freshTokRaw, tok);
+    tok = freshTok?.access_token ? freshTok : tok;
+
+    const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
+      method: 'POST',
+      accessToken: tok.access_token,
+      shopId: cleanShop,
+      body: { shipping_document_type: dt, order_list: [orderRef] },
+    }).catch(() => null);
+    if (!dl?.buffer) return { ok: false, error: 'download_failed' };
+    const saved = await storeLabelPdfInR2(env, cleanShop, cleanSn, dt, dl.buffer);
+    return saved ? { ok: true, docType: dt, byteSize: dl.buffer.byteLength } : { ok: false, error: 'invalid_pdf' };
+  };
+
+  const first = await tryDocType(targetType);
+  if (first.ok) return first;
+  if (first.status === 'FAILED') {
+    const alt = targetType === 'THERMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+    return await tryDocType(alt);
+  }
+  return first;
+}
+
 async function shopeeFetchAuth(env, shopId, apiPath, options = {}) {
   const rawTok = await env.SHOPEE_KV?.get(getTokenKey(env, shopId)).catch(() => null);
   let tok = safeJsonParse(rawTok, null);
@@ -941,10 +1088,91 @@ export default {
         defaultShippingMethod: autoCfg.defaultMethod,
         pickupDatePref: autoCfg.pickupDatePref,
         pickupTimePref: autoCfg.pickupTimePref,
+        r2Bound: Boolean(env.LABELS_R2),
         webhookUrl: `${url.origin}/api/shopee/webhook`,
         cron: '* * * * *',
         timestamp: new Date().toISOString(),
       });
+    }
+
+    // --- Cloudflare R2 Shipping Label Endpoints ---
+    if (url.pathname === '/api/r2/label-get' && request.method === 'POST') {
+      if (!env.LABELS_R2) {
+        return jsonResponse({ ok: false, bound: false, error: 'LABELS_R2 belum di-bind di Worker.' }, 404);
+      }
+      const body = await request.json().catch(() => ({}));
+      const orderSn = String(body.orderSn || body.order_sn || '').trim();
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      const docType = normalizeR2DocType(body.documentType || body.docType);
+      if (!isValidR2OrderSn(orderSn)) {
+        return jsonResponse({ ok: false, error: 'orderSn tidak valid.' }, 400);
+      }
+      if (!shopId && env.SHOPEE_KV) {
+        const shopIds = await getConnectedShopIds(env);
+        shopId = shopIds[0] || '';
+      }
+      const hit = await getLabelPdfFromR2(env, shopId, orderSn, docType);
+      if (!hit) {
+        return new Response(JSON.stringify({ ok: false, bound: true, found: false }), {
+          status: 404,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-R2-Bound': '1',
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+            'Access-Control-Expose-Headers': 'X-R2-Bound, X-Label-Source, X-Shopee-Doc-Type',
+          },
+        });
+      }
+      return new Response(hit.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `inline; filename="resi-${orderSn}.pdf"`,
+          'X-R2-Bound': '1',
+          'X-Label-Source': 'cloudflare-r2',
+          'X-Shopee-Doc-Type': hit.docType,
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+          'Access-Control-Expose-Headers': 'X-R2-Bound, X-Label-Source, X-Shopee-Doc-Type',
+        },
+      });
+    }
+
+    if (url.pathname === '/api/r2/label-status' && request.method === 'POST') {
+      if (!env.LABELS_R2) {
+        return jsonResponse({ ok: true, bound: false, cached: {} });
+      }
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shopId || body.shop_id || '').trim();
+      const docType = normalizeR2DocType(body.documentType || body.docType);
+      const rawSns = Array.isArray(body.orderSns) ? body.orderSns.slice(0, 100) : [];
+      const cached = {};
+      await Promise.all(rawSns.map(async (rawSn) => {
+        const sn = String(rawSn || '').trim();
+        if (!isValidR2OrderSn(sn)) return;
+        const meta = await env.LABELS_R2.head(getR2LabelKey(env, shopId, sn, docType)).catch(() => null);
+        if (meta) cached[sn] = true;
+      }));
+      return jsonResponse({ ok: true, bound: true, cached });
+    }
+
+    if (url.pathname === '/api/r2/label-delete' && request.method === 'POST') {
+      if (!env.LABELS_R2) {
+        return jsonResponse({ ok: true, bound: false, deleted: 0 });
+      }
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shopId || body.shop_id || '').trim();
+      const rawSns = Array.isArray(body.orderSns) ? body.orderSns.slice(0, 50) : (body.orderSn ? [body.orderSn] : []);
+      let deleted = 0;
+      await Promise.all(rawSns.map(async (rawSn) => {
+        const sn = String(rawSn || '').trim();
+        if (!isValidR2OrderSn(sn)) return;
+        deleted += await deleteOrderLabelsFromR2(env, shopId, sn);
+      }));
+      return jsonResponse({ ok: true, bound: true, deleted });
     }
 
     if (url.pathname === '/api/shopee/auto-arrange-config') {
@@ -1129,31 +1357,41 @@ export default {
         autoArrangeResult: null,
       };
 
-      // code 3 = ORDER_STATUS_UPDATE (execute ship_order immediately without blocking on tracking/KV log)
+      // code 3 = ORDER_STATUS_UPDATE (auto-pack, auto-cache PDF in R2 on PROCESSED, auto-delete on SHIPPED/CANCELLED)
       const autoCfg = await getAutoArrangeConfig(env);
-      if (
-        autoCfg.enabled &&
-        Number(payload.code) === 3 &&
-        orderSn &&
-        orderStatus === 'READY_TO_SHIP'
-      ) {
+      if (Number(payload.code) === 3 && orderSn) {
         let targetShopId = shopId;
         if (!targetShopId && env.SHOPEE_KV) {
           const shopIds = await getConnectedShopIds(env);
           targetShopId = shopIds[0] || '';
         }
         if (targetShopId) {
-          eventRecord.autoArrangeResult = await autoArrangeOrder(
-            env,
-            targetShopId,
-            orderSn,
-            autoCfg.defaultMethod,
-            {
-              skipTracking: true,
-              pickupDatePref: autoCfg.pickupDatePref,
-              pickupTimePref: autoCfg.pickupTimePref,
+          if (autoCfg.enabled && orderStatus === 'READY_TO_SHIP') {
+            eventRecord.autoArrangeResult = await autoArrangeOrder(
+              env,
+              targetShopId,
+              orderSn,
+              autoCfg.defaultMethod,
+              {
+                skipTracking: true,
+                pickupDatePref: autoCfg.pickupDatePref,
+                pickupTimePref: autoCfg.pickupTimePref,
+              }
+            );
+            if (env.LABELS_R2 && eventRecord.autoArrangeResult?.arranged && ctx && typeof ctx.waitUntil === 'function') {
+              ctx.waitUntil(
+                ensureOrderLabelCachedInR2(env, targetShopId, orderSn, 'THERMAL_AIR_WAYBILL').catch(() => null)
+              );
             }
-          );
+          } else if (env.LABELS_R2 && orderStatus === 'PROCESSED' && ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(
+              ensureOrderLabelCachedInR2(env, targetShopId, orderSn, 'THERMAL_AIR_WAYBILL').catch(() => null)
+            );
+          } else if (env.LABELS_R2 && (orderStatus === 'SHIPPED' || orderStatus === 'CANCELLED') && ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(
+              deleteOrderLabelsFromR2(env, targetShopId, orderSn).catch(() => null)
+            );
+          }
         }
       }
 
@@ -2146,10 +2384,14 @@ export default {
 
       const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
       const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
-      const exposeHeaders = 'X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
+      const exposeHeaders = 'X-R2-Bound, X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
 
       const buildPdfResponse = (buffer, docType, includedSns, missingSns, failedSns, reasonBySn = null, altDocType = '', altDocSns = []) => {
         const cleanInc = Array.from(new Set(includedSns.filter(Boolean)));
+        // Automatically save single-order PDFs straight into Cloudflare R2 when bound!
+        if (env.LABELS_R2 && cleanInc.length === 1 && buffer) {
+          storeLabelPdfInR2(env, shopId, cleanInc[0], docType, buffer).catch(() => null);
+        }
         const cleanAlt = Array.from(new Set((altDocSns || []).filter((sn) => sn && !cleanInc.includes(sn))));
         const cleanMiss = Array.from(new Set([...missingSns, ...overflowSns].filter((sn) => sn && !cleanInc.includes(sn) && !cleanAlt.includes(sn))));
         const cleanFail = Array.from(new Set(failedSns.filter((sn) => sn && !cleanInc.includes(sn) && !cleanAlt.includes(sn))));
@@ -2167,6 +2409,7 @@ export default {
           headers: {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `inline; filename="resi-shopee-${cleanInc[0] || 'label'}.pdf"`,
+            'X-R2-Bound': env.LABELS_R2 ? '1' : '0',
             'X-Shopee-Doc-Type': docType,
             'X-Shopee-Included-Count': String(cleanInc.length),
             'X-Shopee-Included-Sns': cleanInc.join(','),
@@ -3731,6 +3974,50 @@ export default {
               data: { order_sn: o.order_sn, method: autoCfg.defaultMethod },
               autoArrangeResult: res,
             });
+          }
+        }
+
+        // 24/7 R2 Shipping Label Auto-Cache (PROCESSED) & Auto-Delete (SHIPPED/CANCELLED)
+        if (env.LABELS_R2 && saved.access_token) {
+          const procList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+            method: 'GET',
+            accessToken: saved.access_token,
+            shopId: targetShopId,
+            query: {
+              time_range_field: 'update_time',
+              time_from: nowSec - 7 * 86400,
+              time_to: nowSec,
+              page_size: 40,
+              order_status: 'PROCESSED',
+            },
+          }).catch(() => null);
+          let cachedCount = 0;
+          for (const po of (procList?.response?.order_list || [])) {
+            if (cachedCount >= 3) break;
+            if (!po?.order_sn) continue;
+            const r = await ensureOrderLabelCachedInR2(env, targetShopId, po.order_sn, 'THERMAL_AIR_WAYBILL').catch(() => null);
+            if (r && !r.alreadyCached && !r.skipped) cachedCount++;
+          }
+
+          // Purge lingering labels for orders moved to SHIPPED or CANCELLED in the last 24h
+          const purgeFrom = nowSec - 86400;
+          for (const purgeStatus of ['SHIPPED', 'CANCELLED']) {
+            const pList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+              method: 'GET',
+              accessToken: saved.access_token,
+              shopId: targetShopId,
+              query: {
+                time_range_field: 'update_time',
+                time_from: purgeFrom,
+                time_to: nowSec,
+                page_size: 30,
+                order_status: purgeStatus,
+              },
+            }).catch(() => null);
+            for (const item of (pList?.response?.order_list || [])) {
+              if (!item?.order_sn) continue;
+              await deleteOrderLabelsFromR2(env, targetShopId, item.order_sn).catch(() => null);
+            }
           }
         }
 

@@ -16,6 +16,12 @@ crons = ["* * * * *"]
 # binding = "SHOPEE_KV"
 # id = "YOUR_KV_NAMESPACE_ID"
 
+# Optional (Recommended for 24/7 shipping label PDFs - 10GB free, 0 Firestore quota):
+# Create bucket `sellerhub-labels` in Cloudflare Dashboard -> R2, then bind it as LABELS_R2 (or uncomment below):
+# [[r2_buckets]]
+# binding = "LABELS_R2"
+# bucket_name = "sellerhub-labels"
+
 # Store secrets securely via Wrangler (never commit keys here):
 # npx wrangler secret put SHOPEE_PARTNER_ID
 # npx wrangler secret put SHOPEE_PARTNER_KEY

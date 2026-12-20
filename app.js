@@ -1000,6 +1000,8 @@ const pendingLabelPurgeOrders = new Map();
 let isLabelBgRunning = false;
 let localLabelIndexUid = '';
 let localLabelIndexCache = null;
+let workerR2Bound = null; // null = unknown, true = R2 active on Worker, false = fallback to Firestore
+let workerR2CheckedAt = 0;
 
 function resetShippingLabelRuntimeState() {
   shippingLabelKnownState.clear();
@@ -1010,6 +1012,78 @@ function resetShippingLabelRuntimeState() {
   isLabelBgRunning = false;
   localLabelIndexUid = '';
   localLabelIndexCache = null;
+  workerR2Bound = null;
+  workerR2CheckedAt = 0;
+}
+
+async function detectWorkerR2Bound(cfBase) {
+  if (!cfBase) return false;
+  const now = Date.now();
+  if (workerR2Bound !== null && (now - workerR2CheckedAt) < 5 * 60 * 1000) return workerR2Bound;
+  try {
+    const resp = await fetch(`${cfBase}/api/health`);
+    const data = await safeJson(resp);
+    if (resp.ok && typeof data?.r2Bound === 'boolean') {
+      workerR2Bound = data.r2Bound;
+      workerR2CheckedAt = now;
+      return workerR2Bound;
+    }
+  } catch {}
+  return Boolean(workerR2Bound);
+}
+
+async function getShippingLabelFromR2(cfBase, ord, requestedDocType = null) {
+  if (!cfBase || !isShopeeLabelOrder(ord)) return { found: false, r2Bound: false, blob: null };
+  const shopId = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
+  const docType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : (requestedDocType === 'THERMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : getRequestedLabelDocType());
+  try {
+    const resp = await fetch(`${cfBase}/api/r2/label-get`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId, orderSn: ord.orderSn, documentType: docType })
+    });
+    const boundHeader = resp.headers.get('X-R2-Bound');
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (boundHeader === '1') {
+      workerR2Bound = true;
+      workerR2CheckedAt = Date.now();
+    }
+    if (resp.ok && ct.includes('pdf')) {
+      const blob = await resp.blob();
+      if (blob && blob.size >= LABEL_BYTE_MIN) {
+        return { found: true, r2Bound: true, blob };
+      }
+    }
+    if (resp.status === 404) {
+      const j = await safeJson(resp);
+      if (j && j.bound === false) {
+        workerR2Bound = false;
+        workerR2CheckedAt = Date.now();
+        return { found: false, r2Bound: false, blob: null };
+      }
+      return { found: false, r2Bound: boundHeader === '1' || Boolean(j?.bound), blob: null };
+    }
+  } catch {}
+  return { found: false, r2Bound: Boolean(workerR2Bound), blob: null };
+}
+
+async function deleteShippingLabelFromR2(cfBase, ord) {
+  if (!cfBase || !isShopeeLabelOrder(ord)) return false;
+  const shopId = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
+  try {
+    const resp = await fetch(`${cfBase}/api/r2/label-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId, orderSns: [ord.orderSn] })
+    });
+    const data = await safeJson(resp);
+    if (resp.ok && typeof data?.bound === 'boolean') {
+      workerR2Bound = data.bound;
+      workerR2CheckedAt = Date.now();
+      return Boolean(data.bound);
+    }
+  } catch {}
+  return false;
 }
 
 function getRequestedLabelDocType() {
@@ -1217,12 +1291,19 @@ async function deleteShippingLabelFromFirestore(ord) {
 }
 
 function queueShippingLabelSync(ord, options = {}) {
-  if (!currentUser || !db || isFirestorePaused() || !isShopeeLabelOrder(ord)) return;
+  if (!isShopeeLabelOrder(ord)) return;
   const labelId = getSafeLabelDocId(ord);
   if (!labelId) return;
+  const cfBase = getEffectiveWorkerUrl();
 
   if (shouldPurgeOrderLabel(ord)) {
     pendingLabelBgOrders.delete(labelId);
+    // When R2 is active on Worker, delete from R2 on transition (0 Firestore reads/writes!)
+    if (workerR2Bound === true && cfBase) {
+      if (options.forcePurge) deleteShippingLabelFromR2(cfBase, ord).catch(() => null);
+      return;
+    }
+    if (!currentUser || !db || isFirestorePaused()) return;
     const localIdx = getLocalLabelIndex(currentUser.uid);
     const known = shippingLabelKnownState.get(labelId);
     const shouldCheckRemote = Boolean(options.forcePurge || localIdx[labelId] || known?.exists === true);
@@ -1233,6 +1314,10 @@ function queueShippingLabelSync(ord, options = {}) {
     return;
   }
 
+  // When R2 is active on Worker, Worker Webhook & Cron already cache PDFs 24/7 (0 Firestore writes!)
+  if (workerR2Bound === true) return;
+  if (!currentUser || !db || isFirestorePaused()) return;
+
   if (shouldCacheOrderLabel(ord)) {
     pendingLabelPurgeOrders.delete(labelId);
     const wantedDocType = getRequestedLabelDocType();
@@ -1242,7 +1327,7 @@ function queueShippingLabelSync(ord, options = {}) {
     if (!options.force && localIdx[labelId] === wantedDocType) return;
     const retryUntil = shippingLabelRetryAfter.get(labelId) || 0;
     if (!options.force && Date.now() < retryUntil) return;
-    if (!getEffectiveWorkerUrl()) return;
+    if (!cfBase) return;
     pendingLabelBgOrders.set(labelId, ord);
     drainLabelLifecycleQueue();
   }
@@ -1256,6 +1341,7 @@ async function fetchAndCacheSingleOrderLabel(ord) {
 
   const cfBase = getEffectiveWorkerUrl();
   if (!cfBase || !currentUser || !db || isFirestorePaused()) return;
+  if (await detectWorkerR2Bound(cfBase)) return;
   const shopId = String(latest.shopId || (latest.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
   if (!shopId) return;
 
@@ -3281,12 +3367,41 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   let lastErrorMsg = '';
   let firstShopId = '';
 
-  // 1. Check Firestore cached shippingLabels FIRST so already-saved labels print without calling Shopee!
-  const missingOrders = [];
-  if (currentUser && db && !isFirestorePaused()) {
+  // 1. Check Cloudflare R2 FIRST (10GB free, 0 Shopee API calls, 0 Firestore reads, 24/7 cached!)
+  let missingOrders = [];
+  let r2HitCount = 0;
+  let fsHitCount = 0;
+  const r2Active = cfBase ? await detectWorkerR2Bound(cfBase) : false;
+
+  if (r2Active && cfBase) {
+    const R2_CONCURRENCY = 8;
+    for (let i = 0; i < shopeeOrders.length; i += R2_CONCURRENCY) {
+      const batch = shopeeOrders.slice(i, i + R2_CONCURRENCY);
+      const hits = await Promise.all(batch.map(async (ord) => {
+        const hit = await getShippingLabelFromR2(cfBase, ord, docType);
+        return { ord, hit };
+      }));
+      for (const { ord, hit } of hits) {
+        if (hit.found && hit.blob) {
+          blobs.push(hit.blob);
+          includedSet.add(ord.orderSn);
+          r2HitCount++;
+          if (!firstShopId && ord.shopId) firstShopId = String(ord.shopId);
+        } else {
+          missingOrders.push(ord);
+        }
+      }
+    }
+  } else {
+    missingOrders = [...shopeeOrders];
+  }
+
+  // 2. Fallback: check Firestore shippingLabels for any remaining orders (legacy cache before R2 setup)
+  if (missingOrders.length > 0 && currentUser && db && !isFirestorePaused()) {
+    const stillMissing = [];
     const CHECK_CONCURRENCY = 6;
-    for (let i = 0; i < shopeeOrders.length; i += CHECK_CONCURRENCY) {
-      const batch = shopeeOrders.slice(i, i + CHECK_CONCURRENCY);
+    for (let i = 0; i < missingOrders.length; i += CHECK_CONCURRENCY) {
+      const batch = missingOrders.slice(i, i + CHECK_CONCURRENCY);
       const hits = await Promise.all(batch.map(async (ord) => {
         const hit = await getShippingLabelFromFirestore(ord, docType);
         return { ord, hit };
@@ -3295,19 +3410,25 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         if (hit?.blob) {
           blobs.push(hit.blob);
           includedSet.add(ord.orderSn);
+          fsHitCount++;
           if (!firstShopId && ord.shopId) firstShopId = String(ord.shopId);
         } else {
-          missingOrders.push(ord);
+          stillMissing.push(ord);
         }
       }
     }
-  } else {
-    missingOrders.push(...shopeeOrders);
+    missingOrders = stillMissing;
   }
 
   const cachedCount = includedSet.size;
   if (cachedCount > 0 && missingOrders.length === 0) {
-    showToast(`Mengambil ${cachedCount} resi langsung dari Firestore...`);
+    if (r2HitCount > 0 && fsHitCount > 0) {
+      showToast(`Mengambil ${cachedCount} resi dari R2 (${r2HitCount}) & Firestore (${fsHitCount})...`);
+    } else if (r2HitCount > 0) {
+      showToast(`Mengambil ${r2HitCount} resi langsung dari Cloudflare R2...`);
+    } else {
+      showToast(`Mengambil ${fsHitCount} resi langsung dari Firestore...`);
+    }
     const mergedBlob = blobs.length === 1 ? blobs[0] : await mergePdfBlobs(blobs);
     const actualPages = await getPdfPageCount(mergedBlob);
     return {
@@ -3324,12 +3445,13 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         missingSns: [],
         failedReasons: [],
         lastErrorMsg: '',
-        fromFirestoreCount: cachedCount
+        fromR2Count: r2HitCount,
+        fromFirestoreCount: fsHitCount
       }
     };
   }
 
-  // 2. Fetch ONLY uncached orders from Shopee via Cloudflare Worker
+  // 3. Fetch ONLY uncached orders from Shopee via Cloudflare Worker
   const byShop = new Map();
   for (const ord of missingOrders) {
     const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || fallbackShopId).trim();
@@ -3392,8 +3514,8 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
           blobs.push(res.blob);
           for (const sn of res.includedSns) includedSet.add(sn);
           doneOrders += res.includedSns.length;
-          // Auto-cache single-order PDF straight into Firestore so next reprint skips Shopee
-          if (task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
+          // Auto-cache single-order PDF straight into Firestore ONLY when R2 isn't bound yet
+          if (!workerR2Bound && task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
             saveShippingLabelToFirestore(task.orders[0], res.blob, task.docType).catch(() => null);
           }
           if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
@@ -3449,7 +3571,7 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
           if (!res.hasNewHeaders) workerIsOld = true;
           blobs.push(res.blob);
           for (const sn of res.includedSns) includedSet.add(sn);
-          if (task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
+          if (!workerR2Bound && task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
             saveShippingLabelToFirestore(task.orders[0], res.blob, task.docType).catch(() => null);
           }
           if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
