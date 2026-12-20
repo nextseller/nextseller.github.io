@@ -254,6 +254,471 @@ async function appendRecentEvents(env, newEvents, limit = 50) {
   }
 }
 
+const AI_AUTOREPLY_CONFIG_R2_KEY = '_meta/ai_autoreply_config.json';
+const AI_AUTOREPLY_STATE_R2_KEY = '_meta/ai_autoreply_state.json';
+const AI_AUTOREPLY_CONFIG_KV_KEY = 'ai_autoreply_config:v1';
+const AI_AUTOREPLY_STATE_KV_KEY = 'ai_autoreply_state:v1';
+
+function normalizeAiAutoReplyConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawFaqs = Array.isArray(src.faqs) ? src.faqs : [];
+  const faqs = rawFaqs
+    .map((f, idx) => ({
+      id: String(f?.id || `faq_${idx + 1}`).slice(0, 64),
+      question: String(f?.question || '').trim().slice(0, 500),
+      answer: String(f?.answer || '').trim().slice(0, 2000),
+    }))
+    .filter((f) => f.question || f.answer)
+    .slice(0, 100);
+  const delayNum = Number(src.replyDelaySeconds);
+  return {
+    enabled: Boolean(src.enabled),
+    autoSendMode: src.autoSendMode === 'draft_only' ? 'draft_only' : 'auto_send',
+    tone: String(src.tone || '').trim().slice(0, 600),
+    replyDelaySeconds: Number.isFinite(delayNum) ? Math.min(15, Math.max(0, Math.round(delayNum))) : 0,
+    shopPersona: String(src.shopPersona || 'Admin Toko').trim().slice(0, 120) || 'Admin Toko',
+    handoffKeywords: String(src.handoffKeywords || '').trim().slice(0, 400),
+    storeKnowledge: String(src.storeKnowledge || '').trim().slice(0, 2000),
+    faqs,
+    catalogSummary: String(src.catalogSummary || '').trim().slice(0, 1500),
+    updatedAt: src.updatedAt || new Date().toISOString(),
+  };
+}
+
+async function readAiAutoReplyConfig(env) {
+  if (env.LABELS_R2) {
+    const r2Cfg = await r2ReadJson(env, AI_AUTOREPLY_CONFIG_R2_KEY, null);
+    if (r2Cfg && typeof r2Cfg === 'object') return normalizeAiAutoReplyConfig(r2Cfg);
+  }
+  if (!env.SHOPEE_KV) return null;
+  const raw = await env.SHOPEE_KV.get(AI_AUTOREPLY_CONFIG_KV_KEY).catch(() => null);
+  const parsed = safeJsonParse(raw, null);
+  return parsed && typeof parsed === 'object' ? normalizeAiAutoReplyConfig(parsed) : null;
+}
+
+async function writeAiAutoReplyConfig(env, config) {
+  const normalized = normalizeAiAutoReplyConfig({ ...config, updatedAt: new Date().toISOString() });
+  if (env.LABELS_R2) {
+    const ok = await r2WriteJson(env, AI_AUTOREPLY_CONFIG_R2_KEY, normalized);
+    if (ok) return { ok: true, storage: 'r2', config: normalized };
+  }
+  if (env.SHOPEE_KV) {
+    await env.SHOPEE_KV.put(AI_AUTOREPLY_CONFIG_KV_KEY, JSON.stringify(normalized));
+    return { ok: true, storage: 'kv', config: normalized };
+  }
+  return { ok: false, error: 'LABELS_R2 dan SHOPEE_KV belum terpasang di Worker.' };
+}
+
+async function readAiAutoReplyState(env) {
+  const fallback = { repliedMsgIds: [], lastRepliedAtByConv: {}, recentReplies: [] };
+  let parsed = null;
+  if (env.LABELS_R2) {
+    parsed = await r2ReadJson(env, AI_AUTOREPLY_STATE_R2_KEY, null);
+  }
+  if (!parsed && env.SHOPEE_KV) {
+    parsed = safeJsonParse(await env.SHOPEE_KV.get(AI_AUTOREPLY_STATE_KV_KEY).catch(() => null), null);
+  }
+  if (!parsed || typeof parsed !== 'object') return fallback;
+  return {
+    repliedMsgIds: Array.isArray(parsed.repliedMsgIds) ? parsed.repliedMsgIds.slice(-100) : [],
+    lastRepliedAtByConv: parsed.lastRepliedAtByConv && typeof parsed.lastRepliedAtByConv === 'object' ? parsed.lastRepliedAtByConv : {},
+    recentReplies: Array.isArray(parsed.recentReplies) ? parsed.recentReplies.slice(0, 20) : [],
+  };
+}
+
+async function writeAiAutoReplyState(env, st) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const prunedConv = {};
+  for (const [k, ts] of Object.entries(st.lastRepliedAtByConv || {})) {
+    if (nowSec - Number(ts || 0) < 86400) prunedConv[k] = Number(ts);
+  }
+  const clean = {
+    repliedMsgIds: Array.from(new Set(st.repliedMsgIds || [])).slice(-100),
+    lastRepliedAtByConv: prunedConv,
+    recentReplies: (st.recentReplies || []).slice(0, 20),
+  };
+  if (env.LABELS_R2) {
+    const ok = await r2WriteJson(env, AI_AUTOREPLY_STATE_R2_KEY, clean);
+    if (ok) return true;
+  }
+  if (env.SHOPEE_KV) {
+    await env.SHOPEE_KV.put(AI_AUTOREPLY_STATE_KV_KEY, JSON.stringify(clean)).catch(() => null);
+    return true;
+  }
+  return false;
+}
+
+async function generateShopeeAiReply(env, { buyerMessage, buyerName = 'Kak', orderContext = null, catalogSummary = '', aiSettings = {} }) {
+  if (!env.GEMINI_API_KEY) {
+    const err = new Error('GEMINI_API_KEY secret belum diset di Cloudflare Worker.');
+    err.status = 503;
+    throw err;
+  }
+  const cleanMsg = String(buyerMessage || '').trim();
+  const cleanBuyerName = String(buyerName || 'Kak').trim().slice(0, 80) || 'Kak';
+  const cleanCatalog = String(catalogSummary || '').slice(0, 1500);
+  if (!cleanMsg) {
+    const err = new Error('Pesan pembeli tidak boleh kosong.');
+    err.status = 400;
+    throw err;
+  }
+  const settings = aiSettings && typeof aiSettings === 'object' ? aiSettings : {};
+  const matchedKeywords = String(settings.handoffKeywords || '')
+    .split(',')
+    .map((k) => k.trim().toLowerCase())
+    .filter((k) => k && cleanMsg.toLowerCase().includes(k));
+
+  const legacyToneMap = {
+    ramah_sopan: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
+    cepat_ringkas: 'Gunakan bahasa Indonesia yang singkat, jelas, langsung ke inti jawaban, maksimal 2-3 kalimat.',
+    persuasif_promo: 'Gunakan bahasa Indonesia yang antusias, ramah, dan tawarkan rekomendasi checkout hari ini.',
+  };
+  const rawTone = String(settings.tone || '').trim().slice(0, 600);
+  const toneInstruction = legacyToneMap[rawTone]
+    || rawTone
+    || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
+
+  const msgTokens = cleanMsg.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+  const rawFaqs = Array.isArray(settings.faqs) ? settings.faqs : [];
+  const normalizedFaqs = rawFaqs
+    .map((f, idx) => {
+      const q = String(f?.question || '').trim().slice(0, 500);
+      const a = String(f?.answer || '').trim().slice(0, 2000);
+      if (!q && !a) return null;
+      const hay = `${q} ${a}`.toLowerCase();
+      const score = msgTokens.reduce((s, tok) => s + (hay.includes(tok) ? 1 : 0), 0);
+      return { num: idx + 1, q, a, score };
+    })
+    .filter(Boolean);
+
+  let faqSection = '';
+  if (normalizedFaqs.length > 0) {
+    const orderedFaqs = [...normalizedFaqs].sort((a, b) => (b.score - a.score) || (a.num - b.num));
+    const blocks = [];
+    let charCount = 0;
+    for (const item of orderedFaqs) {
+      const block = `[FAQ ${item.num}]\nPertanyaan / Topik: ${item.q || '-'}\nPanduan Jawaban: ${item.a || '-'}`;
+      if (charCount + block.length > 24000 && blocks.length >= 5) break;
+      blocks.push(block);
+      charCount += block.length + 2;
+    }
+    faqSection = `Daftar Panduan FAQ Toko (Total ${normalizedFaqs.length} FAQ):\n${blocks.join('\n\n')}`;
+  } else if (settings.storeKnowledge) {
+    faqSection = `Panduan Toko:\n${String(settings.storeKnowledge).slice(0, 2000)}`;
+  }
+
+  const systemInstruction = [
+    `Anda adalah ${String(settings.shopPersona || 'Admin Toko').slice(0, 120)}, asisten layanan pelanggan toko marketplace Shopee.`,
+    `Gaya Bahasa Balasan yang Wajib Diikuti:\n${toneInstruction}`,
+    normalizedFaqs.length > 0
+      ? 'Tugas Utama Pencocokan FAQ: Analisis pertanyaan pembeli, cocokkan dengan FAQ 1..N di bawah, lalu jawab dengan mengikuti Panduan Jawaban dari FAQ yang paling relevan dan terapkan Gaya Bahasa Balasan di atas. Jika tidak ada FAQ yang cocok, jawab dengan sopan berdasarkan konteks pesanan atau katalog jika tersedia, tanpa mengarang nomor resi atau kebijakan di luar panduan.'
+      : 'Jawab berdasarkan panduan toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar panduan toko.',
+    faqSection,
+    cleanCatalog ? `Ringkasan Katalog Produk:\n${cleanCatalog}` : '',
+    orderContext ? `Konteks Pesanan Pembeli:\n${JSON.stringify(orderContext).slice(0, 800)}` : '',
+    matchedKeywords.length > 0
+      ? `Catatan: Pesan mengandung kata eskalasi (${matchedKeywords.join(', ')}). Berikan balasan empatik singkat dan sampaikan bahwa tim admin akan segera mengecek lebih lanjut.`
+      : '',
+  ].filter(Boolean).join('\n\n');
+
+  const userPrompt = `Nama Pembeli: ${cleanBuyerName}\nPesan Pembeli: ${cleanMsg.slice(0, 1000)}`;
+
+  const callGeminiInteraction = async (modelName, thinkingLevel = null, apiVer = 'v1', timeoutMs = 11000) => {
+    const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/interactions`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const payload = {
+        model: modelName,
+        input: userPrompt,
+        system_instruction: systemInstruction,
+        store: false,
+        ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+      };
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': String(env.GEMINI_API_KEY).trim(),
+          'User-Agent': 'aistudio-build',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const rawText = await resp.text();
+      return { resp, rawText, parsed: safeJsonParse(rawText, null), modelName };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const extractInteractionText = (parsed) => {
+    if (!parsed || typeof parsed !== 'object') return '';
+    if (typeof parsed.output_text === 'string' && parsed.output_text.trim()) {
+      return parsed.output_text.trim();
+    }
+    if (Array.isArray(parsed.outputs)) {
+      const txt = parsed.outputs
+        .filter((o) => o && typeof o.text === 'string' && o.type !== 'thought')
+        .map((o) => o.text)
+        .join('')
+        .trim();
+      if (txt) return txt;
+    }
+    if (Array.isArray(parsed.steps)) {
+      const txt = parsed.steps
+        .filter((s) => s?.type === 'model_output')
+        .flatMap((s) => s.content || [])
+        .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+        .map((c) => c.text)
+        .join('')
+        .trim();
+      if (txt) return txt;
+    }
+    if (Array.isArray(parsed.candidates)) {
+      return (
+        parsed.candidates[0]?.content?.parts
+          ?.filter((p) => !p?.thought && typeof p?.text === 'string')
+          .map((p) => p.text)
+          .join('') || ''
+      ).trim();
+    }
+    return '';
+  };
+
+  const modelCandidates = [
+    { name: 'gemini-helium', thinking: 'low', timeoutMs: 11000 },
+    { name: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: 11000 },
+    { name: 'gemini-4-hydrogen', thinking: 'low', timeoutMs: 11000 },
+  ];
+  const isRetryable = (status, text) => (
+    status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 ||
+    /high demand|spikes in demand|overloaded|temporarily unavailable|unavailable|resource_exhausted|quota|not found|unsupported|no longer available|not available|timeout|abort|try again/i.test(String(text || ''))
+  );
+
+  let usedModel = modelCandidates[0].name;
+  let result = null;
+  for (const candidate of modelCandidates) {
+    usedModel = candidate.name;
+    try {
+      result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1', candidate.timeoutMs);
+      if (!result.resp.ok && result.resp.status === 404) {
+        result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1beta', candidate.timeoutMs);
+      }
+      if (!result.resp.ok && result.resp.status === 400 && /thinking|generation_config/i.test(result.rawText || '')) {
+        result = await callGeminiInteraction(candidate.name, null, 'v1', candidate.timeoutMs);
+      }
+      if (result.resp.ok) break;
+      if (!isRetryable(result.resp.status, result.rawText)) break;
+    } catch (attemptErr) {
+      result = { resp: { ok: false, status: 504 }, rawText: String(attemptErr?.message || 'timeout'), parsed: null, modelName: candidate.name };
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  if (!result || !result.resp.ok) {
+    const errMsg = result?.parsed?.error?.message || result?.rawText?.slice(0, 220) || `Gemini HTTP ${result?.resp?.status || 502}`;
+    const err = new Error(errMsg);
+    err.status = result?.resp?.status || 502;
+    throw err;
+  }
+  const replyText = extractInteractionText(result.parsed);
+  return {
+    reply: replyText,
+    escalateToAdmin: matchedKeywords.length > 0,
+    matchedKeywords,
+    autoSendEligible: Boolean(settings.enabled) && settings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,
+    model: usedModel,
+  };
+}
+
+async function maybeAutoReplyShopeeChat(env, { shopId, convId, convKey, buyerId, buyerName, msgId, msgType, msgText, isSellerMsg }) {
+  if (isSellerMsg || !shopId || !convId || !buyerId || msgType !== 'text') return { skipped: 'not_buyer_text' };
+  const cleanText = String(msgText || '').trim();
+  if (!cleanText || cleanText === '[Pesan Shopee]') return { skipped: 'empty_text' };
+  if (!env.GEMINI_API_KEY) return { skipped: 'missing_gemini_key' };
+
+  const cfg = await readAiAutoReplyConfig(env);
+  if (!cfg || !cfg.enabled || cfg.autoSendMode !== 'auto_send') {
+    return { skipped: 'disabled_or_draft_only' };
+  }
+
+  const st = await readAiAutoReplyState(env);
+  const msgIdStr = String(msgId || '').trim();
+  if (msgIdStr && st.repliedMsgIds.includes(msgIdStr)) {
+    return { skipped: 'already_replied' };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const lastConvTs = Number(st.lastRepliedAtByConv?.[convKey] || 0);
+  if (nowSec - lastConvTs < 10) {
+    return { skipped: 'cooldown_10s' };
+  }
+
+  // Check handoff keywords before calling Gemini to save quota and keep escalated threads unread
+  const matchedKeywords = String(cfg.handoffKeywords || '')
+    .split(',')
+    .map((k) => k.trim().toLowerCase())
+    .filter((k) => k && cleanText.toLowerCase().includes(k));
+  if (matchedKeywords.length > 0) {
+    if (msgIdStr) st.repliedMsgIds.push(msgIdStr);
+    st.recentReplies.unshift({
+      at: new Date().toISOString(),
+      shopId,
+      convId,
+      buyerName: buyerName || `Pembeli ${buyerId}`,
+      buyerText: cleanText.slice(0, 140),
+      replyText: '',
+      status: 'escalated',
+      reason: `Kata eskalasi: ${matchedKeywords.join(', ')}`,
+    });
+    await writeAiAutoReplyState(env, st);
+    return { skipped: 'escalated', matchedKeywords };
+  }
+
+  // Reserve message ID immediately to prevent duplicate webhook races
+  if (msgIdStr) st.repliedMsgIds.push(msgIdStr);
+  st.lastRepliedAtByConv[convKey] = nowSec;
+  await writeAiAutoReplyState(env, st);
+
+  // Best-effort read-only lookup of buyer's latest order from KV cache (0 KV writes)
+  let orderContext = null;
+  if (env.SHOPEE_KV && buyerName) {
+    try {
+      const cKey = getOrdersCacheKey(env, shopId);
+      const parsedC = safeJsonParse(await env.SHOPEE_KV.get(cKey).catch(() => null), null);
+      if (parsedC && Array.isArray(parsedC.orders)) {
+        const lowerBuyer = String(buyerName).toLowerCase();
+        const found = parsedC.orders.find((o) => String(o?.buyer_username || '').toLowerCase() === lowerBuyer);
+        if (found) {
+          orderContext = {
+            orderSn: found.order_sn,
+            status: found.order_status,
+            courier: found.shipping_carrier || found.checkout_shipping_carrier || '',
+            trackingNumber: found.tracking_number || '',
+          };
+        }
+      }
+    } catch {}
+  }
+
+  try {
+    const delaySec = Math.min(15, Math.max(0, Number(cfg.replyDelaySeconds || 0)));
+    if (delaySec > 0) {
+      await new Promise((r) => setTimeout(r, delaySec * 1000));
+    }
+    const aiResult = await generateShopeeAiReply(env, {
+      buyerMessage: cleanText,
+      buyerName: buyerName || 'Kak',
+      orderContext,
+      catalogSummary: cfg.catalogSummary || '',
+      aiSettings: cfg,
+    });
+    const replyText = String(aiResult?.reply || '').trim();
+    if (!replyText || aiResult?.escalateToAdmin) {
+      st.recentReplies.unshift({
+        at: new Date().toISOString(),
+        shopId,
+        convId,
+        buyerName: buyerName || `Pembeli ${buyerId}`,
+        buyerText: cleanText.slice(0, 140),
+        replyText: '',
+        status: aiResult?.escalateToAdmin ? 'escalated' : 'empty',
+        model: aiResult?.model || '',
+      });
+      await writeAiAutoReplyState(env, st);
+      return { ok: false, skipped: aiResult?.escalateToAdmin ? 'escalated' : 'empty_reply' };
+    }
+
+    const sendRes = await shopeeFetchAuth(env, shopId, '/api/v2/sellerchat/send_message', {
+      method: 'POST',
+      body: {
+        to_id: Number(buyerId),
+        message_type: 'text',
+        content: { text: replyText },
+      },
+    });
+    if (sendRes?.error) {
+      st.recentReplies.unshift({
+        at: new Date().toISOString(),
+        shopId,
+        convId,
+        buyerName: buyerName || `Pembeli ${buyerId}`,
+        buyerText: cleanText.slice(0, 140),
+        replyText: replyText.slice(0, 140),
+        status: 'error',
+        model: aiResult?.model || '',
+        error: `${sendRes.error}: ${sendRes.message || ''}`.slice(0, 160),
+      });
+      await writeAiAutoReplyState(env, st);
+      return { ok: false, error: sendRes.error };
+    }
+
+    const sentMsgId = String(sendRes?.response?.message_id || `auto_${Math.floor(Date.now() / 1000)}`);
+    if (sendRes?.response?.message_id) {
+      await shopeeFetchAuth(env, shopId, '/api/v2/sellerchat/read_conversation', {
+        method: 'POST',
+        body: {
+          conversation_id: Number(convId) || convId,
+          last_read_message_id: sentMsgId,
+        },
+      }).catch(() => null);
+    }
+
+    // Mirror auto-reply into chat_inbox:v1 so chat history in app stays synced
+    if (env.SHOPEE_KV) {
+      const inboxRaw = await env.SHOPEE_KV.get('chat_inbox:v1').catch(() => null);
+      const inbox = safeJsonParse(inboxRaw, {});
+      if (inbox[convKey]) {
+        const sentTs = Math.floor(Date.now() / 1000);
+        inbox[convKey].unread_count = 0;
+        inbox[convKey].latest_message_type = 'text';
+        inbox[convKey].latest_message_content = { text: replyText };
+        inbox[convKey].last_message_timestamp = sentTs;
+        inbox[convKey].messages = Array.isArray(inbox[convKey].messages) ? inbox[convKey].messages : [];
+        inbox[convKey].messages.push({
+          message_id: sentMsgId,
+          isSeller: true,
+          source_type: 'seller',
+          autoReplied: true,
+          message_type: 'text',
+          content: { text: replyText },
+          created_timestamp: sentTs,
+        });
+        if (inbox[convKey].messages.length > 40) {
+          inbox[convKey].messages.splice(0, inbox[convKey].messages.length - 40);
+        }
+        await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(inbox)).catch(() => null);
+      }
+    }
+
+    st.recentReplies.unshift({
+      at: new Date().toISOString(),
+      shopId,
+      convId,
+      buyerName: buyerName || `Pembeli ${buyerId}`,
+      buyerText: cleanText.slice(0, 140),
+      replyText: replyText.slice(0, 140),
+      status: 'sent',
+      model: aiResult?.model || '',
+    });
+    await writeAiAutoReplyState(env, st);
+    return { ok: true, sentMsgId, model: aiResult?.model || '' };
+  } catch (err) {
+    st.recentReplies.unshift({
+      at: new Date().toISOString(),
+      shopId,
+      convId,
+      buyerName: buyerName || `Pembeli ${buyerId}`,
+      buyerText: cleanText.slice(0, 140),
+      replyText: '',
+      status: 'error',
+      error: String(err?.message || 'auto_reply_failed').slice(0, 160),
+    });
+    await writeAiAutoReplyState(env, st);
+    return { ok: false, error: err?.message || 'auto_reply_failed' };
+  }
+}
+
 async function getLabelPdfFromR2(env, shopId, orderSn, docType) {
   if (!env.LABELS_R2 || !isValidR2OrderSn(orderSn)) return null;
   const key = getR2LabelKey(env, shopId, orderSn, docType);
@@ -1944,6 +2409,19 @@ export default {
                 .sort((a, b) => Number(b[1]?.last_message_timestamp || 0) - Number(a[1]?.last_message_timestamp || 0))
                 .slice(0, 50);
               await env.SHOPEE_KV.put('chat_inbox:v1', JSON.stringify(Object.fromEntries(entries)));
+
+              // 24/7 AI Auto-Reply (runs inside ctx.waitUntil after buyer message is persisted)
+              await maybeAutoReplyShopeeChat(env, {
+                shopId: cShopId,
+                convId,
+                convKey,
+                buyerId,
+                buyerName,
+                msgId: newMsg.message_id,
+                msgType,
+                msgText,
+                isSellerMsg,
+              }).catch(() => null);
             }
           }
 
@@ -4296,192 +4774,59 @@ export default {
       return jsonResponse({ timestamp, baseString, sign, sandbox: !body.partnerKey && !env.SHOPEE_PARTNER_KEY });
     }
 
-    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini Interactions API: gemini-4-hydrogen -> gemini-3.5-flash-lite)
-    if (url.pathname === '/api/ai/shopee-chat-reply' && request.method === 'POST') {
-      if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: 'GEMINI_API_KEY secret belum diset di Cloudflare Worker.' }, 503);
-      }
+    // 5b. AI Auto-Reply 24/7 Settings Sync (stored in R2 to save KV write quota)
+    if (url.pathname === '/api/ai/settings' && request.method === 'GET') {
+      const [config, st] = await Promise.all([
+        readAiAutoReplyConfig(env),
+        readAiAutoReplyState(env),
+      ]);
+      return jsonResponse({
+        ok: true,
+        hasGeminiKey: Boolean(env.GEMINI_API_KEY),
+        r2Bound: Boolean(env.LABELS_R2),
+        config,
+        recentReplies: (st?.recentReplies || []).slice(0, 10),
+      });
+    }
+
+    if (url.pathname === '/api/ai/settings' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
-      const buyerMessage = String(body.buyerMessage || '').trim();
-      const buyerName = String(body.buyerName || 'Kak').trim().slice(0, 80) || 'Kak';
-      const orderContext = body.orderContext && typeof body.orderContext === 'object' ? body.orderContext : null;
-      const catalogSummary = String(body.catalogSummary || '').slice(0, 1500);
-      if (!buyerMessage) {
-        return jsonResponse({ error: 'Pesan pembeli tidak boleh kosong.' }, 400);
+      const rawCfg = body.aiSettings && typeof body.aiSettings === 'object' ? body.aiSettings : body;
+      const saved = await writeAiAutoReplyConfig(env, {
+        ...rawCfg,
+        catalogSummary: body.catalogSummary ?? rawCfg.catalogSummary ?? '',
+      });
+      if (!saved.ok) {
+        return jsonResponse({ ok: false, error: saved.error }, 400);
       }
-      const aiSettings = body.aiSettings && typeof body.aiSettings === 'object' ? body.aiSettings : {};
-      const matchedKeywords = String(aiSettings.handoffKeywords || '')
-        .split(',')
-        .map((k) => k.trim().toLowerCase())
-        .filter((k) => k && buyerMessage.toLowerCase().includes(k));
+      return jsonResponse({
+        ok: true,
+        storage: saved.storage,
+        hasGeminiKey: Boolean(env.GEMINI_API_KEY),
+        config: saved.config,
+      });
+    }
 
-      const legacyToneMap = {
-        ramah_sopan: 'Gunakan bahasa Indonesia yang ramah, sopan, hangat, dan menyapa pembeli dengan "Kak".',
-        cepat_ringkas: 'Gunakan bahasa Indonesia yang singkat, jelas, langsung ke inti jawaban, maksimal 2-3 kalimat.',
-        persuasif_promo: 'Gunakan bahasa Indonesia yang antusias, ramah, dan tawarkan rekomendasi checkout hari ini.',
-      };
-      const rawTone = String(aiSettings.tone || '').trim().slice(0, 600);
-      const toneInstruction = legacyToneMap[rawTone]
-        || rawTone
-        || 'Gunakan bahasa Indonesia yang ramah, sopan, dan profesional.';
-
-      const msgTokens = buyerMessage.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
-      const rawFaqs = Array.isArray(aiSettings.faqs) ? aiSettings.faqs : [];
-      const normalizedFaqs = rawFaqs
-        .map((f, idx) => {
-          const q = String(f?.question || '').trim().slice(0, 500);
-          const a = String(f?.answer || '').trim().slice(0, 2000);
-          if (!q && !a) return null;
-          const hay = `${q} ${a}`.toLowerCase();
-          const score = msgTokens.reduce((s, tok) => s + (hay.includes(tok) ? 1 : 0), 0);
-          return { num: idx + 1, q, a, score };
-        })
-        .filter(Boolean);
-
-      let faqSection = '';
-      if (normalizedFaqs.length > 0) {
-        const orderedFaqs = [...normalizedFaqs].sort((a, b) => (b.score - a.score) || (a.num - b.num));
-        const blocks = [];
-        let charCount = 0;
-        for (const item of orderedFaqs) {
-          const block = `[FAQ ${item.num}]\nPertanyaan / Topik: ${item.q || '-'}\nPanduan Jawaban: ${item.a || '-'}`;
-          if (charCount + block.length > 24000 && blocks.length >= 5) break;
-          blocks.push(block);
-          charCount += block.length + 2;
-        }
-        faqSection = `Daftar Panduan FAQ Toko (Total ${normalizedFaqs.length} FAQ):\n${blocks.join('\n\n')}`;
-      } else if (aiSettings.storeKnowledge) {
-        faqSection = `Panduan Toko:\n${String(aiSettings.storeKnowledge).slice(0, 2000)}`;
-      }
-
-      const systemInstruction = [
-        `Anda adalah ${String(aiSettings.shopPersona || 'Admin Toko').slice(0, 120)}, asisten layanan pelanggan toko marketplace Shopee.`,
-        `Gaya Bahasa Balasan yang Wajib Diikuti:\n${toneInstruction}`,
-        normalizedFaqs.length > 0
-          ? 'Tugas Utama Pencocokan FAQ: Analisis pertanyaan pembeli, cocokkan dengan FAQ 1..N di bawah, lalu jawab dengan mengikuti Panduan Jawaban dari FAQ yang paling relevan dan terapkan Gaya Bahasa Balasan di atas. Jika tidak ada FAQ yang cocok, jawab dengan sopan berdasarkan konteks pesanan atau katalog jika tersedia, tanpa mengarang nomor resi atau kebijakan di luar panduan.'
-          : 'Jawab berdasarkan panduan toko, status pesanan, dan katalog SKU di bawah. Jangan mengarang nomor resi atau janji diskon di luar panduan toko.',
-        faqSection,
-        catalogSummary ? `Ringkasan Katalog Produk:\n${catalogSummary}` : '',
-        orderContext ? `Konteks Pesanan Pembeli:\n${JSON.stringify(orderContext).slice(0, 800)}` : '',
-        matchedKeywords.length > 0
-          ? `Catatan: Pesan mengandung kata eskalasi (${matchedKeywords.join(', ')}). Berikan balasan empatik singkat dan sampaikan bahwa tim admin akan segera mengecek lebih lanjut.`
-          : '',
-      ].filter(Boolean).join('\n\n');
-
-      const userPrompt = `Nama Pembeli: ${buyerName}\nPesan Pembeli: ${buyerMessage.slice(0, 1000)}`;
-
-      const callGeminiInteraction = async (modelName, thinkingLevel = null, apiVer = 'v1', timeoutMs = 11000) => {
-        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/interactions`;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          const payload = {
-            model: modelName,
-            input: userPrompt,
-            system_instruction: systemInstruction,
-            store: false,
-            ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
-          };
-          const resp = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': String(env.GEMINI_API_KEY).trim(),
-              'User-Agent': 'aistudio-build',
-            },
-            body: JSON.stringify(payload),
-            signal: controller.signal,
-          });
-          const rawText = await resp.text();
-          return { resp, rawText, parsed: safeJsonParse(rawText, null), modelName };
-        } finally {
-          clearTimeout(timer);
-        }
-      };
-
-      const extractInteractionText = (parsed) => {
-        if (!parsed || typeof parsed !== 'object') return '';
-        if (typeof parsed.output_text === 'string' && parsed.output_text.trim()) {
-          return parsed.output_text.trim();
-        }
-        if (Array.isArray(parsed.outputs)) {
-          const txt = parsed.outputs
-            .filter((o) => o && typeof o.text === 'string' && o.type !== 'thought')
-            .map((o) => o.text)
-            .join('')
-            .trim();
-          if (txt) return txt;
-        }
-        if (Array.isArray(parsed.steps)) {
-          const txt = parsed.steps
-            .filter((s) => s?.type === 'model_output')
-            .flatMap((s) => s.content || [])
-            .filter((c) => c?.type === 'text' && typeof c.text === 'string')
-            .map((c) => c.text)
-            .join('')
-            .trim();
-          if (txt) return txt;
-        }
-        if (Array.isArray(parsed.candidates)) {
-          return (
-            parsed.candidates[0]?.content?.parts
-              ?.filter((p) => !p?.thought && typeof p?.text === 'string')
-              .map((p) => p.text)
-              .join('') || ''
-          ).trim();
-        }
-        return '';
-      };
-
+    // 6. AI Shopee Chat Reply (Cloudflare Worker + Gemini Interactions API)
+    if (url.pathname === '/api/ai/shopee-chat-reply' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
       try {
-        const modelCandidates = [
-          { name: 'gemini-helium', thinking: 'low', timeoutMs: 11000 },
-          { name: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: 11000 },
-          { name: 'gemini-4-hydrogen', thinking: 'low', timeoutMs: 11000 },
-        ];
-        const isRetryable = (status, text) => (
-          status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 ||
-          /high demand|spikes in demand|overloaded|temporarily unavailable|unavailable|resource_exhausted|quota|not found|unsupported|no longer available|not available|timeout|abort|try again/i.test(String(text || ''))
-        );
-
-        let usedModel = modelCandidates[0].name;
-        let result = null;
-        for (const candidate of modelCandidates) {
-          usedModel = candidate.name;
-          try {
-            result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1', candidate.timeoutMs);
-            if (!result.resp.ok && result.resp.status === 404) {
-              result = await callGeminiInteraction(candidate.name, candidate.thinking, 'v1beta', candidate.timeoutMs);
-            }
-            if (!result.resp.ok && result.resp.status === 400 && /thinking|generation_config/i.test(result.rawText || '')) {
-              result = await callGeminiInteraction(candidate.name, null, 'v1', candidate.timeoutMs);
-            }
-            if (result.resp.ok) break;
-            if (!isRetryable(result.resp.status, result.rawText)) break;
-          } catch (attemptErr) {
-            result = { resp: { ok: false, status: 504 }, rawText: String(attemptErr?.message || 'timeout'), parsed: null, modelName: candidate.name };
-          }
-          await new Promise((r) => setTimeout(r, 200));
-        }
-        if (!result || !result.resp.ok) {
-          const errMsg = result?.parsed?.error?.message || result?.rawText?.slice(0, 220) || `Gemini HTTP ${result?.resp?.status || 502}`;
-          return jsonResponse({ error: errMsg }, result?.resp?.status || 502);
-        }
-        const replyText = extractInteractionText(result.parsed);
-        return jsonResponse({
-          reply: replyText,
-          escalateToAdmin: matchedKeywords.length > 0,
-          matchedKeywords,
-          autoSendEligible: Boolean(aiSettings.enabled) && aiSettings.autoSendMode === 'auto_send' && matchedKeywords.length === 0,
-          model: usedModel,
+        const result = await generateShopeeAiReply(env, {
+          buyerMessage: body.buyerMessage,
+          buyerName: body.buyerName,
+          orderContext: body.orderContext && typeof body.orderContext === 'object' ? body.orderContext : null,
+          catalogSummary: body.catalogSummary || '',
+          aiSettings: body.aiSettings && typeof body.aiSettings === 'object' ? body.aiSettings : {},
         });
+        return jsonResponse(result);
       } catch (aiErr) {
+        const status = Number(aiErr?.status) || 502;
         const isAbort = aiErr?.name === 'AbortError' || /abort|timeout/i.test(String(aiErr?.message || ''));
         return jsonResponse({
           error: isAbort
             ? 'Permintaan AI timeout. Silakan coba lagi atau ringkas katalog/info toko.'
             : (aiErr?.message || 'Gagal menghubungi Gemini API dari Worker.'),
-        }, isAbort ? 504 : 502);
+        }, isAbort ? 504 : status);
       }
     }
 

@@ -163,6 +163,31 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   font-weight: 700;
   font-size: 13px;
 }
+.brand-icon-img {
+  width: 30px;
+  height: 30px;
+  border-radius: 0;
+  background: transparent;
+}
+.brand-icon-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.brand-icon-topbar {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.brand-icon-topbar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
 .top-menu {
   display: flex;
   align-items: center;
@@ -1682,6 +1707,12 @@ button.is-loading {
   font-size: 24px;
   font-weight: 800;
   box-shadow: 0 10px 28px rgba(73, 52, 178, 0.28);
+}
+.boot-splash-logo .brand-logo-img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
 }
 .boot-splash-spinner {
   width: 24px;

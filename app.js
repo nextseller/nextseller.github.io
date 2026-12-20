@@ -6355,6 +6355,56 @@ async function requestAiChatReply(payloadObj, signal) {
   throw new Error(lastErrMsg);
 }
 
+function getCompactAiCatalogSummary() {
+  return (state.products || [])
+    .slice(0, 40)
+    .map(p => `${p.sku}: ${p.variation || '-'} (${formatIDR(p.price)}, stok ${p.stock})`)
+    .join('\n')
+    .slice(0, 1500);
+}
+
+async function syncAiSettingsToWorker(silent = true) {
+  const cfBase = getEffectiveWorkerUrl();
+  if (!cfBase) return { ok: false, skipped: 'no_worker_url' };
+  try {
+    const resp = await fetch(`${cfBase}/api/ai/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aiSettings: {
+          enabled: Boolean(state.aiChat?.enabled),
+          autoSendMode: state.aiChat?.autoSendMode === 'draft_only' ? 'draft_only' : 'auto_send',
+          tone: String(state.aiChat?.tone || '').trim().slice(0, 600),
+          replyDelaySeconds: Number(state.aiChat?.replyDelaySeconds || 0),
+          shopPersona: String(state.aiChat?.shopPersona || '').trim(),
+          handoffKeywords: String(state.aiChat?.handoffKeywords || '').trim(),
+          storeKnowledge: String(state.aiChat?.storeKnowledge || '').trim(),
+          faqs: Array.isArray(state.aiChat?.faqs) ? state.aiChat.faqs : [],
+        },
+        catalogSummary: getCompactAiCatalogSummary(),
+      })
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok || !data?.ok) {
+      if (!silent) showToast(`Pengaturan lokal tersimpan, namun sync ke Worker gagal: ${data?.error || `HTTP ${resp.status}`}`);
+      return { ok: false, error: data?.error || `HTTP ${resp.status}` };
+    }
+    if (!silent) {
+      if (!data.hasGeminiKey) {
+        showToast('Tersinkron ke Worker, tapi secret GEMINI_API_KEY belum dipasang di Cloudflare Worker.');
+      } else if (state.aiChat?.enabled && state.aiChat?.autoSendMode === 'auto_send') {
+        showToast('Pengaturan AI tersimpan & auto-reply 24/7 aktif di Worker!');
+      } else {
+        showToast('Pengaturan AI tersimpan & disinkronkan ke Worker.');
+      }
+    }
+    return data;
+  } catch (err) {
+    if (!silent) showToast(`Gagal sync ke Worker (pastikan cloudflare/worker.js terbaru sudah di-deploy): ${err.message}`);
+    return { ok: false, error: err.message };
+  }
+}
+
 async function draftAiForActiveChat(surface = 'desktop') {
   const inputId = surface === 'mobile' ? 'mobileChatReplyPreview' : 'desktopChatReplyInput';
   const statusId = surface === 'mobile' ? 'mobileChatStatusLine' : 'desktopChatStatusLine';
@@ -7487,7 +7537,8 @@ onId('saveAiChatSettingsBtn', 'click', async () => {
     await persistAiSettingsToFirestore();
     saveLocalState();
     renderAiFaqList();
-    showToast('Pengaturan AI Balas Chat & FAQ Shopee disimpan.');
+    syncAiToggleSwitchUI(Boolean(state.aiChat.enabled));
+    await syncAiSettingsToWorker(false);
   });
 });
 
@@ -7838,7 +7889,12 @@ onId('mobileChatToggleBtn', 'click', async () => {
   renderChatWorkspace();
   await persistAiSettingsToFirestore();
   saveLocalState();
-  showToast(state.aiChat.enabled ? 'AI Balas Chat diaktifkan.' : 'AI Balas Chat dimatikan.');
+  const syncRes = await syncAiSettingsToWorker(true);
+  if (syncRes?.ok && !syncRes.hasGeminiKey && state.aiChat.enabled) {
+    showToast('Auto-reply disimpan, tapi GEMINI_API_KEY belum diset di Worker.');
+  } else {
+    showToast(state.aiChat.enabled ? 'AI Auto-Reply 24/7 diaktifkan.' : 'AI Auto-Reply dimatikan.');
+  }
 });
 
 // Mobile Mine Actions
@@ -7910,9 +7966,13 @@ function syncAiToggleSwitchUI(enabled) {
   if (cb) cb.checked = Boolean(enabled);
   if (sel) sel.value = String(Boolean(enabled));
   if (lbl) {
-    lbl.textContent = enabled
-      ? 'Aktif — AI siap membalas chat pembeli'
-      : 'Nonaktif — AI berhenti membalas chat otomatis';
+    if (!enabled) {
+      lbl.textContent = 'Nonaktif — AI berhenti membalas chat otomatis';
+    } else if (state.aiChat?.autoSendMode === 'draft_only') {
+      lbl.textContent = 'Aktif — Mode draft (perlu kirim manual)';
+    } else {
+      lbl.textContent = 'Aktif — Auto-reply 24/7 di Cloudflare Worker';
+    }
   }
 }
 
@@ -7925,7 +7985,22 @@ onId('aiChatEnabledToggle', 'change', async (e) => {
   try {
     await persistAiSettingsToFirestore();
   } catch {}
-  showToast(enabled ? 'Balasan AI diaktifkan.' : 'Balasan AI dimatikan.');
+  const syncRes = await syncAiSettingsToWorker(true);
+  if (syncRes?.ok && !syncRes.hasGeminiKey && enabled) {
+    showToast('Auto-reply aktif, tapi GEMINI_API_KEY belum dipasang di Worker.');
+  } else {
+    showToast(enabled ? 'Balasan AI otomatis 24/7 diaktifkan.' : 'Balasan AI otomatis dimatikan.');
+  }
+});
+
+onId('aiAutoSendMode', 'change', async (e) => {
+  state.aiChat.autoSendMode = e.target.value === 'draft_only' ? 'draft_only' : 'auto_send';
+  syncAiToggleSwitchUI(Boolean(state.aiChat.enabled));
+  saveLocalState();
+  try {
+    await persistAiSettingsToFirestore();
+  } catch {}
+  await syncAiSettingsToWorker(false);
 });
 
 // --- PWA Install, Offline Indicator & Background Web Push ---

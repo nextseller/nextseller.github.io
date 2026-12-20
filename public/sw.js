@@ -1,7 +1,10 @@
-const CACHE_NAME = 'nextseller-pwa-v3';
+const CACHE_NAME = 'nextseller-pwa-v4';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg',
+  '/favicon-32x32.png',
+  '/logo.svg',
+  '/logo-white.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',

@@ -7,9 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="NextSeller" />
-  <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json?v=20261220f" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=20261220f" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261220f" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20261220f" />
   <title>Service & AI Chat — NextSeller OMS</title>
   <meta name="description" content="Enterprise Omnichannel Order Management System: kelola pesanan Shopee otomatis (Drop Off & Pickup), cetak resi massal, Summary List SKU, dan AI balas chat." />
   <meta property="og:title" content="Service & AI Chat — NextSeller OMS" />
@@ -18,13 +19,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="/vendor/jspdf/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
-  <link rel="stylesheet" href="/mobile.css?v=20261220e" />
+  <link rel="stylesheet" href="/mobile.css?v=20261220f" />
 </head>
 <body data-surface="mobile" data-page-route="service">
   <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
   <div id="offlineToastBar" class="offline-toast-bar" role="status" hidden>Koneksi internet terputus. Menampilkan data terakhir.</div>
   <div id="appBootSplash" class="app-boot-splash" aria-label="Memuat aplikasi">
-    <div class="boot-splash-logo">N</div>
+    <div class="boot-splash-logo"><img src="/logo-white.svg?v=20261220f" alt="NextSeller" class="brand-logo-img" /></div>
     <div class="boot-splash-spinner"></div>
     <div class="boot-splash-text">Memuat NextSeller OMS...</div>
   </div>
@@ -32,7 +33,7 @@
   <main class="auth-gate" id="authGate" style="display:none;">
     <div class="auth-card">
       <div class="auth-brand">
-        <span class="brand-icon" style="background:var(--erp-purple);color:#FFFFFF;">N</span>
+        <span class="brand-icon brand-icon-img"><img src="/logo.svg?v=20261220f" alt="NextSeller" /></span>
         <span>NextSeller OMS</span>
       </div>
       <h1 class="auth-title">Masuk ke Enterprise OMS</h1>
@@ -1301,6 +1302,6 @@
   </div>
 
   <div class="toast-msg" id="toastMsg"></div>
-  <script type="module" src="/app.js?v=20261220e"></script>
+  <script type="module" src="/app.js?v=20261220f"></script>
 </body>
 </html>
