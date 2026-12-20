@@ -236,9 +236,14 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
   if (!cleanShop) return { ok: false, error: 'missing_shop_id' };
 
   const targetType = normalizeR2DocType(docType);
-  const targetKey = getR2LabelKey(env, cleanShop, cleanSn, targetType);
-  const existing = await env.LABELS_R2.head(targetKey).catch(() => null);
-  if (existing) return { ok: true, alreadyCached: true, docType: targetType };
+  const altType = targetType === 'THERMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
+
+  const [existingTarget, existingAlt] = await Promise.all([
+    env.LABELS_R2.head(getR2LabelKey(env, cleanShop, cleanSn, targetType)).catch(() => null),
+    env.LABELS_R2.head(getR2LabelKey(env, cleanShop, cleanSn, altType)).catch(() => null),
+  ]);
+  if (existingTarget) return { ok: true, alreadyCached: true, docType: targetType };
+  if (existingAlt) return { ok: true, alreadyCached: true, docType: altType };
 
   const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, cleanShop)).catch(() => null);
   let tok = safeJsonParse(rawTok, null);
@@ -254,44 +259,20 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
   }
 
   const orderRef = pkgNo ? { order_sn: cleanSn, package_number: pkgNo } : { order_sn: cleanSn };
-  const tryDocType = async (dt) => {
-    const createBody = {
-      shipping_document_type: dt,
-      order_list: [{ ...orderRef, shipping_document_type: dt }],
-    };
-    let statusRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_result', {
+
+  // Check if Shopee ALREADY has either docType READY before creating anything (0 unnecessary wait!)
+  const checkStatus = async (dt) => {
+    const statusRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_result', {
       method: 'POST',
       body: { shipping_document_type: dt, order_list: [orderRef] },
     }).catch(() => null);
-    let st = String(statusRes?.response?.result_list?.[0]?.status || '').toUpperCase();
+    return String(statusRes?.response?.result_list?.[0]?.status || '').toUpperCase();
+  };
 
-    if (st !== 'READY' && st !== 'PROCESSING') {
-      await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/create_shipping_document', {
-        method: 'POST',
-        body: createBody,
-      }).catch(() => null);
-      st = 'PROCESSING';
-    }
-
-    if (st !== 'READY') {
-      for (const waitMs of [400, 700, 1000, 1200]) {
-        await new Promise((r) => setTimeout(r, waitMs));
-        statusRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_result', {
-          method: 'POST',
-          body: { shipping_document_type: dt, order_list: [orderRef] },
-        }).catch(() => null);
-        st = String(statusRes?.response?.result_list?.[0]?.status || '').toUpperCase();
-        if (st === 'READY' || st === 'FAILED') break;
-      }
-    }
-
-    if (st !== 'READY') return { ok: false, status: st || 'PROCESSING' };
-
-    // Refresh token reference if needed before raw PDF download
+  const downloadAndSave = async (dt) => {
     const freshTokRaw = await env.SHOPEE_KV.get(getTokenKey(env, cleanShop)).catch(() => null);
     const freshTok = safeJsonParse(freshTokRaw, tok);
     tok = freshTok?.access_token ? freshTok : tok;
-
     const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
       method: 'POST',
       accessToken: tok.access_token,
@@ -303,13 +284,46 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
     return saved ? { ok: true, docType: dt, byteSize: dl.buffer.byteLength } : { ok: false, error: 'invalid_pdf' };
   };
 
-  const first = await tryDocType(targetType);
-  if (first.ok) return first;
-  if (first.status === 'FAILED') {
-    const alt = targetType === 'THERMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
-    return await tryDocType(alt);
+  const [stTarget, stAlt] = await Promise.all([checkStatus(targetType), checkStatus(altType)]);
+  if (stTarget === 'READY') return await downloadAndSave(targetType);
+  if (stAlt === 'READY') return await downloadAndSave(altType);
+
+  // Neither is READY yet: query Shopee's suggested docType (usually NORMAL_AIR_WAYBILL or THERMAL_AIR_WAYBILL)
+  let createType = targetType;
+  if (stTarget === 'FAILED' && stAlt !== 'FAILED') {
+    createType = altType;
+  } else {
+    const paramRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_parameter', {
+      method: 'POST',
+      body: { order_list: [orderRef] },
+    }).catch(() => null);
+    const p = paramRes?.response?.result_list?.[0];
+    const suggested = String(p?.suggest_shipping_document_type || '').trim();
+    if (suggested === 'NORMAL_AIR_WAYBILL' || suggested === 'THERMAL_AIR_WAYBILL') {
+      createType = suggested;
+    } else if (stTarget === 'PROCESSING' && stAlt !== 'PROCESSING' && stAlt !== 'FAILED') {
+      createType = altType;
+    }
   }
-  return first;
+
+  const currentSt = createType === targetType ? stTarget : stAlt;
+  if (currentSt !== 'PROCESSING' && currentSt !== 'READY') {
+    await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/create_shipping_document', {
+      method: 'POST',
+      body: {
+        shipping_document_type: createType,
+        order_list: [{ ...orderRef, shipping_document_type: createType }],
+      },
+    }).catch(() => null);
+  }
+
+  for (const waitMs of [400, 800, 1100, 1300]) {
+    await new Promise((r) => setTimeout(r, waitMs));
+    const st = await checkStatus(createType);
+    if (st === 'READY') return await downloadAndSave(createType);
+    if (st === 'FAILED') break;
+  }
+  return { ok: false, status: 'PROCESSING', triedDocType: createType };
 }
 
 async function shopeeFetchAuth(env, shopId, apiPath, options = {}) {
@@ -1173,6 +1187,29 @@ export default {
         deleted += await deleteOrderLabelsFromR2(env, shopId, sn);
       }));
       return jsonResponse({ ok: true, bound: true, deleted });
+    }
+
+    if (url.pathname === '/api/r2/list' && request.method === 'GET') {
+      if (!env.LABELS_R2) {
+        return jsonResponse({ ok: true, bound: false, count: 0, byDocType: {}, sample: [] });
+      }
+      const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+      const listed = await env.LABELS_R2.list({ prefix: `labels/${tag}/`, limit: 500 }).catch(() => null);
+      const objs = listed?.objects || [];
+      const byDocType = {};
+      for (const o of objs) {
+        const parts = String(o.key || '').split('/');
+        const dt = parts[3] || 'unknown';
+        byDocType[dt] = (byDocType[dt] || 0) + 1;
+      }
+      return jsonResponse({
+        ok: true,
+        bound: true,
+        count: objs.length,
+        truncated: Boolean(listed?.truncated),
+        byDocType,
+        sample: objs.slice(0, 15).map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })),
+      });
     }
 
     if (url.pathname === '/api/shopee/auto-arrange-config') {
@@ -2384,13 +2421,14 @@ export default {
 
       const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
       const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
-      const exposeHeaders = 'X-R2-Bound, X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
+      const exposeHeaders = 'X-R2-Bound, X-R2-Saved, X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
 
-      const buildPdfResponse = (buffer, docType, includedSns, missingSns, failedSns, reasonBySn = null, altDocType = '', altDocSns = []) => {
+      const buildPdfResponse = async (buffer, docType, includedSns, missingSns, failedSns, reasonBySn = null, altDocType = '', altDocSns = []) => {
         const cleanInc = Array.from(new Set(includedSns.filter(Boolean)));
-        // Automatically save single-order PDFs straight into Cloudflare R2 when bound!
+        // Await R2 save before responding so Cloudflare Workers never cancels the upload!
+        let r2Saved = false;
         if (env.LABELS_R2 && cleanInc.length === 1 && buffer) {
-          storeLabelPdfInR2(env, shopId, cleanInc[0], docType, buffer).catch(() => null);
+          r2Saved = await storeLabelPdfInR2(env, shopId, cleanInc[0], docType, buffer).catch(() => false);
         }
         const cleanAlt = Array.from(new Set((altDocSns || []).filter((sn) => sn && !cleanInc.includes(sn))));
         const cleanMiss = Array.from(new Set([...missingSns, ...overflowSns].filter((sn) => sn && !cleanInc.includes(sn) && !cleanAlt.includes(sn))));
@@ -2410,6 +2448,7 @@ export default {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `inline; filename="resi-shopee-${cleanInc[0] || 'label'}.pdf"`,
             'X-R2-Bound': env.LABELS_R2 ? '1' : '0',
+            'X-R2-Saved': r2Saved ? '1' : '0',
             'X-Shopee-Doc-Type': docType,
             'X-Shopee-Included-Count': String(cleanInc.length),
             'X-Shopee-Included-Sns': cleanInc.join(','),
@@ -2635,7 +2674,7 @@ export default {
       // Primary attempt with requested docType (no extra get_shipping_document_parameter round-trip!)
       const primary = await fetchPdfForDocType(requestedDocType, true);
       if (primary.ok) {
-        return buildPdfResponse(
+        return await buildPdfResponse(
           primary.buffer,
           primary.docType,
           primary.includedSns,
@@ -2645,6 +2684,23 @@ export default {
           primary.altDocType,
           primary.altDocSns
         );
+      }
+
+      // If requested docType is stuck PROCESSING, do ONE quick check to see if alternate docType is already READY on Shopee
+      if (primary.retryable && fallbackDocType && fallbackDocType !== requestedDocType) {
+        const quickAlt = await fetchPdfForDocType(fallbackDocType, false);
+        if (quickAlt.ok) {
+          return await buildPdfResponse(
+            quickAlt.buffer,
+            quickAlt.docType,
+            quickAlt.includedSns,
+            quickAlt.missingSns,
+            quickAlt.failedSns,
+            quickAlt.reasonBySn,
+            quickAlt.altDocType,
+            quickAlt.altDocSns
+          );
+        }
       }
 
       // Only query get_shipping_document_parameter & fallback docType if primary returned ZERO PDFs and isn't merely still processing
@@ -2667,7 +2723,7 @@ export default {
         if (altType && altType !== requestedDocType) {
           const fallback = await fetchPdfForDocType(altType, true);
           if (fallback.ok) {
-            return buildPdfResponse(
+            return await buildPdfResponse(
               fallback.buffer,
               fallback.docType,
               fallback.includedSns,
@@ -3978,45 +4034,69 @@ export default {
         }
 
         // 24/7 R2 Shipping Label Auto-Cache (PROCESSED) & Auto-Delete (SHIPPED/CANCELLED)
+        // Uses 1 single R2.list() call instead of 120 head() calls so Cron stays well under 50 subrequests!
         if (env.LABELS_R2 && saved.access_token) {
-          const procList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
-            method: 'GET',
-            accessToken: saved.access_token,
-            shopId: targetShopId,
-            query: {
-              time_range_field: 'update_time',
-              time_from: nowSec - 7 * 86400,
-              time_to: nowSec,
-              page_size: 40,
-              order_status: 'PROCESSED',
-            },
-          }).catch(() => null);
-          let cachedCount = 0;
-          for (const po of (procList?.response?.order_list || [])) {
-            if (cachedCount >= 3) break;
-            if (!po?.order_sn) continue;
-            const r = await ensureOrderLabelCachedInR2(env, targetShopId, po.order_sn, 'THERMAL_AIR_WAYBILL').catch(() => null);
-            if (r && !r.alreadyCached && !r.skipped) cachedCount++;
-          }
-
-          // Purge lingering labels for orders moved to SHIPPED or CANCELLED in the last 24h
-          const purgeFrom = nowSec - 86400;
-          for (const purgeStatus of ['SHIPPED', 'CANCELLED']) {
-            const pList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+          const envTag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+          const shopPrefix = `labels/${envTag}/${String(targetShopId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}/`;
+          const [r2List, procList] = await Promise.all([
+            env.LABELS_R2.list({ prefix: shopPrefix, limit: 1000 }).catch(() => null),
+            shopeeFetch(env, '/api/v2/order/get_order_list', {
               method: 'GET',
               accessToken: saved.access_token,
               shopId: targetShopId,
               query: {
                 time_range_field: 'update_time',
-                time_from: purgeFrom,
+                time_from: nowSec - 7 * 86400,
                 time_to: nowSec,
-                page_size: 30,
-                order_status: purgeStatus,
+                page_size: 40,
+                order_status: 'PROCESSED',
               },
-            }).catch(() => null);
-            for (const item of (pList?.response?.order_list || [])) {
-              if (!item?.order_sn) continue;
-              await deleteOrderLabelsFromR2(env, targetShopId, item.order_sn).catch(() => null);
+            }).catch(() => null),
+          ]);
+
+          const cachedKeysBySn = new Map();
+          for (const obj of (r2List?.objects || [])) {
+            const m = String(obj.key || '').match(/\/([^/]+)\.pdf$/);
+            if (!m) continue;
+            const sn = m[1];
+            if (!cachedKeysBySn.has(sn)) cachedKeysBySn.set(sn, []);
+            cachedKeysBySn.get(sn).push(obj.key);
+          }
+
+          // Cache up to 3 uncached PROCESSED orders per cron tick (skip already-cached in memory!)
+          let cachedCount = 0;
+          for (const po of (procList?.response?.order_list || [])) {
+            if (cachedCount >= 3) break;
+            const sn = String(po?.order_sn || '').trim();
+            if (!sn || cachedKeysBySn.has(sn)) continue;
+            const r = await ensureOrderLabelCachedInR2(env, targetShopId, sn, 'THERMAL_AIR_WAYBILL').catch(() => null);
+            if (r && !r.alreadyCached && !r.skipped) cachedCount++;
+          }
+
+          // Purge cached R2 keys ONLY if they actually exist in R2 AND transitioned to SHIPPED/CANCELLED
+          if (cachedKeysBySn.size > 0) {
+            const purgeFrom = nowSec - 86400;
+            for (const purgeStatus of ['SHIPPED', 'CANCELLED']) {
+              const pList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
+                method: 'GET',
+                accessToken: saved.access_token,
+                shopId: targetShopId,
+                query: {
+                  time_range_field: 'update_time',
+                  time_from: purgeFrom,
+                  time_to: nowSec,
+                  page_size: 40,
+                  order_status: purgeStatus,
+                },
+              }).catch(() => null);
+              for (const item of (pList?.response?.order_list || [])) {
+                const sn = String(item?.order_sn || '').trim();
+                const keys = cachedKeysBySn.get(sn);
+                if (!keys?.length) continue;
+                for (const k of keys) {
+                  await env.LABELS_R2.delete(k).catch(() => null);
+                }
+              }
             }
           }
         }
