@@ -160,6 +160,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidShippingLabel(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderSn', 'shopId', 'trackingNumber', 'docType',
+          'contentType', 'pdfBase64', 'byteSize', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderSn', 'shopId', 'trackingNumber', 'docType',
+          'contentType', 'pdfBase64', 'byteSize', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.orderSn is string && data.orderSn.size() >= 3 && data.orderSn.size() <= 64 && data.orderSn.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.shopId is string && data.shopId.size() <= 40
+        && data.trackingNumber is string && data.trackingNumber.size() <= 80
+        && data.docType is string && data.docType in ['THERMAL_AIR_WAYBILL', 'NORMAL_AIR_WAYBILL']
+        && data.contentType is string && data.contentType in ['application/pdf']
+        && data.pdfBase64 is string && data.pdfBase64.size() >= 16 && data.pdfBase64.size() <= 900000
+        && data.byteSize is int && data.byteSize >= 100 && data.byteSize <= 700000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /orders/{orderId} {
       allow get: if isSignedIn() && isValidId(orderId) && (resource == null || isOwner(existing().ownerId));
@@ -317,6 +338,28 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/aiChatSettings/$(userId)).data.ownerId == request.auth.uid
           && isOwner(existing().ownerId);
       }
+    }
+
+    match /shippingLabels/{labelId} {
+      allow get: if isSignedIn() && isValidId(labelId) && (resource == null || isOwner(existing().ownerId));
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(labelId)
+        && isValidShippingLabel(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(labelId)
+        && isValidShippingLabel(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderSn == existing().orderSn
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shopId', 'trackingNumber', 'docType', 'contentType', 'pdfBase64', 'byteSize', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(labelId) && isOwner(existing().ownerId);
     }
   }
 }

@@ -136,6 +136,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "orderIndex", "question", "answer", "createdAt", "updatedAt"]
+    },
+    "ShippingLabel": {
+      "title": "ShippingLabel",
+      "description": "Cached official Shopee shipping label PDF stored while order is in_process and deleted when shipped or canceled.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "description": "Firebase Auth UID of the seller owning this label." },
+        "orderSn": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "maxLength": 40 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "docType": { "type": "string", "enum": ["THERMAL_AIR_WAYBILL", "NORMAL_AIR_WAYBILL"] },
+        "contentType": { "type": "string", "enum": ["application/pdf"] },
+        "pdfBase64": { "type": "string", "minLength": 16, "maxLength": 900000, "description": "Base64-encoded single-order shipping label PDF bounded safely under Firestore 1 MiB limit." },
+        "byteSize": { "type": "integer", "description": "Original PDF byte size (100 to 700000)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orderSn", "shopId", "trackingNumber", "docType", "contentType", "pdfBase64", "byteSize", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -162,6 +180,10 @@
     "/aiChatSettings/{userId}/faqs/{faqId}": {
       "schema": { "$ref": "#/entities/AiChatFaq" },
       "description": "Unlimited ordered FAQ guides belonging to a user's AI chat settings."
+    },
+    "/shippingLabels/{labelId}": {
+      "schema": { "$ref": "#/entities/ShippingLabel" },
+      "description": "Auto-cached official Shopee shipping label PDFs scoped by ownerId while order is in_process."
     }
   }
 }

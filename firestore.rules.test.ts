@@ -103,5 +103,32 @@ export const DIRTY_DOZEN_CASES = [
     auth: { uid: 'seller_A', email_verified: true },
     payload: { ownerId: 'seller_A' },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    name: '13. ShippingLabel Oversized Base64 Payload (> 900KB)',
+    collection: 'shippingLabels',
+    docId: 'shopee_261214TEST1',
+    op: 'create',
+    auth: { uid: 'seller_A', email_verified: true },
+    payload: { ownerId: 'seller_A', orderSn: '261214TEST1', contentType: 'application/pdf', byteSize: 800000 },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    name: '14. ShippingLabel Invalid Content Type',
+    collection: 'shippingLabels',
+    docId: 'shopee_261214TEST2',
+    op: 'create',
+    auth: { uid: 'seller_A', email_verified: true },
+    payload: { ownerId: 'seller_A', orderSn: '261214TEST2', contentType: 'text/html' },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    name: '15. ShippingLabel Cross-Tenant Delete',
+    collection: 'shippingLabels',
+    docId: 'shopee_261214OTHER',
+    op: 'delete',
+    existingOwner: 'seller_B',
+    auth: { uid: 'seller_A', email_verified: true },
+    expected: 'PERMISSION_DENIED'
   }
 ];

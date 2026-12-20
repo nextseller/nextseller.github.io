@@ -7,6 +7,7 @@
 4. Orders contain buyer PII (`buyerName`, `buyerPhone`, `buyerAddress`) and therefore `get` and `list` are strictly restricted to `resource.data.ownerId == request.auth.uid`.
 5. Terminal order statuses (`completed`, `voided`, and finalized `cancel` where `cancelPending == false`) cannot be mutated via client updates.
 6. Line item arrays (`items`) are strictly bounded (`1 <= items.size() <= 20`) with element map & SKU/qty checks.
+7. Cached shipping labels in `/shippingLabels/{labelId}` belong strictly to `ownerId == request.auth.uid`, enforce `contentType == 'application/pdf'`, `docType in ['THERMAL_AIR_WAYBILL', 'NORMAL_AIR_WAYBILL']`, `16 <= pdfBase64.size() <= 900000`, `100 <= byteSize <= 700000`, immutable `ownerId`/`orderSn`/`createdAt`, and allow owner-only `get`, `list`, `create`, `update`, and `delete`.
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. **Identity Spoofing on Order Create**: `{ ownerId: "other-uid", ... }` -> DENIED (`ownerId != request.auth.uid`).
