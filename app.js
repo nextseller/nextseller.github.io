@@ -2629,7 +2629,7 @@ function renderOrdersTable() {
         <div class="order-header-flex">
           <div class="order-header-left" style="position:sticky;left:10px;background:#F7F8FA;padding-right:10px;">
             <input type="checkbox" class="order-row-cb" data-id="${ord.id}" ${checked ? 'checked' : ''} aria-label="Pilih pesanan ${escHtml(ord.internalNo)}" />
-            <span class="order-internal-no">${escHtml(ord.internalNo)}</span>
+            <span class="order-internal-no order-no-link" data-open-detail="${ord.id}" role="button" tabindex="0" title="Klik untuk lihat detail pesanan">${escHtml(ord.internalNo)}</span>
             <button type="button" class="copy-btn" data-copy="${escHtml(ord.internalNo)}" data-copy-label="Order No." title="Salin nomor internal">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
@@ -2675,7 +2675,7 @@ function renderOrdersTable() {
       </td>
       <td>
         <div class="font-mono" style="font-weight:600;color:var(--text-main);">
-          ${escHtml(ord.orderSn)}
+          <span class="order-no-link" data-open-detail="${ord.id}" role="button" tabindex="0" title="Klik untuk lihat detail pesanan">${escHtml(ord.orderSn)}</span>
           <button type="button" class="copy-btn" data-copy="${escHtml(ord.orderSn)}" data-copy-label="Marketplace Order No." title="Salin Order SN">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
@@ -2736,11 +2736,18 @@ function renderOrdersTable() {
     tbody.appendChild(bodyTr);
   }
 
-  // Row click opens full Order Detail Modal
-  tbody.querySelectorAll('tr[data-order-id]').forEach((row) => {
-    row.addEventListener('click', (e) => {
-      if (e.target.closest('input, button, a, select, .dropdown-wrap, .copy-btn')) return;
-      openOrderDetailModal(row.dataset.orderId);
+  // Only Order No. click (or Enter/Space) opens full Order Detail Modal
+  tbody.querySelectorAll('[data-open-detail]').forEach((el) => {
+    const open = (e) => {
+      e.stopPropagation();
+      openOrderDetailModal(el.dataset.openDetail);
+    };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(e);
+      }
     });
   });
 
@@ -5512,8 +5519,8 @@ function renderMobileOrderCards(filteredList = null) {
       <article class="mobile-order-card" data-m-card="${ord.id}">
         <div class="mobile-card-head">
           <div class="mobile-card-ids">
-            <div class="mobile-card-internal">${escHtml(ord.internalNo)}</div>
-            <div class="mobile-card-sn">${escHtml(ord.orderSn)}</div>
+            <div class="mobile-card-internal order-no-link" data-open-detail="${ord.id}" role="button" tabindex="0" title="Klik untuk lihat detail pesanan">${escHtml(ord.internalNo)}</div>
+            <div class="mobile-card-sn order-no-link" data-open-detail="${ord.id}" role="button" tabindex="0" title="Klik untuk lihat detail pesanan">${escHtml(ord.orderSn)}</div>
           </div>
           <div class="mobile-card-store" title="${escHtml(storeShort)}">
             ${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}
@@ -5554,10 +5561,17 @@ function renderMobileOrderCards(filteredList = null) {
     `;
   }).join('');
 
-  listEl.querySelectorAll('[data-m-card]').forEach(card => {
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      openOrderDetailModal(card.dataset.mCard);
+  listEl.querySelectorAll('[data-open-detail]').forEach(el => {
+    const open = (e) => {
+      e.stopPropagation();
+      openOrderDetailModal(el.dataset.openDetail);
+    };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(e);
+      }
     });
   });
 

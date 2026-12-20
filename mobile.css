@@ -528,6 +528,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex-direction: column;
   gap: 10px;
 }
+.order-no-link {
+  cursor: pointer;
+}
+.order-no-link:hover,
+.order-no-link:focus-visible,
+.order-no-link:active {
+  color: var(--erp-purple);
+  text-decoration: underline;
+  outline: none;
+}
 .mobile-card-head {
   display: flex;
   align-items: flex-start;

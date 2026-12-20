@@ -716,7 +716,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   vertical-align: middle;
 }
 .copy-btn:hover { color: var(--erp-purple); }
-.order-body-row { cursor: pointer; }
+.order-no-link {
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.order-no-link:hover,
+.order-no-link:focus-visible {
+  color: var(--erp-purple);
+  text-decoration: underline;
+  outline: none;
+}
 .order-body-row td {
   padding: 10px;
   vertical-align: top;
