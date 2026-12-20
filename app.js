@@ -2208,7 +2208,6 @@ function getFilteredOrders(options = {}) {
 
       if (ignoreFilterGroup !== 'printStatus') {
         if (filters.printStatus === 'Ready to Print(label)' && getOrderLabelReadyState(ord).state !== 'ready') return false;
-        if (filters.printStatus === 'Unable to Print(label)' && getOrderLabelReadyState(ord).state !== 'unable') return false;
         if (filters.printStatus === 'Not Printed(label)' && ord.labelPrinted) return false;
         if (filters.printStatus === 'Printed(label)' && !ord.labelPrinted) return false;
         if ((filters.printStatus === 'Not Printed(summary list)' || filters.printStatus === 'Not Printed(pick list)') && ord.pickListPrinted) return false;
@@ -5625,7 +5624,6 @@ function openMobileFilterSheet() {
     ${mkSelect('mfWarehouse', 'Warehouse / Gudang', warehouses, filters.warehouse)}
     ${mkSelect('mfPrintStatus', 'Print Status (Resi / Summary)', [
       ['Ready to Print(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Ready to Print(label)')).length],
-      ['Unable to Print(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Unable to Print(label)')).length],
       ['Not Printed(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Not Printed(label)')).length],
       ['Printed(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Printed(label)')).length],
       ['Not Printed(summary list)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Not Printed(summary list)')).length],
@@ -6747,7 +6745,6 @@ function matchesChipValue(ord, groupKey, val) {
   if (groupKey === 'warehouse') return (ord.warehouse || 'Default Warehouse') === val;
   if (groupKey === 'printStatus') {
     if (val === 'Ready to Print(label)') return getOrderLabelReadyState(ord).state === 'ready';
-    if (val === 'Unable to Print(label)') return getOrderLabelReadyState(ord).state === 'unable';
     if (val === 'Not Printed(label)') return !ord.labelPrinted;
     if (val === 'Printed(label)') return Boolean(ord.labelPrinted);
     if (val === 'Not Printed(summary list)' || val === 'Not Printed(pick list)') return !ord.pickListPrinted;
@@ -8229,10 +8226,84 @@ const mktState = {
   discSelected: new Set(),
   fsSelected: new Set(),
   boostSelected: new Set(),
+  discOverrides: {},
+  fsOverrides: {},
+  discSearch: '',
+  fsSearch: '',
+  boostSearch: '',
   activeTab: 'discount',
   fsMode: 'single',
   loadedForShop: ''
 };
+
+function computeMktPromoPrice(origPrice, override, fallbackPct = 10) {
+  const base = Math.max(0, Number(origPrice || 0));
+  const mode = override?.mode === 'price' ? 'price' : 'pct';
+  if (mode === 'price') {
+    const p = Math.max(100, Math.round(Number(override?.value || base || 100)));
+    const pct = base > 0 ? Math.max(0, Math.min(99, Math.round((1 - p / base) * 100))) : 0;
+    return { mode: 'price', promoPrice: p, pct };
+  }
+  const pctRaw = override?.value !== undefined && override?.value !== '' && Number.isFinite(Number(override.value))
+    ? Number(override.value)
+    : Number(fallbackPct || 10);
+  const pct = Math.max(1, Math.min(99, Math.round(pctRaw)));
+  const promoPrice = Math.max(100, Math.round(base * (1 - pct / 100)));
+  return { mode: 'pct', promoPrice, pct };
+}
+
+function getActiveFsDefaultPct() {
+  if (mktState.fsMode === 'bulk') return Number(document.getElementById('mktFsBulkDiscount')?.value || 15);
+  if (mktState.fsMode === 'recurring') return Number(document.getElementById('mktFsRecDiscount')?.value || 15);
+  return Number(document.getElementById('mktFsSingleDiscount')?.value || 15);
+}
+
+function getActiveFsDefaultStock() {
+  if (mktState.fsMode === 'bulk') return Math.max(1, Number(document.getElementById('mktFsBulkStock')?.value || 10));
+  if (mktState.fsMode === 'recurring') return Math.max(1, Number(document.getElementById('mktFsRecStock')?.value || 10));
+  return Math.max(1, Number(document.getElementById('mktFsSingleStock')?.value || 10));
+}
+
+function formatEpochForDatetimeLocal(sec) {
+  if (!sec) return '';
+  const d = new Date(Number(sec) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function closeMktModal() {
+  const existing = document.getElementById('mktModalBackdrop');
+  if (existing) existing.remove();
+}
+
+function openMktModal({ title, bodyHtml, footerHtml = '', onMount = null }) {
+  closeMktModal();
+  const wrap = document.createElement('div');
+  wrap.id = 'mktModalBackdrop';
+  wrap.className = 'mkt-modal-backdrop';
+  wrap.innerHTML = `
+    <div class="mkt-modal-card" role="dialog" aria-modal="true">
+      <div class="mkt-modal-head">
+        <h3>${escHtml(title || 'Detail Promo')}</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="mktModalCloseBtn" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="mkt-modal-body">${bodyHtml}</div>
+      ${footerHtml ? `<div class="mkt-modal-foot">${footerHtml}</div>` : ''}
+    </div>
+  `;
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeMktModal(); });
+  wrap.querySelector('#mktModalCloseBtn')?.addEventListener('click', closeMktModal);
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      closeMktModal();
+      document.removeEventListener('keydown', onKey);
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  if (typeof onMount === 'function') onMount(wrap);
+}
 
 function setMktBanner(msg, type = 'warn') {
   const el = document.getElementById('mktStatusBanner');
@@ -8320,6 +8391,7 @@ function getGroupedMktProducts() {
       byItem.set(id, {
         item_id: Number(id),
         name: p.name || p.item_name || `Item #${id}`,
+        sku: p.sku || p.item_sku || '',
         image_url: p.image_url || p.image || p.imageUrl || '',
         minPrice: Number(p.price || p.original_price || 0),
         totalStock: 0,
@@ -8329,6 +8401,7 @@ function getGroupedMktProducts() {
     const grp = byItem.get(id);
     const pr = Number(p.price || p.original_price || 0);
     if (pr > 0 && (grp.minPrice <= 0 || pr < grp.minPrice)) grp.minPrice = pr;
+    if (!grp.sku && p.sku) grp.sku = p.sku;
     grp.totalStock += Number(p.stock || 0);
     if (p.model_id) {
       grp.models.push({
@@ -8340,6 +8413,23 @@ function getGroupedMktProducts() {
     }
   }
   return Array.from(byItem.values());
+}
+
+function findMktProductMeta(itemId) {
+  const id = String(itemId || '');
+  const grouped = getGroupedMktProducts().find(g => String(g.item_id) === id);
+  if (grouped) return grouped;
+  const local = (state.products || []).find(p => String(p.item_id || p.itemId || '') === id);
+  if (local) {
+    return {
+      item_id: Number(id),
+      name: local.name || local.item_name || `Item #${id}`,
+      image_url: local.image_url || local.image || local.imageUrl || '',
+      minPrice: Number(local.price || local.original_price || 0),
+      totalStock: Number(local.stock || 0)
+    };
+  }
+  return { item_id: Number(id), name: `Item #${id}`, image_url: '', minPrice: 0, totalStock: 0 };
 }
 
 function renderMktProductPickers() {
@@ -8366,37 +8456,288 @@ function renderMktProductPickers() {
     return;
   }
 
-  const renderRow = (p, selectedSet, key) => {
-    const itemId = String(p.item_id || '');
-    const checked = selectedSet.has(itemId) ? 'checked' : '';
-    const img = p.image_url || '';
-    const varLabel = p.models.length ? ` · ${p.models.length} varian` : '';
-    return `
-      <label class="mkt-product-row">
-        <input type="checkbox" data-mkt-pick="${key}" data-item-id="${escHtml(itemId)}" ${checked} />
-        ${img ? `<img src="${escHtml(img)}" alt="" class="mkt-product-thumb" />` : `<div class="mkt-product-thumb"></div>`}
-        <div class="mkt-product-meta">
-          <div class="mkt-product-name">${escHtml(p.name)}</div>
-          <div class="mkt-product-sub">${escHtml(formatIDR(p.minPrice))} · Stok: ${p.totalStock}${varLabel} · ID: ${escHtml(itemId)}</div>
-        </div>
-      </label>`;
+  const filterList = (q) => {
+    const kw = String(q || '').trim().toLowerCase();
+    if (!kw) return prods;
+    return prods.filter(p =>
+      String(p.name || '').toLowerCase().includes(kw) ||
+      String(p.sku || '').toLowerCase().includes(kw) ||
+      String(p.item_id || '').includes(kw)
+    );
   };
 
-  if (discList) discList.innerHTML = prods.map(p => renderRow(p, mktState.discSelected, 'disc')).join('');
-  if (fsList) fsList.innerHTML = prods.map(p => renderRow(p, mktState.fsSelected, 'fs')).join('');
-  if (boostList) boostList.innerHTML = prods.map(p => renderRow(p, mktState.boostSelected, 'boost')).join('');
+  const renderRow = (p, selectedSet, key) => {
+    const itemId = String(p.item_id || '');
+    const isChecked = selectedSet.has(itemId);
+    const img = p.image_url || '';
+    const varLabel = p.models.length ? ` · ${p.models.length} varian` : '';
+    let overrideHtml = '';
+    if (isChecked && (key === 'disc' || key === 'fs')) {
+      const storeMap = key === 'disc' ? mktState.discOverrides : mktState.fsOverrides;
+      const defaultPct = key === 'disc' ? Number(document.getElementById('mktDiscPercent')?.value || 10) : getActiveFsDefaultPct();
+      const ov = storeMap[itemId] || { mode: 'pct', value: defaultPct, stock: getActiveFsDefaultStock() };
+      const calc = computeMktPromoPrice(p.minPrice, ov, defaultPct);
+      const valInput = ov.mode === 'price' ? (ov.value || calc.promoPrice) : (ov.value ?? defaultPct);
+      overrideHtml = `
+        <div class="mkt-product-override" data-ov-wrap="${key}:${escHtml(itemId)}">
+          <select data-ov-mode="${key}" data-item-id="${escHtml(itemId)}">
+            <option value="pct"${ov.mode === 'pct' ? ' selected' : ''}>Diskon (%)</option>
+            <option value="price"${ov.mode === 'price' ? ' selected' : ''}>Harga (Rp)</option>
+          </select>
+          <input type="number" min="${ov.mode === 'price' ? 100 : 1}" ${ov.mode === 'pct' ? 'max="99"' : ''} step="any" data-ov-val="${key}" data-item-id="${escHtml(itemId)}" value="${escHtml(String(valInput))}" style="width:92px;" placeholder="${ov.mode === 'price' ? 'Harga promo' : '%'}" />
+          ${key === 'fs' ? `<input type="number" min="1" data-ov-stock="${escHtml(itemId)}" value="${escHtml(String(ov.stock || getActiveFsDefaultStock()))}" style="width:72px;" placeholder="Stok" title="Stok promo Flash Sale" />` : ''}
+          <span class="mkt-price-preview" data-ov-prev="${key}:${escHtml(itemId)}">${escHtml(formatIDR(p.minPrice))} → ${escHtml(formatIDR(calc.promoPrice))} (-${calc.pct}%)</span>
+        </div>`;
+    }
+    return `
+      <div class="mkt-product-row" style="flex-direction:column;align-items:stretch;gap:2px;">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0;">
+          <input type="checkbox" data-mkt-pick="${key}" data-item-id="${escHtml(itemId)}" ${isChecked ? 'checked' : ''} />
+          ${img ? `<img src="${escHtml(img)}" alt="" class="mkt-product-thumb" />` : `<div class="mkt-product-thumb"></div>`}
+          <div class="mkt-product-meta">
+            <div class="mkt-product-name">${escHtml(p.name)}</div>
+            <div class="mkt-product-sub">${escHtml(formatIDR(p.minPrice))} · Stok: ${p.totalStock}${varLabel} · ID: ${escHtml(itemId)}</div>
+          </div>
+        </label>
+        ${overrideHtml}
+      </div>`;
+  };
+
+  const renderContainer = (el, key, set, q) => {
+    if (!el) return;
+    const filtered = filterList(q);
+    el.innerHTML = filtered.length
+      ? filtered.map(p => renderRow(p, set, key)).join('')
+      : `<div style="padding:14px;font-size:12px;color:var(--text-muted);">Tidak ada produk cocok dengan pencarian.</div>`;
+  };
+
+  renderContainer(discList, 'disc', mktState.discSelected, mktState.discSearch);
+  renderContainer(fsList, 'fs', mktState.fsSelected, mktState.fsSearch);
+  renderContainer(boostList, 'boost', mktState.boostSelected, mktState.boostSearch);
 
   document.querySelectorAll('[data-mkt-pick]').forEach(cb => {
     cb.addEventListener('change', () => {
       const id = cb.dataset.itemId;
-      const set = cb.dataset.mktPick === 'disc' ? mktState.discSelected
-        : (cb.dataset.mktPick === 'fs' ? mktState.fsSelected : mktState.boostSelected);
-      if (cb.checked) set.add(id);
-      else set.delete(id);
-      updateCounts();
+      const key = cb.dataset.mktPick;
+      const set = key === 'disc' ? mktState.discSelected
+        : (key === 'fs' ? mktState.fsSelected : mktState.boostSelected);
+      if (cb.checked) {
+        set.add(id);
+        if (key === 'disc' && !mktState.discOverrides[id]) {
+          mktState.discOverrides[id] = { mode: 'pct', value: Number(document.getElementById('mktDiscPercent')?.value || 10) };
+        }
+        if (key === 'fs' && !mktState.fsOverrides[id]) {
+          mktState.fsOverrides[id] = { mode: 'pct', value: getActiveFsDefaultPct(), stock: getActiveFsDefaultStock() };
+        }
+      } else {
+        set.delete(id);
+      }
+      if (key === 'boost') renderMktBoostUI();
+      renderMktProductPickers();
     });
   });
+
+  const updatePreview = (key, id) => {
+    const prod = prods.find(x => String(x.item_id) === String(id));
+    if (!prod) return;
+    const storeMap = key === 'disc' ? mktState.discOverrides : mktState.fsOverrides;
+    const defPct = key === 'disc' ? Number(document.getElementById('mktDiscPercent')?.value || 10) : getActiveFsDefaultPct();
+    const calc = computeMktPromoPrice(prod.minPrice, storeMap[id], defPct);
+    const prevEl = document.querySelector(`[data-ov-prev="${key}:${id}"]`);
+    if (prevEl) prevEl.textContent = `${formatIDR(prod.minPrice)} → ${formatIDR(calc.promoPrice)} (-${calc.pct}%)`;
+  };
+
+  document.querySelectorAll('[data-ov-mode]').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const key = sel.dataset.ovMode;
+      const id = sel.dataset.itemId;
+      const prod = prods.find(x => String(x.item_id) === String(id));
+      const storeMap = key === 'disc' ? mktState.discOverrides : mktState.fsOverrides;
+      const prev = storeMap[id] || { mode: 'pct', value: key === 'disc' ? 10 : getActiveFsDefaultPct(), stock: getActiveFsDefaultStock() };
+      const calc = computeMktPromoPrice(prod?.minPrice || 0, prev, key === 'disc' ? 10 : getActiveFsDefaultPct());
+      storeMap[id] = sel.value === 'price'
+        ? { ...prev, mode: 'price', value: calc.promoPrice }
+        : { ...prev, mode: 'pct', value: Math.max(1, calc.pct || 10) };
+      renderMktProductPickers();
+    });
+  });
+
+  document.querySelectorAll('[data-ov-val]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const key = inp.dataset.ovVal;
+      const id = inp.dataset.itemId;
+      const storeMap = key === 'disc' ? mktState.discOverrides : mktState.fsOverrides;
+      if (!storeMap[id]) storeMap[id] = { mode: 'pct', value: 10, stock: getActiveFsDefaultStock() };
+      storeMap[id].value = Number(inp.value || 0);
+      updatePreview(key, id);
+    });
+  });
+
+  document.querySelectorAll('[data-ov-stock]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      const id = inp.dataset.ovStock;
+      if (!mktState.fsOverrides[id]) mktState.fsOverrides[id] = { mode: 'pct', value: getActiveFsDefaultPct(), stock: getActiveFsDefaultStock() };
+      mktState.fsOverrides[id].stock = Math.max(1, Number(inp.value || 1));
+    });
+  });
+
   updateCounts();
+}
+
+async function openDiscountEditModal(discountId, fallbackObj = null) {
+  openMktModal({
+    title: `Edit Diskon #${discountId}`,
+    bodyHtml: `<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--text-muted);">Memuat detail promo diskon dari Shopee...</div>`
+  });
+  try {
+    const data = await mktFetch(`/api/shopee/marketing/discounts/detail?shop_id=${encodeURIComponent(mktState.shopId)}&discount_id=${encodeURIComponent(discountId)}`);
+    const disc = data.discount || fallbackObj || {};
+    const items = Array.isArray(data.items) ? data.items : (disc.item_list || []);
+    const rowState = [];
+
+    const itemsHtml = !items.length
+      ? `<div style="font-size:12px;color:var(--text-muted);">Belum ada produk di promo diskon ini.</div>`
+      : items.map((it, idx) => {
+          const meta = findMktProductMeta(it.item_id);
+          const models = Array.isArray(it.model_list) && it.model_list.length ? it.model_list : null;
+          if (models) {
+            return models.map((m, mIdx) => {
+              const orig = Number(m.model_original_price || meta.minPrice || 0);
+              const promo = Number(m.model_promotion_price || orig);
+              const key = `${idx}_${mIdx}`;
+              rowState.push({ key, item_id: it.item_id, model_id: m.model_id, purchase_limit: it.purchase_limit || 0, orig, mode: 'price', value: promo });
+              return `
+                <div class="mkt-boost-card" style="flex-wrap:wrap;gap:8px;">
+                  ${meta.image_url ? `<img src="${escHtml(meta.image_url)}" class="mkt-boost-thumb" alt="" />` : `<div class="mkt-boost-thumb"></div>`}
+                  <div class="mkt-boost-meta">
+                    <div class="mkt-boost-name">${escHtml(it.item_name || meta.name)}</div>
+                    <div class="mkt-boost-sub">Varian: ${escHtml(m.model_name || m.model_id)} · Asli: ${escHtml(formatIDR(orig))}</div>
+                  </div>
+                  <div class="mkt-product-override" style="border-top:none;margin-top:0;padding-top:0;">
+                    <select data-de-mode="${key}"><option value="pct">%</option><option value="price" selected>Rp</option></select>
+                    <input type="number" data-de-val="${key}" value="${promo}" style="width:94px;" />
+                    <span class="mkt-price-preview" data-de-prev="${key}">${escHtml(formatIDR(promo))}</span>
+                  </div>
+                </div>`;
+            }).join('');
+          }
+          const orig = Number(it.item_original_price || meta.minPrice || 0);
+          const promo = Number(it.item_promotion_price || orig);
+          const key = `${idx}_0`;
+          rowState.push({ key, item_id: it.item_id, model_id: null, purchase_limit: it.purchase_limit || 0, orig, mode: 'price', value: promo });
+          return `
+            <div class="mkt-boost-card" style="flex-wrap:wrap;gap:8px;">
+              ${meta.image_url ? `<img src="${escHtml(meta.image_url)}" class="mkt-boost-thumb" alt="" />` : `<div class="mkt-boost-thumb"></div>`}
+              <div class="mkt-boost-meta">
+                <div class="mkt-boost-name">${escHtml(it.item_name || meta.name)}</div>
+                <div class="mkt-boost-sub">ID: ${escHtml(String(it.item_id))} · Asli: ${escHtml(formatIDR(orig))}</div>
+              </div>
+              <div class="mkt-product-override" style="border-top:none;margin-top:0;padding-top:0;">
+                <select data-de-mode="${key}"><option value="pct">%</option><option value="price" selected>Rp</option></select>
+                <input type="number" data-de-val="${key}" value="${promo}" style="width:94px;" />
+                <span class="mkt-price-preview" data-de-prev="${key}">${escHtml(formatIDR(promo))}</span>
+              </div>
+            </div>`;
+        }).join('');
+
+    openMktModal({
+      title: `Edit Diskon · ${disc.discount_name || `#${discountId}`}`,
+      bodyHtml: `
+        <div class="form-grid">
+          <div class="field-group" style="grid-column:1 / -1;">
+            <label class="field-label">Nama Promo Diskon</label>
+            <input type="text" id="mktEditDiscName" class="erp-input" value="${escHtml(disc.discount_name || '')}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Mulai (WIB)</label>
+            <input type="datetime-local" id="mktEditDiscStart" class="erp-input" value="${escHtml(formatEpochForDatetimeLocal(disc.start_time))}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Berakhir (WIB)</label>
+            <input type="datetime-local" id="mktEditDiscEnd" class="erp-input" value="${escHtml(formatEpochForDatetimeLocal(disc.end_time))}" />
+          </div>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Produk dalam Promo (${items.length}) — pilih Diskon (%) atau Harga (Rp)</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">${itemsHtml}</div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary btn-sm" id="mktEditDiscCancelBtn">Batal</button>
+        <button type="button" class="btn btn-primary btn-sm" id="mktEditDiscSaveBtn">Simpan Perubahan</button>
+      `,
+      onMount: (wrap) => {
+        wrap.querySelector('#mktEditDiscCancelBtn')?.addEventListener('click', closeMktModal);
+        const updPrev = (r) => {
+          const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 10);
+          const pEl = wrap.querySelector(`[data-de-prev="${r.key}"]`);
+          if (pEl) pEl.textContent = `${formatIDR(calc.promoPrice)} (-${calc.pct}%)`;
+        };
+        rowState.forEach(r => {
+          updPrev(r);
+          wrap.querySelector(`[data-de-mode="${r.key}"]`)?.addEventListener('change', (e) => {
+            const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 10);
+            r.mode = e.target.value;
+            r.value = r.mode === 'price' ? calc.promoPrice : Math.max(1, calc.pct || 10);
+            const vi = wrap.querySelector(`[data-de-val="${r.key}"]`);
+            if (vi) vi.value = String(r.value);
+            updPrev(r);
+          });
+          wrap.querySelector(`[data-de-val="${r.key}"]`)?.addEventListener('input', (e) => {
+            r.value = Number(e.target.value || 0);
+            updPrev(r);
+          });
+        });
+        wrap.querySelector('#mktEditDiscSaveBtn')?.addEventListener('click', async () => {
+          const btn = wrap.querySelector('#mktEditDiscSaveBtn');
+          if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
+          try {
+            const byItem = new Map();
+            for (const r of rowState) {
+              const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 10);
+              if (!byItem.has(r.item_id)) {
+                byItem.set(r.item_id, { item_id: r.item_id, purchase_limit: r.purchase_limit || 0, models: [], singlePrice: null });
+              }
+              const entry = byItem.get(r.item_id);
+              if (r.model_id) entry.models.push({ model_id: r.model_id, promotion_price: calc.promoPrice });
+              else entry.singlePrice = calc.promoPrice;
+            }
+            const payloadItems = Array.from(byItem.values()).map(it => (
+              it.models.length
+                ? { item_id: it.item_id, purchase_limit: it.purchase_limit, model_list: it.models }
+                : { item_id: it.item_id, purchase_limit: it.purchase_limit, promotion_price: it.singlePrice }
+            ));
+            const sVal = wrap.querySelector('#mktEditDiscStart')?.value;
+            const eVal = wrap.querySelector('#mktEditDiscEnd')?.value;
+            const payload = {
+              shop_id: mktState.shopId,
+              discount_id: Number(discountId),
+              discount_name: wrap.querySelector('#mktEditDiscName')?.value.trim() || undefined,
+              items: payloadItems
+            };
+            if (sVal && disc.status !== 'ongoing') payload.start_time = Math.floor(new Date(sVal).getTime() / 1000);
+            if (eVal) payload.end_time = Math.floor(new Date(eVal).getTime() / 1000);
+            await mktFetch('/api/shopee/marketing/discounts/update', {
+              method: 'POST',
+              body: JSON.stringify(payload)
+            });
+            showToast('Perubahan promo diskon berhasil disimpan!');
+            closeMktModal();
+            loadMktDiscounts();
+          } catch (err) {
+            showToast('Gagal mengupdate diskon: ' + err.message);
+            if (btn) { btn.disabled = false; btn.textContent = 'Simpan Perubahan'; }
+          }
+        });
+      }
+    });
+  } catch (err) {
+    openMktModal({
+      title: `Edit Diskon #${discountId}`,
+      bodyHtml: `<div style="font-size:12.5px;color:#991B1B;">Gagal memuat detail diskon: ${escHtml(err.message)}</div>`,
+      footerHtml: `<button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('mktModalBackdrop')?.remove()">Tutup</button>`
+    });
+  }
 }
 
 function renderMktDiscountsList() {
@@ -8414,19 +8755,38 @@ function renderMktDiscountsList() {
     const sStr = d.start_time ? new Date(d.start_time * 1000).toLocaleString('id-ID') : '-';
     const eStr = d.end_time ? new Date(d.end_time * 1000).toLocaleString('id-ID') : '-';
     return `
-      <div class="erp-card" style="padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <div style="min-width:0;">
+      <div class="erp-card mkt-clickable-card" data-open-disc="${escHtml(String(id))}" style="padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
           <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span>${escHtml(d.discount_name || `Diskon #${id}`)}</span>
             <span class="mkt-status-badge ${badgeCls}">${escHtml(d.status || 'aktif')}</span>
           </div>
           <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escHtml(sStr)} — ${escHtml(eStr)}</div>
         </div>
-        ${st !== 'expired' ? `<button type="button" class="btn btn-danger btn-sm" data-end-discount="${escHtml(String(id))}">Akhiri</button>` : ''}
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          ${st !== 'expired' ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-discount="${escHtml(String(id))}">Edit</button>` : ''}
+          ${st !== 'expired' ? `<button type="button" class="btn btn-danger btn-sm" data-end-discount="${escHtml(String(id))}">Akhiri</button>` : ''}
+        </div>
       </div>`;
   }).join('');
+
+  box.querySelectorAll('[data-open-disc]').forEach(card => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const id = Number(card.dataset.openDisc);
+      openDiscountEditModal(id, list.find(x => Number(x.discount_id || x.discountId) === id));
+    });
+  });
+  box.querySelectorAll('[data-edit-discount]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = Number(btn.dataset.editDiscount);
+      openDiscountEditModal(id, list.find(x => Number(x.discount_id || x.discountId) === id));
+    });
+  });
   box.querySelectorAll('[data-end-discount]').forEach(btn => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
       try {
         await mktFetch('/api/shopee/marketing/discounts/end', {
           method: 'POST',
@@ -8441,6 +8801,238 @@ function renderMktDiscountsList() {
   });
 }
 
+async function openFlashSaleModal(fsObj, mode = 'detail') {
+  const fsId = Number(fsObj?.flash_sale_id || fsObj?.timeslot_id || 0);
+  if (!fsId) return;
+  openMktModal({
+    title: `${mode === 'edit' ? 'Edit' : 'Detail'} Flash Sale #${fsId}`,
+    bodyHtml: `<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--text-muted);">Memuat detail Flash Sale dari Shopee...</div>`
+  });
+  try {
+    const data = await mktFetch(`/api/shopee/marketing/flash-sale/detail?shop_id=${encodeURIComponent(mktState.shopId)}&flash_sale_id=${encodeURIComponent(fsId)}`);
+    const info = data.info || fsObj || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const models = Array.isArray(data.models) ? data.models : [];
+    const sTxt = (info.start_time || fsObj.start_time) ? new Date((info.start_time || fsObj.start_time) * 1000).toLocaleString('id-ID') : '-';
+    const eTxt = (info.end_time || fsObj.end_time) ? new Date((info.end_time || fsObj.end_time) * 1000).toLocaleString('id-ID') : '-';
+    const currentStatus = Number(info.status ?? (fsObj.type === 2 || fsObj.type === 1 ? 1 : 2));
+    const isEdit = mode === 'edit';
+    const rowState = [];
+
+    const modelsByItem = new Map();
+    for (const m of models) {
+      const iid = String(m.item_id || '');
+      if (!modelsByItem.has(iid)) modelsByItem.set(iid, []);
+      modelsByItem.get(iid).push(m);
+    }
+
+    const itemsHtml = !items.length
+      ? `<div style="font-size:12px;color:var(--text-muted);">${escHtml(data.item_error || 'Belum ada produk di dalam Flash Sale ini.')}</div>`
+      : items.map((it, idx) => {
+          const meta = findMktProductMeta(it.item_id);
+          const itemModels = modelsByItem.get(String(it.item_id)) || [];
+          const img = it.image || meta.image_url || '';
+          const name = it.item_name || meta.name || `Item #${it.item_id}`;
+          if (itemModels.length > 0) {
+            return itemModels.map((m, mIdx) => {
+              const orig = Number(m.original_price || meta.minPrice || 0);
+              const promo = Number(m.input_promotion_price || m.promotion_price_with_tax || orig);
+              const stk = Number(m.campaign_stock ?? m.stock ?? 1);
+              const pct = orig > 0 ? Math.max(0, Math.round((1 - promo / orig) * 100)) : 0;
+              const key = `${idx}_${mIdx}`;
+              rowState.push({ key, item_id: Number(it.item_id), model_id: Number(m.model_id), orig, mode: 'price', value: promo, stock: stk, status: m.status === 0 ? 0 : 1 });
+              return `
+                <div class="mkt-boost-card" style="flex-wrap:wrap;gap:8px;">
+                  ${img ? `<img src="${escHtml(img)}" class="mkt-boost-thumb" alt="" />` : `<div class="mkt-boost-thumb"></div>`}
+                  <div class="mkt-boost-meta">
+                    <div class="mkt-boost-name">${escHtml(name)}</div>
+                    <div class="mkt-boost-sub">Varian: ${escHtml(m.model_name || m.model_id)} · Asli: ${escHtml(formatIDR(orig))} · Stok Promo: ${stk}</div>
+                  </div>
+                  ${isEdit
+                    ? `<div class="mkt-product-override" style="border-top:none;margin-top:0;padding-top:0;">
+                        <select data-fse-mode="${key}"><option value="pct">%</option><option value="price" selected>Rp</option></select>
+                        <input type="number" data-fse-val="${key}" value="${promo}" style="width:92px;" />
+                        <input type="number" min="1" data-fse-stock="${key}" value="${stk}" style="width:68px;" title="Stok promo" />
+                        <span class="mkt-price-preview" data-fse-prev="${key}">${escHtml(formatIDR(promo))} (-${pct}%)</span>
+                      </div>`
+                    : `<div style="text-align:right;flex-shrink:0;">
+                        <div style="font-weight:700;font-size:12.5px;color:var(--erp-purple);">${escHtml(formatIDR(promo))}</div>
+                        <div style="font-size:11px;color:var(--text-muted);">-${pct}% · Stok: ${stk}</div>
+                      </div>`}
+                </div>`;
+            }).join('');
+          }
+          const orig = Number(it.original_price || meta.minPrice || 0);
+          const promo = Number(it.input_promotion_price || it.promotion_price_with_tax || orig);
+          const stk = Number(it.campaign_stock ?? it.stock ?? 1);
+          const pct = orig > 0 ? Math.max(0, Math.round((1 - promo / orig) * 100)) : 0;
+          const key = `${idx}_0`;
+          rowState.push({ key, item_id: Number(it.item_id), model_id: null, orig, mode: 'price', value: promo, stock: stk, status: 1 });
+          return `
+            <div class="mkt-boost-card" style="flex-wrap:wrap;gap:8px;">
+              ${img ? `<img src="${escHtml(img)}" class="mkt-boost-thumb" alt="" />` : `<div class="mkt-boost-thumb"></div>`}
+              <div class="mkt-boost-meta">
+                <div class="mkt-boost-name">${escHtml(name)}</div>
+                <div class="mkt-boost-sub">ID: ${escHtml(String(it.item_id))} · Asli: ${escHtml(formatIDR(orig))}</div>
+              </div>
+              ${isEdit
+                ? `<div class="mkt-product-override" style="border-top:none;margin-top:0;padding-top:0;">
+                    <select data-fse-mode="${key}"><option value="pct">%</option><option value="price" selected>Rp</option></select>
+                    <input type="number" data-fse-val="${key}" value="${promo}" style="width:92px;" />
+                    <input type="number" min="1" data-fse-stock="${key}" value="${stk}" style="width:68px;" title="Stok promo" />
+                    <span class="mkt-price-preview" data-fse-prev="${key}">${escHtml(formatIDR(promo))} (-${pct}%)</span>
+                  </div>`
+                : `<div style="text-align:right;flex-shrink:0;">
+                    <div style="font-weight:700;font-size:12.5px;color:var(--erp-purple);">${escHtml(formatIDR(promo))}</div>
+                    <div style="font-size:11px;color:var(--text-muted);">-${pct}% · Stok: ${stk}</div>
+                  </div>`}
+            </div>`;
+        }).join('');
+
+    const statusLabel = fsObj.type === 2 ? 'Berjalan' : (fsObj.type === 1 ? 'Mendatang' : 'Selesai');
+    const badgeCls = fsObj.type === 2 ? 'active' : (fsObj.type === 1 ? 'upcoming' : 'ended');
+
+    openMktModal({
+      title: `${isEdit ? 'Edit' : 'Detail'} Flash Sale #${fsId}`,
+      bodyHtml: `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+          <div><strong>Jadwal:</strong> ${escHtml(sTxt)} — ${escHtml(eTxt)}</div>
+          <span class="mkt-status-badge ${badgeCls}">${statusLabel}</span>
+        </div>
+        ${isEdit ? `
+          <div class="field-group">
+            <label class="field-label">Status Flash Sale</label>
+            <select id="mktEditFsStatus" class="erp-select">
+              <option value="1"${currentStatus === 1 ? ' selected' : ''}>Aktif</option>
+              <option value="2"${currentStatus === 2 ? ' selected' : ''}>Nonaktif (Matikan sementara / sebelum hapus)</option>
+            </select>
+          </div>` : ''}
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Daftar Produk (${items.length})${isEdit ? ' — atur % atau Harga (Rp) & Stok' : ''}</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">${itemsHtml}</div>
+        </div>
+      `,
+      footerHtml: isEdit
+        ? `
+          <button type="button" class="btn btn-secondary btn-sm" id="mktFsCancelBtn">Batal</button>
+          <button type="button" class="btn btn-primary btn-sm" id="mktFsSaveBtn">Simpan Perubahan</button>
+        `
+        : `
+          <button type="button" class="btn btn-danger btn-sm" id="mktFsDetailDelBtn">Hapus</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="mktFsDetailEditBtn">Edit Flash Sale</button>
+          <button type="button" class="btn btn-primary btn-sm" id="mktFsCancelBtn">Tutup</button>
+        `,
+      onMount: (wrap) => {
+        wrap.querySelector('#mktFsCancelBtn')?.addEventListener('click', closeMktModal);
+        wrap.querySelector('#mktFsDetailEditBtn')?.addEventListener('click', () => openFlashSaleModal(fsObj, 'edit'));
+        wrap.querySelector('#mktFsDetailDelBtn')?.addEventListener('click', () => confirmDeleteFlashSale(fsObj));
+        if (isEdit) {
+          const updPrev = (r) => {
+            const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 15);
+            const pEl = wrap.querySelector(`[data-fse-prev="${r.key}"]`);
+            if (pEl) pEl.textContent = `${formatIDR(calc.promoPrice)} (-${calc.pct}%)`;
+          };
+          rowState.forEach(r => {
+            wrap.querySelector(`[data-fse-mode="${r.key}"]`)?.addEventListener('change', (e) => {
+              const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 15);
+              r.mode = e.target.value;
+              r.value = r.mode === 'price' ? calc.promoPrice : Math.max(1, calc.pct || 15);
+              const vi = wrap.querySelector(`[data-fse-val="${r.key}"]`);
+              if (vi) vi.value = String(r.value);
+              updPrev(r);
+            });
+            wrap.querySelector(`[data-fse-val="${r.key}"]`)?.addEventListener('input', (e) => {
+              r.value = Number(e.target.value || 0);
+              updPrev(r);
+            });
+            wrap.querySelector(`[data-fse-stock="${r.key}"]`)?.addEventListener('input', (e) => {
+              r.stock = Math.max(1, Number(e.target.value || 1));
+            });
+          });
+          wrap.querySelector('#mktFsSaveBtn')?.addEventListener('click', async () => {
+            const btn = wrap.querySelector('#mktFsSaveBtn');
+            if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan...'; }
+            try {
+              const byItem = new Map();
+              for (const r of rowState) {
+                const calc = computeMktPromoPrice(r.orig, { mode: r.mode, value: r.value }, 15);
+                if (!byItem.has(r.item_id)) byItem.set(r.item_id, { item_id: r.item_id, purchase_limit: 0, models: [], single: null });
+                const entry = byItem.get(r.item_id);
+                if (r.model_id) entry.models.push({ model_id: r.model_id, status: r.status, input_promo_price: calc.promoPrice, stock: r.stock });
+                else entry.single = { price: calc.promoPrice, stock: r.stock };
+              }
+              const payloadItems = Array.from(byItem.values()).map(it => (
+                it.models.length
+                  ? { item_id: it.item_id, purchase_limit: 0, models: it.models }
+                  : { item_id: it.item_id, purchase_limit: 0, item_input_promo_price: it.single.price, item_stock: it.single.stock }
+              ));
+              const newStatus = Number(wrap.querySelector('#mktEditFsStatus')?.value || currentStatus);
+              await mktFetch('/api/shopee/marketing/flash-sale/update', {
+                method: 'POST',
+                body: JSON.stringify({
+                  shop_id: mktState.shopId,
+                  flash_sale_id: fsId,
+                  status: newStatus,
+                  items: payloadItems
+                })
+              });
+              showToast('Flash Sale berhasil diperbarui!');
+              closeMktModal();
+              loadMktFlashSales();
+            } catch (err) {
+              showToast('Gagal menyimpan Flash Sale: ' + err.message);
+              if (btn) { btn.disabled = false; btn.textContent = 'Simpan Perubahan'; }
+            }
+          });
+        }
+      }
+    });
+  } catch (err) {
+    openMktModal({
+      title: `Flash Sale #${fsId}`,
+      bodyHtml: `<div style="font-size:12.5px;color:#991B1B;">Gagal memuat detail Flash Sale: ${escHtml(err.message)}</div>`,
+      footerHtml: `<button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('mktModalBackdrop')?.remove()">Tutup</button>`
+    });
+  }
+}
+
+function confirmDeleteFlashSale(fsObj) {
+  const fsId = Number(fsObj?.flash_sale_id || fsObj?.timeslot_id || 0);
+  if (!fsId) return;
+  openMktModal({
+    title: `Hapus Flash Sale #${fsId}?`,
+    bodyHtml: `
+      <div style="font-size:12.5px;color:var(--text-main);line-height:1.5;">
+        Yakin ingin menghapus Flash Sale <strong>#${fsId}</strong> dari Shopee?
+        <div style="margin-top:6px;font-size:11.5px;color:var(--text-muted);">Catatan: Shopee hanya mengizinkan penghapusan untuk Flash Sale <strong>Mendatang / Nonaktif</strong>. Jika sedang berjalan, gunakan tombol <strong>Edit</strong> untuk menonaktifkan terlebih dahulu.</div>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn btn-secondary btn-sm" id="mktDelFsCancelBtn">Batal</button>
+      <button type="button" class="btn btn-danger btn-sm" id="mktDelFsConfirmBtn">Hapus Flash Sale</button>
+    `,
+    onMount: (wrap) => {
+      wrap.querySelector('#mktDelFsCancelBtn')?.addEventListener('click', closeMktModal);
+      wrap.querySelector('#mktDelFsConfirmBtn')?.addEventListener('click', async () => {
+        const btn = wrap.querySelector('#mktDelFsConfirmBtn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Menghapus...'; }
+        try {
+          await mktFetch('/api/shopee/marketing/flash-sale/delete', {
+            method: 'POST',
+            body: JSON.stringify({ shop_id: mktState.shopId, flash_sale_id: fsId })
+          });
+          showToast('Flash Sale berhasil dihapus dari Shopee!');
+          closeMktModal();
+          loadMktFlashSales();
+        } catch (err) {
+          showToast('Gagal menghapus Flash Sale: ' + err.message);
+          if (btn) { btn.disabled = false; btn.textContent = 'Hapus Flash Sale'; }
+        }
+      });
+    }
+  });
+}
+
 function renderMktFlashSales() {
   const activeBox = document.getElementById('mktFsActiveList');
   if (activeBox) {
@@ -8448,19 +9040,55 @@ function renderMktFlashSales() {
     activeBox.innerHTML = !list.length
       ? `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">Belum ada jadwal Flash Sale.</div>`
       : list.map(fs => {
+          const fsId = String(fs.flash_sale_id || fs.timeslot_id || '');
           const s = fs.start_time ? new Date(fs.start_time * 1000).toLocaleString('id-ID') : '-';
           const e = fs.end_time ? new Date(fs.end_time * 1000).toLocaleString('id-ID') : '-';
           const badgeCls = fs.type === 2 ? 'active' : (fs.type === 1 ? 'upcoming' : 'ended');
           const lbl = fs.type === 2 ? 'Berjalan' : (fs.type === 1 ? 'Mendatang' : 'Selesai');
           return `
-            <div class="erp-card" style="padding:9px 11px;">
+            <div class="erp-card mkt-clickable-card" data-fs-card="${escHtml(fsId)}" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
               <div style="font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span>FS #${escHtml(String(fs.flash_sale_id || fs.timeslot_id || ''))}</span>
+                <span>FS #${escHtml(fsId)}</span>
                 <span class="mkt-status-badge ${badgeCls}">${lbl}</span>
               </div>
-              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escHtml(s)} — ${escHtml(e)}</div>
+              <div style="font-size:11px;color:var(--text-muted);">${escHtml(s)} — ${escHtml(e)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                <button type="button" class="btn btn-ghost btn-sm" data-fs-detail="${escHtml(fsId)}">Detail</button>
+                ${fs.type !== 3 ? `<button type="button" class="btn btn-secondary btn-sm" data-fs-edit="${escHtml(fsId)}">Edit</button>` : ''}
+                ${fs.type !== 3 ? `<button type="button" class="btn btn-danger btn-sm" data-fs-delete="${escHtml(fsId)}">Hapus</button>` : ''}
+              </div>
             </div>`;
         }).join('');
+
+    const findFs = (id) => list.find(x => String(x.flash_sale_id || x.timeslot_id || '') === String(id));
+    activeBox.querySelectorAll('[data-fs-card]').forEach(card => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const fs = findFs(card.dataset.fsCard);
+        if (fs) openFlashSaleModal(fs, 'detail');
+      });
+    });
+    activeBox.querySelectorAll('[data-fs-detail]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const fs = findFs(btn.dataset.fsDetail);
+        if (fs) openFlashSaleModal(fs, 'detail');
+      });
+    });
+    activeBox.querySelectorAll('[data-fs-edit]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const fs = findFs(btn.dataset.fsEdit);
+        if (fs) openFlashSaleModal(fs, 'edit');
+      });
+    });
+    activeBox.querySelectorAll('[data-fs-delete]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const fs = findFs(btn.dataset.fsDelete);
+        if (fs) confirmDeleteFlashSale(fs);
+      });
+    });
   }
 
   const recBox = document.getElementById('mktFsRecurringList');
@@ -8501,25 +9129,75 @@ function renderMktBoostUI() {
   const toggle = document.getElementById('mktBoostEnabledToggle');
   const cnt = document.getElementById('mktBoostActiveCount');
   const list = document.getElementById('mktBoostActiveList');
+  const queueBox = document.getElementById('mktBoostQueueList');
+  const queueCnt = document.getElementById('mktBoostQueueListCount');
   const meta = document.getElementById('mktBoostMeta');
   if (toggle) toggle.checked = Boolean(st.enabled);
   const boosted = st.boosted || [];
+  const activeIdSet = new Set(boosted.map(b => String(b.item_id || b.itemId || b)));
   if (cnt) cnt.textContent = String(boosted.length);
   if (meta) {
     meta.textContent = st.lastRunAt
       ? `Terakhir otomatis: ${new Date(st.lastRunAt).toLocaleString('id-ID')}`
       : 'Belum pernah dijalankan otomatis';
   }
+  const fmtCooldown = (sec) => {
+    const mins = Math.ceil(Number(sec || 0) / 60);
+    if (mins <= 0) return '';
+    if (mins >= 60) {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return `${h} jam${m ? ` ${m} mnt` : ''} lagi`;
+    }
+    return `${mins} mnt lagi`;
+  };
   if (list) {
     if (!boosted.length) {
       list.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">Belum ada produk yang sedang dinaikkan saat ini.</span>`;
     } else {
       list.innerHTML = boosted.map(b => {
         const id = String(b.item_id || b.itemId || b);
-        const prod = mktState.products.find(p => String(p.item_id || p.itemId) === id);
-        const cd = b.cooldown_second ? ` (${Math.ceil(b.cooldown_second / 60)} mnt lagi)` : '';
-        return `<span class="mkt-status-badge active">${escHtml(prod ? prod.name.slice(0, 28) : `Item #${id}`)}${escHtml(cd)}</span>`;
+        const prod = findMktProductMeta(id);
+        const cdTxt = fmtCooldown(b.cooldown_second);
+        return `
+          <div class="mkt-boost-card is-active">
+            ${prod.image_url ? `<img src="${escHtml(prod.image_url)}" alt="" class="mkt-boost-thumb" />` : `<div class="mkt-boost-thumb"></div>`}
+            <div class="mkt-boost-meta">
+              <div class="mkt-boost-name" title="${escHtml(prod.name)}">${escHtml(prod.name)}</div>
+              <div class="mkt-boost-sub">ID: ${escHtml(id)}${cdTxt ? ` · ${escHtml(cdTxt)}` : ''}</div>
+            </div>
+          </div>`;
       }).join('');
+    }
+  }
+
+  const queueIds = Array.from(mktState.boostSelected);
+  if (queueCnt) queueCnt.textContent = String(queueIds.length);
+  if (queueBox) {
+    if (!queueIds.length) {
+      queueBox.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">Belum ada produk dalam antrean rotasi. Centang produk di bawah lalu klik "Simpan Antrean Auto-Boost".</span>`;
+    } else {
+      queueBox.innerHTML = queueIds.map((id, idx) => {
+        const prod = findMktProductMeta(id);
+        const isActive = activeIdSet.has(String(id));
+        return `
+          <div class="mkt-boost-card${isActive ? ' is-active' : ''}">
+            <span class="mkt-boost-queue-num">#${idx + 1}</span>
+            ${prod.image_url ? `<img src="${escHtml(prod.image_url)}" alt="" class="mkt-boost-thumb" />` : `<div class="mkt-boost-thumb"></div>`}
+            <div class="mkt-boost-meta">
+              <div class="mkt-boost-name" title="${escHtml(prod.name)}">${escHtml(prod.name)}</div>
+              <div class="mkt-boost-sub">${isActive ? 'Sedang dinaikkan' : 'Menunggu slot kosong'} · ID: ${escHtml(String(id))}</div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-remove-boost-q="${escHtml(String(id))}" title="Hapus dari antrean" style="padding:2px 6px;">&times;</button>
+          </div>`;
+      }).join('');
+      queueBox.querySelectorAll('[data-remove-boost-q]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          mktState.boostSelected.delete(String(btn.dataset.removeBoostQ));
+          renderMktBoostUI();
+          renderMktProductPickers();
+        });
+      });
     }
   }
 }
@@ -8531,6 +9209,7 @@ async function loadMktProducts() {
     const items = data.products || data.items || data.response?.item || [];
     mktState.products = Array.isArray(items) ? items : [];
     renderMktProductPickers();
+    renderMktBoostUI();
   } catch (err) {
     setMktBanner(`Gagal memuat produk Shopee: ${err.message}`, 'warn');
   }
@@ -8651,9 +9330,13 @@ document.querySelectorAll('#mktFsModeTabs [data-fs-mode]').forEach(btn => {
     ['single', 'bulk', 'recurring'].forEach(m => {
       document.getElementById(`mktFsMode-${m}`)?.classList.toggle('active', m === mktState.fsMode);
     });
+    renderMktProductPickers();
   });
 });
 
+onId('mktDiscProductSearch', 'input', (e) => { mktState.discSearch = e.target.value; renderMktProductPickers(); });
+onId('mktFsProductSearch', 'input', (e) => { mktState.fsSearch = e.target.value; renderMktProductPickers(); });
+onId('mktBoostProductSearch', 'input', (e) => { mktState.boostSearch = e.target.value; renderMktProductPickers(); });
 onId('mktStoreSelect', 'change', (e) => {
   mktState.shopId = e.target.value;
   mktState.loadedForShop = '';
@@ -8670,20 +9353,21 @@ function buildSelectedDiscountItems(discountPct) {
   return Array.from(mktState.discSelected).map(id => {
     const g = grouped.find(x => String(x.item_id) === id);
     if (!g) return null;
+    const ov = mktState.discOverrides[id];
     if (g.models.length) {
       return {
         item_id: g.item_id,
         purchase_limit: 0,
         model_list: g.models.map(m => ({
           model_id: m.model_id,
-          promotion_price: Math.max(100, Math.round(m.price * (1 - discountPct / 100)))
+          promotion_price: computeMktPromoPrice(m.price, ov, discountPct).promoPrice
         }))
       };
     }
     return {
       item_id: g.item_id,
       purchase_limit: 0,
-      promotion_price: Math.max(100, Math.round(g.minPrice * (1 - discountPct / 100)))
+      promotion_price: computeMktPromoPrice(g.minPrice, ov, discountPct).promoPrice
     };
   }).filter(Boolean);
 }
@@ -8721,22 +9405,24 @@ function buildSelectedFsItems(discountPct, stock) {
   return Array.from(mktState.fsSelected).map(id => {
     const g = grouped.find(x => String(x.item_id) === id);
     if (!g) return null;
+    const ov = mktState.fsOverrides[id];
+    const targetStock = Math.max(1, Number(ov?.stock || stock || 10));
     if (g.models.length) {
       return {
         item_id: g.item_id,
         purchase_limit: 0,
         models: g.models.map(m => ({
           model_id: m.model_id,
-          input_promo_price: Math.max(100, Math.round(m.price * (1 - discountPct / 100))),
-          stock: Math.max(1, Math.min(stock, m.stock > 0 ? m.stock : stock))
+          input_promo_price: computeMktPromoPrice(m.price, ov, discountPct).promoPrice,
+          stock: Math.max(1, Math.min(targetStock, m.stock > 0 ? m.stock : targetStock))
         }))
       };
     }
     return {
       item_id: g.item_id,
       purchase_limit: 0,
-      item_input_promo_price: Math.max(100, Math.round(g.minPrice * (1 - discountPct / 100))),
-      item_stock: Math.max(1, stock)
+      item_input_promo_price: computeMktPromoPrice(g.minPrice, ov, discountPct).promoPrice,
+      item_stock: targetStock
     };
   }).filter(Boolean);
 }

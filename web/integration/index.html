@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="/vendor/jspdf/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
-  <link rel="stylesheet" href="/app.css?v=20261220d" />
+  <link rel="stylesheet" href="/app.css?v=20261220e" />
 </head>
 <body data-surface="web" data-page-route="integration">
   <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
@@ -137,10 +137,6 @@
               <h2 class="module-title">Home · Ringkasan Penjualan &amp; Pesanan</h2>
               <p class="module-sub">Pantau omset, perbandingan dengan periode sebelumnya, dan distribusi status pesanan secara real-time.</p>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-secondary" id="homeSyncBtn">Sync Shopee</button>
-              <button type="button" class="btn btn-primary" data-goto-module="orders">Kelola Pesanan</button>
-            </div>
           </div>
 
           <div class="erp-card filter-card">
@@ -256,7 +252,6 @@
               <div class="filter-chips" data-filter-group="printStatus">
                 <button type="button" class="filter-chip active" data-val="All">All</button>
                 <button type="button" class="filter-chip" data-val="Ready to Print(label)">Ready to Print(label)</button>
-                <button type="button" class="filter-chip" data-val="Unable to Print(label)">Unable to Print(label)</button>
                 <button type="button" class="filter-chip" data-val="Not Printed(label)">Not Printed(label)</button>
                 <button type="button" class="filter-chip" data-val="Printed(label)">Printed(label)</button>
                 <button type="button" class="filter-chip" data-val="Not Printed(summary list)">Not Printed(summary list)</button>
@@ -523,12 +518,13 @@
             </div>
           </div>
 
-          <div class="erp-card" style="padding:14px 16px;">
-            <div class="mkt-tabs" id="mktMainTabs">
-              <button type="button" class="mkt-tab-btn active" data-mkt-tab="discount">Diskon</button>
-              <button type="button" class="mkt-tab-btn" data-mkt-tab="flashsale">Flash Sale</button>
-              <button type="button" class="mkt-tab-btn" data-mkt-tab="boost">Naikkan Produk Otomatis</button>
-            </div>
+          <div class="mkt-layout">
+            <aside class="setting-nav-card mkt-nav-card" id="mktMainTabs">
+              <button type="button" class="setting-nav-item mkt-tab-btn active" data-mkt-tab="discount"><span>Diskon</span></button>
+              <button type="button" class="setting-nav-item mkt-tab-btn" data-mkt-tab="flashsale"><span>Flash Sale</span></button>
+              <button type="button" class="setting-nav-item mkt-tab-btn" data-mkt-tab="boost"><span>Naikkan Produk</span></button>
+            </aside>
+            <div class="erp-card mkt-content-card">
 
             <div id="mktStatusBanner" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:6px;font-size:12px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;"></div>
 
@@ -556,7 +552,8 @@
                     </div>
                   </div>
                   <div class="field-group">
-                    <label class="field-label">Pilih Produk untuk Diskon (<span id="mktDiscSelectedCount">0</span> dipilih)</label>
+                    <label class="field-label">Pilih Produk untuk Diskon (<span id="mktDiscSelectedCount">0</span> dipilih) · Atur % atau harga (Rp) per produk</label>
+                    <input type="search" id="mktDiscProductSearch" class="erp-input" placeholder="Cari nama produk atau ID..." style="margin-bottom:6px;" />
                     <div class="mkt-product-picker" id="mktDiscProductList">
                       <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk menampilkan daftar produk.</div>
                     </div>
@@ -686,7 +683,8 @@
               </div>
 
               <div class="field-group" style="margin-bottom:14px;">
-                <label class="field-label">Produk untuk Flash Sale (<span id="mktFsSelectedCount">0</span> dipilih)</label>
+                <label class="field-label">Produk untuk Flash Sale (<span id="mktFsSelectedCount">0</span> dipilih) · Atur % atau harga Flash Sale (Rp) per produk</label>
+                <input type="search" id="mktFsProductSearch" class="erp-input" placeholder="Cari nama produk, SKU, atau ID..." style="margin-bottom:6px;" />
                 <div class="mkt-product-picker" id="mktFsProductList">
                   <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk memilih produk Flash Sale.</div>
                 </div>
@@ -731,16 +729,24 @@
               </div>
               <div style="margin-bottom:12px;">
                 <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Sedang Dinaikkan Saat Ini (Slot Shopee: <span id="mktBoostActiveCount">0</span>/5)</div>
-                <div id="mktBoostActiveList" style="display:flex;flex-wrap:wrap;gap:6px;">
+                <div id="mktBoostActiveList" class="mkt-boost-list">
                   <span style="font-size:12px;color:var(--text-muted);">Belum ada produk sedang dinaikkan.</span>
+                </div>
+              </div>
+              <div style="margin-bottom:12px;">
+                <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">Antrean Rotasi Berikutnya (<span id="mktBoostQueueListCount">0</span> produk)</div>
+                <div id="mktBoostQueueList" class="mkt-boost-list">
+                  <span style="font-size:12px;color:var(--text-muted);">Belum ada produk dalam antrean rotasi.</span>
                 </div>
               </div>
               <div class="field-group">
                 <label class="field-label">Pilih Produk untuk Rotasi Otomatis (<span id="mktBoostQueueCount">0</span> dalam antrean)</label>
+                <input type="search" id="mktBoostProductSearch" class="erp-input" placeholder="Cari nama produk atau ID..." style="margin-bottom:6px;" />
                 <div class="mkt-product-picker" id="mktBoostProductList">
                   <div style="padding:14px;font-size:12px;color:var(--text-muted);">Klik "Muat Data Shopee" untuk memilih produk Auto-Boost.</div>
                 </div>
               </div>
+            </div>
             </div>
           </div>
         </section>
@@ -1408,6 +1414,6 @@
   </div>
 
   <div class="toast-msg" id="toastMsg"></div>
-  <script type="module" src="/app.js?v=20261220d"></script>
+  <script type="module" src="/app.js?v=20261220e"></script>
 </body>
 </html>

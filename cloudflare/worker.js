@@ -205,6 +205,55 @@ async function storeLabelPdfInR2(env, shopId, orderSn, docType, buffer) {
   return true;
 }
 
+async function r2ReadJson(env, key, fallback = null) {
+  if (!env.LABELS_R2) return fallback;
+  try {
+    const obj = await env.LABELS_R2.get(key);
+    if (!obj) return fallback;
+    return await obj.json();
+  } catch {
+    return fallback;
+  }
+}
+
+async function r2WriteJson(env, key, data) {
+  if (!env.LABELS_R2) return false;
+  try {
+    await env.LABELS_R2.put(key, JSON.stringify(data), {
+      httpMetadata: { contentType: 'application/json' },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readRecentEvents(env) {
+  if (env.LABELS_R2) {
+    const r2List = await r2ReadJson(env, '_meta/recent_events.json', null);
+    if (Array.isArray(r2List)) return r2List;
+  }
+  if (!env.SHOPEE_KV) return [];
+  const raw = await env.SHOPEE_KV.get('recent_events').catch(() => null);
+  const parsed = safeJsonParse(raw, []);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+async function appendRecentEvents(env, newEvents, limit = 50) {
+  const items = Array.isArray(newEvents) ? newEvents.filter(Boolean) : [newEvents].filter(Boolean);
+  if (!items.length) return;
+  const list = await readRecentEvents(env);
+  for (const ev of items) list.unshift(ev);
+  if (list.length > limit) list.length = limit;
+  if (env.LABELS_R2) {
+    const saved = await r2WriteJson(env, '_meta/recent_events.json', list);
+    if (saved) return;
+  }
+  if (env.SHOPEE_KV) {
+    await env.SHOPEE_KV.put('recent_events', JSON.stringify(list)).catch(() => null);
+  }
+}
+
 async function getLabelPdfFromR2(env, shopId, orderSn, docType) {
   if (!env.LABELS_R2 || !isValidR2OrderSn(orderSn)) return null;
   const key = getR2LabelKey(env, shopId, orderSn, docType);
@@ -654,10 +703,14 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     }
   }
 
-  // Throttle KV status writes to stay well under Free Tier 1,000 KV writes/day
+  // Store status in R2 (_meta/) so cron consumes 0 KV writes/day (fallback KV only if R2 unbound)
   const hasMeaningfulChange = summary.saved > 0 || summary.deleted > 0 || summary.created > 0;
-  if (env.SHOPEE_KV && (options.forceWriteStatus || hasMeaningfulChange || (nowMinute % 15 === 0))) {
-    await env.SHOPEE_KV.put('r2_cron_last_status', JSON.stringify(summary)).catch(() => null);
+  if (options.forceWriteStatus || hasMeaningfulChange || (nowMinute % 15 === 0)) {
+    if (env.LABELS_R2) {
+      await r2WriteJson(env, '_meta/r2_cron_last_status.json', summary);
+    } else if (env.SHOPEE_KV) {
+      await env.SHOPEE_KV.put('r2_cron_last_status', JSON.stringify(summary)).catch(() => null);
+    }
   }
   return { ok: true, ...summary };
 }
@@ -1542,8 +1595,9 @@ export default {
         return jsonResponse({ ok: true, bound: false, count: 0, byDocType: {}, sample: [], lastBackfill: null });
       }
       const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
-      const [listed, lastStatusRaw] = await Promise.all([
+      const [listed, r2Status, lastStatusRaw] = await Promise.all([
         env.LABELS_R2.list({ prefix: `labels/${tag}/`, limit: 500 }).catch(() => null),
+        r2ReadJson(env, '_meta/r2_cron_last_status.json', null),
         env.SHOPEE_KV ? env.SHOPEE_KV.get('r2_cron_last_status').catch(() => null) : Promise.resolve(null),
       ]);
       const objs = listed?.objects || [];
@@ -1559,7 +1613,7 @@ export default {
         count: objs.length,
         truncated: Boolean(listed?.truncated),
         byDocType,
-        lastBackfill: safeJsonParse(lastStatusRaw, null),
+        lastBackfill: r2Status || safeJsonParse(lastStatusRaw, null),
         sample: objs.slice(0, 15).map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })),
       });
     }
@@ -1655,17 +1709,29 @@ export default {
       }
 
       if (env.SHOPEE_KV && tokenRes.access_token) {
-        await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
-          ...tokenRes,
-          shop_id: Number(shopId),
-          shop_name: shopName,
-          region,
-          owner_uid: uid,
-          shopee_env: env.SHOPEE_ENV || 'sandbox',
-          saved_at: new Date().toISOString(),
-        }));
-        await registerConnectedShopId(env, shopId);
-        if (uid) await registerOwnerShopId(env, uid, shopId);
+        try {
+          await env.SHOPEE_KV.put(getTokenKey(env, shopId), JSON.stringify({
+            ...tokenRes,
+            shop_id: Number(shopId),
+            shop_name: shopName,
+            region,
+            owner_uid: uid,
+            shopee_env: env.SHOPEE_ENV || 'sandbox',
+            saved_at: new Date().toISOString(),
+          }));
+          await registerConnectedShopId(env, shopId);
+          if (uid) await registerOwnerShopId(env, uid, shopId);
+        } catch (kvErr) {
+          const msg = String(kvErr?.message || kvErr || '');
+          if (/limit exceeded/i.test(msg)) {
+            return jsonResponse({
+              ok: false,
+              error: 'Batas tulis Cloudflare KV gratis (1.000/hari) sudah habis untuk hari ini. Kuota otomatis reset pukul 00:00 UTC (07:00 WIB), lalu silakan ulangi otorisasi toko.',
+              detail: msg,
+            }, 429);
+          }
+          throw kvErr;
+        }
       }
 
       if (tokenRes.access_token && returnTo && /^https?:\/\//i.test(returnTo) && url.searchParams.get('format') !== 'json') {
@@ -1737,13 +1803,7 @@ export default {
               data: { rawPreview: rawBody.slice(0, 120) },
               autoArrangeResult: { arranged: false, reason: 'Invalid webhook signature (cek SHOPEE_PUSH_PARTNER_KEY)' },
             };
-            const saveErrPromise = (async () => {
-              const existingRaw = await env.SHOPEE_KV.get('recent_events');
-              const list = safeJsonParse(existingRaw, []);
-              list.unshift(errRecord);
-              if (list.length > 50) list.length = 50;
-              await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
-            })().catch(() => null);
+            const saveErrPromise = appendRecentEvents(env, errRecord, 50).catch(() => null);
             if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(saveErrPromise);
           }
           return jsonResponse({ error: 'Invalid webhook signature' }, 401);
@@ -1806,13 +1866,9 @@ export default {
         }
       }
 
-      if (env.SHOPEE_KV) {
+      if (env.SHOPEE_KV || env.LABELS_R2) {
         const saveEventPromise = (async () => {
-          const existingRaw = await env.SHOPEE_KV.get('recent_events');
-          const list = safeJsonParse(existingRaw, []);
-          list.unshift(eventRecord);
-          if (list.length > 50) list.length = 50;
-          await env.SHOPEE_KV.put('recent_events', JSON.stringify(list));
+          await appendRecentEvents(env, eventRecord, 50);
           // Also archive Shopee Webchat Push events (code 10 = webchat_push, or chat payload)
           const chatPayload = payload.data?.content?.conversation_id
             ? payload.data.content
@@ -2008,8 +2064,8 @@ export default {
 
     // 4. Recent webhook events
     if (url.pathname === '/api/shopee/events' && request.method === 'GET') {
-      const raw = env.SHOPEE_KV ? await env.SHOPEE_KV.get('recent_events').catch(() => null) : null;
-      return jsonResponse({ events: safeJsonParse(raw, []) });
+      const events = await readRecentEvents(env);
+      return jsonResponse({ events });
     }
 
     // 4b. Fetch orders from connected Shopee shops in KV (supports fast incremental delta sync + KV cache)
@@ -2527,7 +2583,7 @@ export default {
             .slice(0, 800);
         }
 
-        if (!useDeltaMode || shopDeltaOrders.length > 0 || (nowSec - Number(cacheObj?.lastSyncSec || 0)) > 120) {
+        if (!useDeltaMode || shopDeltaOrders.length > 0) {
           kvWritePromises.push(
             env.SHOPEE_KV.put(
               cacheKey,
@@ -2550,8 +2606,7 @@ export default {
         else await writeTask;
       }
 
-      const eventsRaw = includeEvents ? await env.SHOPEE_KV.get('recent_events').catch(() => null) : null;
-      const events = safeJsonParse(eventsRaw, []);
+      const events = includeEvents ? await readRecentEvents(env) : [];
       return jsonResponse({
         ok: true,
         incremental: allShopsIncrementalForClient,
@@ -3833,6 +3888,93 @@ export default {
       return jsonResponse({ ok: true, shop_id: shopId, discount_id: discountId, response: res?.response || null });
     }
 
+    if (url.pathname === '/api/shopee/marketing/discounts/detail' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const discountId = Number(url.searchParams.get('discount_id') || 0);
+      if (!shopId || !discountId) return jsonResponse({ ok: false, error: 'shop_id dan discount_id wajib diisi.' }, 400);
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/discount/get_discount', {
+        method: 'GET',
+        query: { discount_id: discountId, page_no: 1, page_size: 100 },
+      });
+      if (res?.error) return jsonResponse({ ok: false, shop_id: shopId, error: res.error, message: res.message }, 400);
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        discount: res?.response || null,
+        items: res?.response?.item_list || [],
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/discounts/update' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const discountId = Number(body.discountId || body.discount_id || 0);
+      if (!shopId || !discountId) return jsonResponse({ ok: false, error: 'discount_id wajib diisi.' }, 400);
+
+      let infoResult = null;
+      const updatePayload = { discount_id: discountId };
+      if (body.discount_name || body.discountName) updatePayload.discount_name = String(body.discount_name || body.discountName).trim().slice(0, 150);
+      if (body.start_time || body.startTime) updatePayload.start_time = Math.floor(Number(body.start_time || body.startTime));
+      if (body.end_time || body.endTime) updatePayload.end_time = Math.floor(Number(body.end_time || body.endTime));
+      if (Object.keys(updatePayload).length > 1) {
+        infoResult = await shopeeFetchAuth(env, shopId, '/api/v2/discount/update_discount', {
+          method: 'POST',
+          body: updatePayload,
+        });
+        if (infoResult?.error) {
+          return jsonResponse({ ok: false, step: 'update_discount', error: infoResult.error, message: infoResult.message }, 400);
+        }
+      }
+
+      const normalizeDiscItems = (arr) => (Array.isArray(arr) ? arr : []).map((it) => {
+        const entry = {
+          item_id: Number(it.item_id),
+          purchase_limit: Math.max(0, Number(it.purchase_limit || 0)),
+        };
+        if (Array.isArray(it.model_list) && it.model_list.length > 0) {
+          entry.model_list = it.model_list.map((m) => ({
+            model_id: Number(m.model_id),
+            model_promotion_price: Number(m.promotion_price || m.model_promotion_price),
+          }));
+        } else if (it.promotion_price || it.item_promotion_price) {
+          entry.item_promotion_price = Number(it.promotion_price || it.item_promotion_price || 0);
+        }
+        return entry;
+      }).filter((x) => Number.isFinite(x.item_id) && x.item_id > 0);
+
+      let itemResult = null;
+      const updItems = normalizeDiscItems(body.items);
+      if (updItems.length > 0) {
+        itemResult = await shopeeFetchAuth(env, shopId, '/api/v2/discount/update_discount_item', {
+          method: 'POST',
+          body: { discount_id: discountId, item_list: updItems },
+        });
+      }
+      let addResult = null;
+      const addItems = normalizeDiscItems(body.addItems);
+      if (addItems.length > 0) {
+        addResult = await shopeeFetchAuth(env, shopId, '/api/v2/discount/add_discount_item', {
+          method: 'POST',
+          body: { discount_id: discountId, item_list: addItems },
+        });
+      }
+      if (itemResult?.error) {
+        return jsonResponse({ ok: false, step: 'update_discount_item', error: itemResult.error, message: itemResult.message }, 400);
+      }
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        discount_id: discountId,
+        info_result: infoResult?.response || null,
+        item_result: itemResult?.response || null,
+        add_result: addResult?.response || addResult?.error || null,
+      });
+    }
+
     if (url.pathname === '/api/shopee/marketing/flash-sale/slots' && request.method === 'GET') {
       if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
       let shopId = (url.searchParams.get('shop_id') || '').trim();
@@ -3872,6 +4014,116 @@ export default {
       if (!shopId || !timeslotId) return jsonResponse({ ok: false, error: 'timeslotId wajib dipilih.' }, 400);
       const out = await createAndPopulateFlashSale(env, shopId, timeslotId, body.items || [], body.autoEnable !== false);
       return jsonResponse({ ...out, shop_id: shopId }, out.ok || out.flash_sale_id ? 200 : 400);
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/detail' && request.method === 'GET') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      let shopId = (url.searchParams.get('shop_id') || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const flashSaleId = Number(url.searchParams.get('flash_sale_id') || 0);
+      if (!shopId || !flashSaleId) return jsonResponse({ ok: false, error: 'shop_id dan flash_sale_id wajib diisi.' }, 400);
+      const [infoRes, itemsRes] = await Promise.all([
+        shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_shop_flash_sale', {
+          method: 'GET',
+          query: { flash_sale_id: flashSaleId },
+        }),
+        shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/get_shop_flash_sale_items', {
+          method: 'GET',
+          query: { flash_sale_id: flashSaleId, offset: 0, limit: 100 },
+        }),
+      ]);
+      if (infoRes?.error && itemsRes?.error) {
+        return jsonResponse({ ok: false, error: infoRes.error, message: infoRes.message }, 400);
+      }
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        flash_sale_id: flashSaleId,
+        info: infoRes?.response || null,
+        items: itemsRes?.response?.item_info || itemsRes?.response?.items || [],
+        models: itemsRes?.response?.models || [],
+        item_error: itemsRes?.error ? (itemsRes.message || itemsRes.error) : null,
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/update' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const flashSaleId = Number(body.flashSaleId || body.flash_sale_id || 0);
+      if (!shopId || !flashSaleId) return jsonResponse({ ok: false, error: 'flash_sale_id wajib diisi.' }, 400);
+
+      let statusRes = null;
+      if (body.status === 1 || body.status === 2) {
+        statusRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/update_shop_flash_sale', {
+          method: 'POST',
+          body: { flash_sale_id: flashSaleId, status: Number(body.status) },
+        });
+        if (statusRes?.error) {
+          return jsonResponse({ ok: false, step: 'update_status', error: statusRes.error, message: statusRes.message }, 400);
+        }
+      }
+
+      const itemsInput = Array.isArray(body.items) ? body.items : [];
+      let itemRes = null;
+      if (itemsInput.length > 0) {
+        const cleanItems = itemsInput.map((it) => {
+          const entry = {
+            item_id: Number(it.item_id),
+            purchase_limit: Math.max(0, Number(it.purchase_limit || 0)),
+          };
+          if (Array.isArray(it.models) && it.models.length > 0) {
+            entry.models = it.models.map((m) => ({
+              model_id: Number(m.model_id),
+              status: m.status === 0 ? 0 : 1,
+              input_promo_price: Number(m.input_promo_price),
+              stock: Math.max(1, Number(m.stock || 1)),
+            }));
+          } else {
+            entry.item_input_promo_price = Number(it.item_input_promo_price || 0);
+            entry.item_stock = Math.max(1, Number(it.item_stock || 1));
+          }
+          return entry;
+        }).filter((x) => Number.isFinite(x.item_id) && x.item_id > 0);
+        if (cleanItems.length > 0) {
+          itemRes = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/update_shop_flash_sale_items', {
+            method: 'POST',
+            body: { flash_sale_id: flashSaleId, items: cleanItems },
+          });
+          if (itemRes?.error) {
+            return jsonResponse({ ok: false, step: 'update_items', error: itemRes.error, message: itemRes.message }, 400);
+          }
+        }
+      }
+      return jsonResponse({
+        ok: true,
+        shop_id: shopId,
+        flash_sale_id: flashSaleId,
+        status_result: statusRes?.response || null,
+        item_result: itemRes?.response || null,
+      });
+    }
+
+    if (url.pathname === '/api/shopee/marketing/flash-sale/delete' && request.method === 'POST') {
+      if (!env.SHOPEE_KV) return jsonResponse({ ok: false, error: 'SHOPEE_KV belum terpasang.' }, 400);
+      const body = await request.json().catch(() => ({}));
+      let shopId = String(body.shopId || body.shop_id || '').trim();
+      if (!shopId) shopId = (await getConnectedShopIds(env))[0] || '';
+      const flashSaleId = Number(body.flashSaleId || body.flash_sale_id || 0);
+      if (!shopId || !flashSaleId) return jsonResponse({ ok: false, error: 'flash_sale_id wajib diisi.' }, 400);
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/shop_flash_sale/delete_shop_flash_sale', {
+        method: 'POST',
+        body: { flash_sale_id: flashSaleId },
+      });
+      if (res?.error) {
+        const msg = String(res.message || res.error || '');
+        const friendly = /ongoing|started|cannot delete|status/i.test(msg)
+          ? `Flash Sale yang sedang berjalan tidak dapat dihapus oleh Shopee. Nonaktifkan lewat tombol Edit dulu. (${msg})`
+          : msg;
+        return jsonResponse({ ok: false, error: res.error, message: friendly }, 400);
+      }
+      return jsonResponse({ ok: true, shop_id: shopId, flash_sale_id: flashSaleId, response: res?.response || null });
     }
 
     if (url.pathname === '/api/shopee/marketing/flash-sale/bulk' && request.method === 'POST') {
@@ -3952,8 +4204,18 @@ export default {
       }
       if (request.method === 'DELETE') {
         const delId = String(body.id || url.searchParams.get('id') || '').trim();
-        const next = list.filter((r) => r.id !== delId);
-        await env.SHOPEE_KV.put(key, JSON.stringify(next));
+        const next = list.filter((r) => String(r.id) !== delId);
+        try {
+          await env.SHOPEE_KV.put(key, JSON.stringify(next));
+        } catch (kvErr) {
+          const msg = String(kvErr?.message || kvErr || '');
+          return jsonResponse({
+            ok: false,
+            error: /limit exceeded/i.test(msg)
+              ? 'Batas tulis Cloudflare KV harian (1.000/hari) sedang habis. Coba hapus lagi setelah reset pukul 07:00 WIB.'
+              : msg,
+          }, 429);
+        }
         return jsonResponse({ ok: true, shop_id: shopId, rules: next });
       }
     }
@@ -4444,12 +4706,8 @@ export default {
       }
     }
 
-    if (cronEvents.length > 0 && env.SHOPEE_KV) {
-      const existingRaw = await env.SHOPEE_KV.get('recent_events').catch(() => null);
-      const list = safeJsonParse(existingRaw, []);
-      for (const ev of cronEvents) list.unshift(ev);
-      if (list.length > 50) list.length = 50;
-      await env.SHOPEE_KV.put('recent_events', JSON.stringify(list)).catch(() => null);
+    if (cronEvents.length > 0 && (env.LABELS_R2 || env.SHOPEE_KV)) {
+      await appendRecentEvents(env, cronEvents, 50).catch(() => null);
     }
   },
 };
