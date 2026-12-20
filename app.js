@@ -81,6 +81,21 @@ const DEFAULT_SUMMARY_TEMPLATE = {
   paperSize: 'a4',
   orientation: 'portrait',
   fontSize: 9.5,
+  marginMm: 10,
+  cellPadMm: 1.5,
+  rowGapMm: 0.6,
+  fsTitle: 14,
+  fsSubtitle: 9.5,
+  fsMeta: 8.5,
+  fsGroup: 10.5,
+  fsHeader: 9.5,
+  fsName: 9.5,
+  fsSku: 9,
+  fsVar: 8.5,
+  fsOrders: 8,
+  fsPrice: 9,
+  fsQty: 9.5,
+  fsFooter: 8,
   sortBy: 'sku_asc',
   groupBy: 'none',
   headerBg: 'dark',
@@ -108,17 +123,39 @@ const TIME_BASIS_LABELS = {
   auto_cancel_time: 'Auto-cancel Time'
 };
 
+function clampTplNum(val, fallback, min = 0, max = 60) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
+}
+
 function normalizeSummaryTemplate(raw) {
   const src = (raw && typeof raw === 'object') ? raw : {};
+  const legacyFs = clampTplNum(src.fontSize, DEFAULT_SUMMARY_TEMPLATE.fontSize, 4, 36);
+  const paperSize = ['a4', 'a5', 'letter', '100x150'].includes(src.paperSize) ? src.paperSize : 'a4';
+  const defaultMargin = paperSize === '100x150' ? 6 : DEFAULT_SUMMARY_TEMPLATE.marginMm;
   return {
     title: String(src.title ?? DEFAULT_SUMMARY_TEMPLATE.title).slice(0, 120),
     subtitle: String(src.subtitle ?? DEFAULT_SUMMARY_TEMPLATE.subtitle).slice(0, 140),
-    paperSize: ['a4', 'a5', 'letter', '100x150'].includes(src.paperSize) ? src.paperSize : 'a4',
+    paperSize,
     orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait',
-    fontSize: (() => {
-      const n = Number(src.fontSize);
-      return Number.isFinite(n) && n >= 1 ? Math.round(n * 10) / 10 : 9.5;
-    })(),
+    fontSize: legacyFs,
+    marginMm: clampTplNum(src.marginMm, defaultMargin, 0, 40),
+    cellPadMm: clampTplNum(src.cellPadMm, DEFAULT_SUMMARY_TEMPLATE.cellPadMm, 0, 10),
+    rowGapMm: clampTplNum(src.rowGapMm, DEFAULT_SUMMARY_TEMPLATE.rowGapMm, 0, 15),
+    fsTitle: clampTplNum(src.fsTitle, paperSize === '100x150' ? 12 : DEFAULT_SUMMARY_TEMPLATE.fsTitle, 6, 40),
+    fsSubtitle: clampTplNum(src.fsSubtitle, legacyFs, 5, 30),
+    fsMeta: clampTplNum(src.fsMeta, Math.max(5, Math.round((legacyFs - 0.8) * 10) / 10), 5, 28),
+    fsGroup: clampTplNum(src.fsGroup, Math.min(32, Math.round((legacyFs + 1) * 10) / 10), 6, 32),
+    fsHeader: clampTplNum(src.fsHeader, legacyFs, 5, 28),
+    fsName: clampTplNum(src.fsName, legacyFs, 5, 28),
+    fsSku: clampTplNum(src.fsSku, Math.max(5, Math.round((legacyFs - 0.5) * 10) / 10), 5, 28),
+    fsVar: clampTplNum(src.fsVar, Math.max(5, Math.round((legacyFs - 1) * 10) / 10), 5, 28),
+    fsOrders: clampTplNum(src.fsOrders, Math.max(5, Math.round((legacyFs - 1.5) * 10) / 10), 5, 28),
+    fsPrice: clampTplNum(src.fsPrice, Math.max(5, Math.round((legacyFs - 0.5) * 10) / 10), 5, 28),
+    fsQty: clampTplNum(src.fsQty, legacyFs, 5, 32),
+    fsFooter: clampTplNum(src.fsFooter, DEFAULT_SUMMARY_TEMPLATE.fsFooter, 5, 24),
     sortBy: ['sku_asc', 'name_asc', 'qty_desc', 'qty_asc'].includes(src.sortBy) ? src.sortBy : 'sku_asc',
     groupBy: ['none', 'store', 'courier'].includes(src.groupBy) ? src.groupBy : 'none',
     headerBg: ['dark', 'purple', 'light'].includes(src.headerBg) ? src.headerBg : 'dark',
@@ -781,6 +818,7 @@ async function initFirebase() {
             fetchConnectedShops(true, hasPlaceholder);
           }
           syncAutoArrangeToWorker();
+          refreshOrderLabelReadyStatuses(false).catch(() => null);
           syncFromCloudflareWorker(true);
           loadMarketplaceChats(true);
           startWorkerAutoSync();
@@ -800,6 +838,7 @@ async function initFirebase() {
             fetchConnectedShops(true, hasPlaceholder);
           }
           syncAutoArrangeToWorker();
+          refreshOrderLabelReadyStatuses(false).catch(() => null);
           syncFromCloudflareWorker(true);
           loadMarketplaceChats(true);
           startWorkerAutoSync();
@@ -1002,6 +1041,10 @@ let localLabelIndexUid = '';
 let localLabelIndexCache = null;
 let workerR2Bound = null; // null = unknown, true = R2 active on Worker, false = fallback to Firestore
 let workerR2CheckedAt = 0;
+const r2ReadyLabelMap = new Map(); // orderSn -> docType ('THERMAL_AIR_WAYBILL' | 'NORMAL_AIR_WAYBILL')
+const shippingLabelFailedReasons = new Map(); // orderSn -> human-readable error reason
+let lastR2StatusCheckAt = 0;
+let isR2StatusChecking = false;
 
 function resetShippingLabelRuntimeState() {
   shippingLabelKnownState.clear();
@@ -1014,6 +1057,115 @@ function resetShippingLabelRuntimeState() {
   localLabelIndexCache = null;
   workerR2Bound = null;
   workerR2CheckedAt = 0;
+  r2ReadyLabelMap.clear();
+  shippingLabelFailedReasons.clear();
+  lastR2StatusCheckAt = 0;
+  isR2StatusChecking = false;
+}
+
+function getOrderLabelReadyState(ord) {
+  if (!ord) return { state: 'unable', reason: 'Pesanan tidak valid', source: '', docType: '' };
+  const sn = String(ord.orderSn || '').trim();
+  if (sn && shippingLabelFailedReasons.has(sn)) {
+    return {
+      state: 'unable',
+      reason: shippingLabelFailedReasons.get(sn) || 'Gagal mengambil resi dari Shopee',
+      source: 'shopee',
+      docType: ''
+    };
+  }
+  if (ord.status === 'unpaid') return { state: 'unable', reason: 'Belum dibayar (Unpaid)', source: 'status', docType: '' };
+  if (ord.status === 'cancel' && !ord.cancelPending) return { state: 'unable', reason: 'Pesanan dibatalkan', source: 'status', docType: '' };
+  if (ord.status === 'voided') return { state: 'unable', reason: 'Pesanan di-void', source: 'status', docType: '' };
+  if (isShopeeLabelOrder(ord)) {
+    if (ord.status === 'new' && !ord.trackingNumber) {
+      return { state: 'unable', reason: 'Belum di-arrange (belum punya nomor resi)', source: 'status', docType: '' };
+    }
+    if (sn && r2ReadyLabelMap.has(sn)) {
+      const dt = r2ReadyLabelMap.get(sn) || '';
+      const fmtLabel = dt === 'NORMAL_AIR_WAYBILL' ? 'A4' : (dt === 'THERMAL_AIR_WAYBILL' ? 'Thermal' : '');
+      return {
+        state: 'ready',
+        reason: `Siap cetak — tersimpan di Cloudflare R2${fmtLabel ? ` (${fmtLabel})` : ''}`,
+        source: 'r2',
+        docType: dt
+      };
+    }
+    if (currentUser && workerR2Bound !== true) {
+      const localIdx = getLocalLabelIndex(currentUser.uid);
+      const localDt = localIdx[getSafeLabelDocId(ord)] || '';
+      if (localDt) {
+        const fmtLabel = localDt === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'Thermal';
+        return {
+          state: 'ready',
+          reason: `Siap cetak — tersimpan di Firestore (${fmtLabel})`,
+          source: 'firestore',
+          docType: localDt
+        };
+      }
+    }
+    return { state: 'pending', reason: 'Belum tersimpan di R2/Firestore', source: '', docType: '' };
+  }
+  return { state: 'ready', reason: 'Siap cetak (resi manual lokal)', source: 'local', docType: 'MANUAL' };
+}
+
+async function refreshOrderLabelReadyStatuses(force = false) {
+  const cfBase = getEffectiveWorkerUrl();
+  if (!cfBase || isR2StatusChecking) return;
+  const now = Date.now();
+  if (!force && (now - lastR2StatusCheckAt) < 30000) return;
+
+  const shopIds = new Set();
+  for (const ord of (state.orders || [])) {
+    if (!isShopeeLabelOrder(ord)) continue;
+    if (!['in_process', 'to_pickup', 'shipped', 'new'].includes(ord.status)) continue;
+    const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
+    if (sid) shopIds.add(sid);
+  }
+  if (shopIds.size === 0) return;
+
+  isR2StatusChecking = true;
+  lastR2StatusCheckAt = now;
+  const prevSig = `${workerR2Bound}:${r2ReadyLabelMap.size}:${Array.from(r2ReadyLabelMap.entries()).map(([k, v]) => `${k}=${v}`).sort().join(',')}`;
+  try {
+    const docType = getRequestedLabelDocType();
+    const nextEntries = new Map();
+    let anyBound = false;
+    await Promise.all(Array.from(shopIds).map(async (shopId) => {
+      try {
+        const resp = await fetch(`${cfBase}/api/r2/label-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ shopId, documentType: docType })
+        });
+        if (!resp.ok) return;
+        const data = await safeJson(resp);
+        if (typeof data?.bound === 'boolean') {
+          workerR2Bound = data.bound;
+          workerR2CheckedAt = Date.now();
+        }
+        if (!data?.bound) return;
+        anyBound = true;
+        const mapObj = (data.cachedAny && typeof data.cachedAny === 'object') ? data.cachedAny : (data.cached || {});
+        for (const [sn, val] of Object.entries(mapObj)) {
+          if (!sn || !val) continue;
+          nextEntries.set(sn, typeof val === 'string' ? val : docType);
+          shippingLabelFailedReasons.delete(sn);
+        }
+      } catch {}
+    }));
+    if (anyBound) {
+      r2ReadyLabelMap.clear();
+      for (const [sn, dt] of nextEntries.entries()) r2ReadyLabelMap.set(sn, dt);
+    }
+    const nextSig = `${workerR2Bound}:${r2ReadyLabelMap.size}:${Array.from(r2ReadyLabelMap.entries()).map(([k, v]) => `${k}=${v}`).sort().join(',')}`;
+    if (nextSig !== prevSig) {
+      renderAllFilterChipCounts();
+      renderOrdersTable();
+    }
+  } finally {
+    isR2StatusChecking = false;
+  }
 }
 
 async function detectWorkerR2Bound(cfBase) {
@@ -2055,6 +2207,8 @@ function getFilteredOrders(options = {}) {
       if (ignoreFilterGroup !== 'warehouse' && filters.warehouse !== 'All' && (ord.warehouse || 'Default Warehouse') !== filters.warehouse) return false;
 
       if (ignoreFilterGroup !== 'printStatus') {
+        if (filters.printStatus === 'Ready to Print(label)' && getOrderLabelReadyState(ord).state !== 'ready') return false;
+        if (filters.printStatus === 'Unable to Print(label)' && getOrderLabelReadyState(ord).state !== 'unable') return false;
         if (filters.printStatus === 'Not Printed(label)' && ord.labelPrinted) return false;
         if (filters.printStatus === 'Printed(label)' && !ord.labelPrinted) return false;
         if ((filters.printStatus === 'Not Printed(summary list)' || filters.printStatus === 'Not Printed(pick list)') && ord.pickListPrinted) return false;
@@ -2180,8 +2334,36 @@ function pruneSelectedToFiltered(filteredList) {
   updateSelectedCountDisplay();
 }
 
+function renderMobileLabelStatusBadge(ord) {
+  const ls = getOrderLabelReadyState(ord);
+  if (ls.state === 'ready' && !ord.labelPrinted) {
+    return `<span class="mobile-label-status-badge ready" title="${escHtml(ls.reason)}">● Siap Cetak</span>`;
+  }
+  if (ls.state === 'unable') {
+    return `<span class="mobile-label-status-badge unable" title="${escHtml(ls.reason)}">! Tdk Bisa Cetak</span>`;
+  }
+  if (ord.labelPrinted) {
+    return `<span class="mobile-label-status-badge printed" title="Resi sudah dicetak">✓ Resi Dicetak</span>`;
+  }
+  return '';
+}
+
 function renderPrintIcons(ord) {
   const icons = [];
+  const ls = getOrderLabelReadyState(ord);
+  if (ls.state === 'ready') {
+    icons.push(`
+      <span class="print-ready-icon" title="${escHtml(ls.reason)}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+      </span>
+    `);
+  } else if (ls.state === 'unable') {
+    icons.push(`
+      <span class="print-unable-icon" title="Tidak Bisa Cetak Resi: ${escHtml(ls.reason)}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9.5" y1="12.5" x2="14.5" y2="17.5"/><line x1="14.5" y1="12.5" x2="9.5" y2="17.5"/></svg>
+      </span>
+    `);
+  }
   if (ord.labelPrinted) {
     icons.push(`
       <span class="print-done-icon" title="Resi (Shipping Label) Sudah Dicetak">
@@ -2976,8 +3158,10 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
   const pdf = new JsPDF({ orientation: tpl.orientation, unit: 'mm', format: formatOpt });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  const margin = tpl.paperSize === '100x150' ? 6 : 12;
-  const contentW = pageW - margin * 2;
+  const margin = Math.max(0, Math.min(pageW * 0.35, Number(tpl.marginMm ?? 10)));
+  const cellPad = Math.max(0, Number(tpl.cellPadMm ?? 1.5));
+  const rowGap = Math.max(0, Number(tpl.rowGapMm ?? 0.6));
+  const contentW = Math.max(20, pageW - margin * 2);
   const groups = aggregateSummaryGroups(list, tpl);
   const totalSku = groups.reduce((s, g) => s + g.rows.length, 0);
   const totalItems = groups.reduce((s, g) => s + g.totalItems, 0);
@@ -3006,48 +3190,56 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
   const hdrFill = tpl.headerBg === 'purple' ? [73, 52, 178] : (tpl.headerBg === 'dark' ? [17, 24, 39] : [243, 244, 246]);
   const hdrTxt = tpl.headerBg === 'light' ? [17, 24, 39] : [255, 255, 255];
 
-  let y = margin + 4;
+  const ptToMmLine = (pt, factor = 0.44) => Math.max(1.8, Number(pt || 9) * factor);
+  const titleFs = Number(tpl.fsTitle || 14);
+  const subFs = Number(tpl.fsSubtitle || 9.5);
+  const metaFs = Number(tpl.fsMeta || 8.5);
+  const grpFs = Number(tpl.fsGroup || 10.5);
+  const hdrFs = Number(tpl.fsHeader || 9.5);
+  const footerFs = Number(tpl.fsFooter || 8);
+
+  let y = margin + ptToMmLine(titleFs, 0.36);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(tpl.paperSize === '100x150' ? 12 : 16);
+  pdf.setFontSize(titleFs);
   pdf.text(tpl.title || 'SUMMARY LIST', margin, y);
-  y += 5.5;
+  y += ptToMmLine(titleFs, 0.38);
 
   if (tpl.subtitle) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(1, tpl.fontSize));
+    pdf.setFontSize(subFs);
     pdf.setTextColor(90, 96, 110);
     pdf.text(tpl.subtitle, margin, y);
     pdf.setTextColor(17, 24, 39);
-    y += Math.max(2.2, tpl.fontSize * 0.5);
+    y += ptToMmLine(subFs, 0.48);
   }
 
   if (tpl.showSummaryStats) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(1, tpl.fontSize - 0.5));
+    pdf.setFontSize(metaFs);
     pdf.text(`Paket: ${list.length}  |  SKU Unik: ${totalSku}  |  Total Item: ${totalItems}`, margin, y);
-    y += Math.max(2.2, tpl.fontSize * 0.47);
+    y += ptToMmLine(metaFs, 0.48);
   }
   if (tpl.showDate) {
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(Math.max(1, tpl.fontSize - 1));
+    pdf.setFontSize(metaFs);
     pdf.text(`Waktu Cetak: ${new Date().toLocaleString('id-ID')}`, margin, y);
-    y += Math.max(2.4, tpl.fontSize * 0.52);
+    y += ptToMmLine(metaFs, 0.5);
   }
-  y += 1.5;
+  y += Math.max(1, rowGap);
 
   const drawTableHeader = () => {
-    const hdrH = Math.max(4, tpl.fontSize * 0.78);
+    const hdrH = Math.max(4.2, hdrFs * 0.5 + cellPad * 1.4);
     pdf.setFillColor(...hdrFill);
     pdf.rect(margin, y, contentW, hdrH, 'F');
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(Math.max(1, tpl.fontSize));
+    pdf.setFontSize(hdrFs);
     pdf.setTextColor(...hdrTxt);
     for (const c of cols) {
-      const tx = c.align === 'right' ? (c.x + c.mmW - 1.5) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + 1.5));
-      pdf.text(c.label, tx, y + hdrH * 0.68, { align: c.align });
+      const tx = c.align === 'right' ? (c.x + c.mmW - cellPad) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + cellPad));
+      pdf.text(c.label, tx, y + hdrH * 0.66, { align: c.align });
     }
     pdf.setTextColor(17, 24, 39);
-    y += hdrH + 1.2;
+    y += hdrH + Math.max(0.6, rowGap);
   };
 
   for (const grp of groups) {
@@ -3057,56 +3249,95 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
         y = margin + 4;
       }
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(Math.max(1, tpl.fontSize + 1));
-      pdf.text(`${grp.label} (${grp.orderCount} Order · ${grp.totalItems} Pcs)`, margin, y + 3);
-      y += 5.5;
+      pdf.setFontSize(grpFs);
+      pdf.text(`${grp.label} (${grp.orderCount} Order · ${grp.totalItems} Pcs)`, margin, y + ptToMmLine(grpFs, 0.34));
+      y += ptToMmLine(grpFs, 0.52);
     }
     drawTableHeader();
 
     let rowIdx = 1;
     for (const row of grp.rows) {
-      const cellLines = {};
-      let maxLines = 1;
+      const cellSpecs = {};
+      let maxContentH = ptToMmLine(tpl.fsName || 9.5);
+
       for (const c of cols) {
+        const maxCellW = Math.max(5, c.mmW - cellPad * 2);
         if (c.key === 'sku_var') {
-          const maxCellW = Math.max(6, c.mmW - 3);
-          const stacked = [];
-          if (tpl.colSku) stacked.push(...pdf.splitTextToSize(String(row.sku || '-'), maxCellW));
-          if (tpl.colVariation) stacked.push(...pdf.splitTextToSize(String(row.variation || '-'), maxCellW));
-          cellLines[c.key] = stacked.length ? stacked : ['-'];
-          if (cellLines[c.key].length > maxLines) maxLines = cellLines[c.key].length;
+          const segments = [];
+          let colH = 0;
+          if (tpl.colSku) {
+            pdf.setFont('helvetica', 'bold');
+            pdf.setFontSize(tpl.fsSku);
+            const skuLines = pdf.splitTextToSize(String(row.sku || '-'), maxCellW);
+            const lh = ptToMmLine(tpl.fsSku);
+            segments.push({ lines: skuLines, fs: tpl.fsSku, bold: true, color: [17, 24, 39], lh });
+            colH += skuLines.length * lh;
+          }
+          if (tpl.colVariation) {
+            pdf.setFont('helvetica', 'normal');
+            pdf.setFontSize(tpl.fsVar);
+            const varLines = pdf.splitTextToSize(String(row.variation || '-'), maxCellW);
+            const lh = ptToMmLine(tpl.fsVar);
+            segments.push({ lines: varLines, fs: tpl.fsVar, bold: false, color: [107, 114, 128], lh });
+            colH += varLines.length * lh;
+          }
+          if (!segments.length) {
+            segments.push({ lines: ['-'], fs: tpl.fsSku, bold: false, color: [17, 24, 39], lh: ptToMmLine(tpl.fsSku) });
+            colH = ptToMmLine(tpl.fsSku);
+          }
+          cellSpecs[c.key] = { segments, colH };
+          if (colH > maxContentH) maxContentH = colH;
           continue;
         }
+
         let txt = '';
-        if (c.key === 'no') txt = String(rowIdx);
-        else if (c.key === 'name') txt = String(row.name || '-');
-        else if (c.key === 'orders') txt = String(row.orderList || '-');
-        else if (c.key === 'price') txt = formatIDR(row.unitPrice);
-        else if (c.key === 'notes') txt = '[   ]';
-        else if (c.key === 'qty') txt = String(row.qty);
-        const lines = pdf.splitTextToSize(txt, Math.max(6, c.mmW - 3));
-        cellLines[c.key] = lines;
-        if (lines.length > maxLines) maxLines = lines.length;
+        let fs = tpl.fsName;
+        let bold = false;
+        let color = [17, 24, 39];
+        if (c.key === 'no') { txt = String(rowIdx); fs = tpl.fsName; }
+        else if (c.key === 'name') { txt = String(row.name || '-'); fs = tpl.fsName; }
+        else if (c.key === 'orders') { txt = String(row.orderList || '-'); fs = tpl.fsOrders; color = [55, 65, 81]; }
+        else if (c.key === 'price') { txt = formatIDR(row.unitPrice); fs = tpl.fsPrice; }
+        else if (c.key === 'notes') { txt = '[   ]'; fs = tpl.fsName; }
+        else if (c.key === 'qty') { txt = String(row.qty); fs = tpl.fsQty; bold = true; }
+
+        pdf.setFont('helvetica', bold ? 'bold' : 'normal');
+        pdf.setFontSize(fs);
+        const lines = pdf.splitTextToSize(txt, maxCellW);
+        const lh = ptToMmLine(fs);
+        const colH = lines.length * lh;
+        cellSpecs[c.key] = { segments: [{ lines, fs, bold, color, lh }], colH };
+        if (colH > maxContentH) maxContentH = colH;
       }
-      const lineH = Math.max(0.8, tpl.fontSize * 0.44);
-      const rowH = maxLines * lineH + Math.max(1.2, tpl.fontSize * 0.28);
-      if (y + rowH > pageH - margin - 10) {
+
+      const rowH = maxContentH + Math.max(0.8, cellPad * 1.1);
+      if (y + rowH > pageH - margin - 6) {
         pdf.addPage();
         y = margin + 4;
         drawTableHeader();
       }
-      pdf.setFontSize(Math.max(1, tpl.fontSize));
+
       for (const c of cols) {
-        pdf.setFont('helvetica', c.key === 'qty' ? 'bold' : 'normal');
-        const tx = c.align === 'right' ? (c.x + c.mmW - 1.5) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + 1.5));
-        pdf.text(cellLines[c.key], tx, y + lineH, { align: c.align });
+        const spec = cellSpecs[c.key];
+        const tx = c.align === 'right' ? (c.x + c.mmW - cellPad) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + cellPad));
+        let lineY = y + cellPad * 0.45;
+        for (const seg of spec.segments) {
+          pdf.setFont('helvetica', seg.bold ? 'bold' : 'normal');
+          pdf.setFontSize(seg.fs);
+          pdf.setTextColor(...seg.color);
+          for (const ln of seg.lines) {
+            pdf.text(ln, tx, lineY + seg.lh * 0.78, { align: c.align });
+            lineY += seg.lh;
+          }
+        }
       }
+      pdf.setTextColor(17, 24, 39);
       pdf.setDrawColor(229, 231, 235);
-      pdf.line(margin, y + rowH - 0.8, margin + contentW, y + rowH - 0.8);
-      y += rowH + 0.6;
+      pdf.line(margin, y + rowH - 0.3, margin + contentW, y + rowH - 0.3);
+      y += rowH + rowGap;
       rowIdx++;
     }
-    y += 3;
+    y += Math.max(2, rowGap + 1.5);
   }
 
   if (tpl.showSignature) {
@@ -3116,7 +3347,7 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
     }
     y += 4;
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8.5);
+    pdf.setFontSize(footerFs);
     pdf.text('Disiapkan (Picker):', margin, y);
     pdf.text('Diperiksa (Packer):', margin + contentW * 0.55, y);
     y += 12;
@@ -3131,9 +3362,9 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
       y = margin + 6;
     }
     pdf.setFont('helvetica', 'italic');
-    pdf.setFontSize(8);
+    pdf.setFontSize(footerFs);
     pdf.setTextColor(107, 114, 128);
-    pdf.text(tpl.footerText, margin, y + 3);
+    pdf.text(tpl.footerText, margin, y + ptToMmLine(footerFs, 0.38));
   }
 
   return pdf.output('blob');
@@ -3385,6 +3616,8 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         if (hit.found && hit.blob) {
           blobs.push(hit.blob);
           includedSet.add(ord.orderSn);
+          r2ReadyLabelMap.set(ord.orderSn, docType);
+          shippingLabelFailedReasons.delete(ord.orderSn);
           r2HitCount++;
           if (!firstShopId && ord.shopId) firstShopId = String(ord.shopId);
         } else {
@@ -3605,6 +3838,19 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   const missingOrdersList = shopeeOrders.filter(o => !includedSet.has(o.orderSn));
   const missingCount = missingOrdersList.length;
   const pageShort = actualPages >= 0 && actualPages < shopeeOrders.length;
+
+  for (const ord of printedOrders) {
+    shippingLabelFailedReasons.delete(ord.orderSn);
+    if (workerR2Bound === true) r2ReadyLabelMap.set(ord.orderSn, docType);
+  }
+  if (missingOrdersList.length > 0 && failedReasons.length > 0) {
+    const joinedReason = Array.from(new Set(failedReasons)).slice(0, 2).join('; ');
+    for (const ord of missingOrdersList) {
+      shippingLabelFailedReasons.set(ord.orderSn, joinedReason);
+    }
+  }
+  renderAllFilterChipCounts();
+  renderOrdersTable();
 
   const diagnosticInfo = {
     requestedCount: shopeeOrders.length,
@@ -4618,6 +4864,8 @@ async function syncFromCloudflareWorker(silent = false) {
         queueShippingLabelSync(ord, { forcePurge: true });
       }
     }
+    // Refresh Cloudflare R2 label-ready status map in one lightweight list call per shop
+    refreshOrderLabelReadyStatuses(false).catch(() => null);
     if (data.last_sync_sec && !hasFatalSyncErr && !workerNeedsRedeploy) {
       localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
       if (forceFullSync) localStorage.setItem(reconcileKey, String(Date.now()));
@@ -5257,8 +5505,9 @@ function renderMobileOrderCards(filteredList = null) {
           </div>
         </div>
 
-        <div class="mobile-card-time">
-          ${escHtml(ord.paidAt && ord.paidAt !== 'Unpaid' ? ord.paidAt : ord.createdAt)}${ord.trackingNumber ? ` · Resi: <span class="font-mono">${escHtml(ord.trackingNumber)}</span>` : ''}
+        <div class="mobile-card-time" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <span>${escHtml(ord.paidAt && ord.paidAt !== 'Unpaid' ? ord.paidAt : ord.createdAt)}${ord.trackingNumber ? ` · Resi: <span class="font-mono">${escHtml(ord.trackingNumber)}</span>` : ''}</span>
+          ${renderMobileLabelStatusBadge(ord)}
         </div>
 
         <div class="mobile-card-foot">
@@ -5327,6 +5576,14 @@ function openMobileFilterSheet() {
     ${mkSelect('mfStore', 'Toko', stores, filters.store)}
     ${mkSelect('mfLogistics', 'Kurir / Logistik', couriers, filters.logistics)}
     ${mkSelect('mfWarehouse', 'Warehouse / Gudang', warehouses, filters.warehouse)}
+    ${mkSelect('mfPrintStatus', 'Print Status (Resi / Summary)', [
+      ['Ready to Print(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Ready to Print(label)')).length],
+      ['Unable to Print(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Unable to Print(label)')).length],
+      ['Not Printed(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Not Printed(label)')).length],
+      ['Printed(label)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Printed(label)')).length],
+      ['Not Printed(summary list)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Not Printed(summary list)')).length],
+      ['Printed(summary list)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Printed(summary list)')).length]
+    ], filters.printStatus)}
     ${mkSelect('mfPay', 'Metode Pembayaran', [['COD', null], ['Prepaid', null]], filters.paymentQuick)}
     ${mkSelect('mfPkg', 'Tipe Paket', [['Single Item(1 qty)', null], ['Single Item(multiple qty)', null], ['Multiple Items', null]], filters.packageType)}
     <div class="field-group">
@@ -5462,7 +5719,22 @@ function readSummaryTemplateFromForm() {
     subtitle: val('tplSubtitleInput', fallback.subtitle),
     paperSize: val('tplPaperSizeSel', fallback.paperSize),
     orientation: val('tplOrientationSel', fallback.orientation),
-    fontSize: Number(val('tplFontSizeSel', fallback.fontSize)),
+    fontSize: Number(val('tplFsNameInput', val('tplFontSizeSel', fallback.fontSize))),
+    marginMm: Number(val('tplMarginMmInput', fallback.marginMm)),
+    cellPadMm: Number(val('tplCellPadMmInput', fallback.cellPadMm)),
+    rowGapMm: Number(val('tplRowGapMmInput', fallback.rowGapMm)),
+    fsTitle: Number(val('tplFsTitleInput', fallback.fsTitle)),
+    fsSubtitle: Number(val('tplFsSubtitleInput', fallback.fsSubtitle)),
+    fsMeta: Number(val('tplFsMetaInput', fallback.fsMeta)),
+    fsGroup: Number(val('tplFsGroupInput', fallback.fsGroup)),
+    fsHeader: Number(val('tplFsHeaderInput', fallback.fsHeader)),
+    fsName: Number(val('tplFsNameInput', fallback.fsName)),
+    fsSku: Number(val('tplFsSkuInput', fallback.fsSku)),
+    fsVar: Number(val('tplFsVarInput', fallback.fsVar)),
+    fsOrders: Number(val('tplFsOrdersInput', fallback.fsOrders)),
+    fsPrice: Number(val('tplFsPriceInput', fallback.fsPrice)),
+    fsQty: Number(val('tplFsQtyInput', fallback.fsQty)),
+    fsFooter: Number(val('tplFsFooterInput', fallback.fsFooter)),
     sortBy: val('tplSortBySel', fallback.sortBy),
     groupBy: val('tplGroupBySel', fallback.groupBy),
     headerBg: val('tplHeaderBgInput', fallback.headerBg),
@@ -5497,6 +5769,9 @@ function renderSummaryTemplatePreview(tplOverride = null) {
   const hdrBgCss = tpl.headerBg === 'purple' ? '#4934b2' : (tpl.headerBg === 'dark' ? '#111827' : '#F1F5F9');
   const hdrColorCss = tpl.headerBg === 'light' ? '#111827' : '#FFFFFF';
   const maxPaperWidth = tpl.paperSize === '100x150' ? '340px' : (tpl.orientation === 'landscape' ? '100%' : '540px');
+  const paperPadPx = Math.max(2, Math.round(tpl.marginMm * 2.2));
+  const cellPadPx = Math.max(1, Math.round(tpl.cellPadMm * 3));
+  const rowGapPx = Math.max(0, Math.round(tpl.rowGapMm * 3));
 
   const colsHtml = [];
   if (tpl.colNo) colsHtml.push({ key: 'no', label: 'No', align: 'left' });
@@ -5515,25 +5790,26 @@ function renderSummaryTemplatePreview(tplOverride = null) {
     const rowsHtml = grp.rows.map((r, i) => `
       <tr>
         ${colsHtml.map(c => {
-          if (c.key === 'no') return `<td>${i + 1}</td>`;
-          if (c.key === 'name') return `<td>${escHtml(r.name)}</td>`;
+          const tdStyle = `padding:${cellPadPx + Math.round(rowGapPx / 2)}px ${cellPadPx}px;`;
+          if (c.key === 'no') return `<td style="${tdStyle}font-size:${tpl.fsName}pt;">${i + 1}</td>`;
+          if (c.key === 'name') return `<td style="${tdStyle}font-size:${tpl.fsName}pt;">${escHtml(r.name)}</td>`;
           if (c.key === 'sku_var') {
-            return `<td>${tpl.colSku ? `<div class="font-mono" style="font-weight:600;color:#111827;">${escHtml(r.sku)}</div>` : ''}${tpl.colVariation ? `<div style="font-size:10px;color:#6B7280;margin-top:2px;">${escHtml(r.variation)}</div>` : ''}</td>`;
+            return `<td style="${tdStyle}">${tpl.colSku ? `<div class="font-mono" style="font-size:${tpl.fsSku}pt;font-weight:700;color:#111827;">${escHtml(r.sku)}</div>` : ''}${tpl.colVariation ? `<div style="font-size:${tpl.fsVar}pt;color:#6B7280;margin-top:2px;">${escHtml(r.variation)}</div>` : ''}</td>`;
           }
-          if (c.key === 'orders') return `<td class="font-mono" style="font-size:10px;">${escHtml(r.orderList)}</td>`;
-          if (c.key === 'price') return `<td style="text-align:right;">${escHtml(formatIDR(r.unitPrice))}</td>`;
-          if (c.key === 'notes') return `<td style="text-align:center;">[ ]</td>`;
-          if (c.key === 'qty') return `<td style="text-align:center;font-weight:700;">${r.qty}</td>`;
-          return '<td></td>';
+          if (c.key === 'orders') return `<td class="font-mono" style="${tdStyle}font-size:${tpl.fsOrders}pt;">${escHtml(r.orderList)}</td>`;
+          if (c.key === 'price') return `<td style="${tdStyle}text-align:right;font-size:${tpl.fsPrice}pt;">${escHtml(formatIDR(r.unitPrice))}</td>`;
+          if (c.key === 'notes') return `<td style="${tdStyle}text-align:center;font-size:${tpl.fsName}pt;">[ ]</td>`;
+          if (c.key === 'qty') return `<td style="${tdStyle}text-align:center;font-weight:700;font-size:${tpl.fsQty}pt;">${r.qty}</td>`;
+          return `<td style="${tdStyle}"></td>`;
         }).join('')}
       </tr>
     `).join('');
 
     return `
-      ${tpl.groupBy !== 'none' ? `<div style="margin-top:10px;font-weight:700;font-size:12px;">${escHtml(grp.label)} (${grp.orderCount} Order · ${grp.totalItems} Pcs)</div>` : ''}
-      <table class="summary-preview-table" style="font-size:${Math.max(1, tpl.fontSize)}pt;">
+      ${tpl.groupBy !== 'none' ? `<div style="margin-top:10px;font-weight:700;font-size:${tpl.fsGroup}pt;">${escHtml(grp.label)} (${grp.orderCount} Order · ${grp.totalItems} Pcs)</div>` : ''}
+      <table class="summary-preview-table">
         <thead>
-          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:${c.align || 'left'};${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
+          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:${c.align || 'left'};font-size:${tpl.fsHeader}pt;padding:${cellPadPx}px;${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
@@ -5541,19 +5817,19 @@ function renderSummaryTemplatePreview(tplOverride = null) {
   }).join('');
 
   box.innerHTML = `
-    <div class="summary-preview-paper" style="max-width:${maxPaperWidth};margin:0 auto;">
-      <div style="font-weight:800;font-size:14px;color:#111827;">${escHtml(tpl.title || 'SUMMARY LIST')}</div>
-      ${tpl.subtitle ? `<div style="font-size:11.5px;color:#4B5563;margin-top:2px;">${escHtml(tpl.subtitle)}</div>` : ''}
-      ${tpl.showSummaryStats ? `<div style="font-size:11px;color:#374151;margin-top:6px;">Paket: <strong>${sampleOrders.length}</strong> | SKU Unik: <strong>${totalSku}</strong> | Total Item: <strong>${totalItems}</strong></div>` : ''}
-      ${tpl.showDate ? `<div style="font-size:10.5px;color:#6B7280;margin-top:2px;">Waktu Cetak: ${escHtml(new Date().toLocaleString('id-ID'))}</div>` : ''}
+    <div class="summary-preview-paper" style="max-width:${maxPaperWidth};margin:0 auto;padding:${paperPadPx}px;">
+      <div style="font-weight:800;font-size:${tpl.fsTitle}pt;line-height:1.25;color:#111827;">${escHtml(tpl.title || 'SUMMARY LIST')}</div>
+      ${tpl.subtitle ? `<div style="font-size:${tpl.fsSubtitle}pt;color:#4B5563;margin-top:2px;">${escHtml(tpl.subtitle)}</div>` : ''}
+      ${tpl.showSummaryStats ? `<div style="font-size:${tpl.fsMeta}pt;color:#374151;margin-top:6px;">Paket: <strong>${sampleOrders.length}</strong> | SKU Unik: <strong>${totalSku}</strong> | Total Item: <strong>${totalItems}</strong></div>` : ''}
+      ${tpl.showDate ? `<div style="font-size:${tpl.fsMeta}pt;color:#6B7280;margin-top:2px;">Waktu Cetak: ${escHtml(new Date().toLocaleString('id-ID'))}</div>` : ''}
       ${tablesHtml}
       ${tpl.showSignature ? `
-        <div style="display:flex;justify-content:space-between;gap:18px;margin-top:16px;font-size:11px;color:#374151;">
+        <div style="display:flex;justify-content:space-between;gap:18px;margin-top:16px;font-size:${tpl.fsFooter}pt;color:#374151;">
           <div style="flex:1;"><div style="margin-bottom:22px;">Disiapkan (Picker):</div><div style="border-top:1px solid #9CA3AF;padding-top:2px;">Tanda Tangan</div></div>
           <div style="flex:1;"><div style="margin-bottom:22px;">Diperiksa (Packer):</div><div style="border-top:1px solid #9CA3AF;padding-top:2px;">Tanda Tangan</div></div>
         </div>
       ` : ''}
-      ${tpl.footerText ? `<div style="margin-top:12px;font-size:10.5px;font-style:italic;color:#6B7280;">${escHtml(tpl.footerText)}</div>` : ''}
+      ${tpl.footerText ? `<div style="margin-top:12px;font-size:${tpl.fsFooter}pt;font-style:italic;color:#6B7280;">${escHtml(tpl.footerText)}</div>` : ''}
     </div>
   `;
 }
@@ -5566,7 +5842,22 @@ function fillSummaryTemplateForm() {
   setVal('tplSubtitleInput', tpl.subtitle);
   setVal('tplPaperSizeSel', tpl.paperSize);
   setVal('tplOrientationSel', tpl.orientation);
-  setVal('tplFontSizeSel', tpl.fontSize);
+  setVal('tplFontSizeSel', tpl.fsName);
+  setVal('tplMarginMmInput', tpl.marginMm);
+  setVal('tplCellPadMmInput', tpl.cellPadMm);
+  setVal('tplRowGapMmInput', tpl.rowGapMm);
+  setVal('tplFsTitleInput', tpl.fsTitle);
+  setVal('tplFsSubtitleInput', tpl.fsSubtitle);
+  setVal('tplFsMetaInput', tpl.fsMeta);
+  setVal('tplFsGroupInput', tpl.fsGroup);
+  setVal('tplFsHeaderInput', tpl.fsHeader);
+  setVal('tplFsNameInput', tpl.fsName);
+  setVal('tplFsSkuInput', tpl.fsSku);
+  setVal('tplFsVarInput', tpl.fsVar);
+  setVal('tplFsOrdersInput', tpl.fsOrders);
+  setVal('tplFsPriceInput', tpl.fsPrice);
+  setVal('tplFsQtyInput', tpl.fsQty);
+  setVal('tplFsFooterInput', tpl.fsFooter);
   setVal('tplSortBySel', tpl.sortBy);
   setVal('tplGroupBySel', tpl.groupBy);
   setVal('tplHeaderBgInput', tpl.headerBg);
@@ -6407,6 +6698,8 @@ function matchesChipValue(ord, groupKey, val) {
   if (groupKey === 'logistics') return ord.courier === val;
   if (groupKey === 'warehouse') return (ord.warehouse || 'Default Warehouse') === val;
   if (groupKey === 'printStatus') {
+    if (val === 'Ready to Print(label)') return getOrderLabelReadyState(ord).state === 'ready';
+    if (val === 'Unable to Print(label)') return getOrderLabelReadyState(ord).state === 'unable';
     if (val === 'Not Printed(label)') return !ord.labelPrinted;
     if (val === 'Printed(label)') return Boolean(ord.labelPrinted);
     if (val === 'Not Printed(summary list)' || val === 'Not Printed(pick list)') return !ord.pickListPrinted;
@@ -6942,7 +7235,11 @@ onId('settingSyncOrdersBtn', 'click', () => syncFromCloudflareWorker(false));
 // Summary List Template Editor Controls
 [
   'tplTitleInput', 'tplSubtitleInput', 'tplPaperSizeSel', 'tplOrientationSel',
-  'tplFontSizeSel', 'tplSortBySel', 'tplGroupBySel', 'tplHeaderBgInput',
+  'tplFontSizeSel', 'tplMarginMmInput', 'tplCellPadMmInput', 'tplRowGapMmInput',
+  'tplFsTitleInput', 'tplFsSubtitleInput', 'tplFsMetaInput', 'tplFsGroupInput',
+  'tplFsHeaderInput', 'tplFsNameInput', 'tplFsSkuInput', 'tplFsVarInput',
+  'tplFsOrdersInput', 'tplFsPriceInput', 'tplFsQtyInput', 'tplFsFooterInput',
+  'tplSortBySel', 'tplGroupBySel', 'tplHeaderBgInput',
   'tplShowDate', 'tplShowSummaryStats', 'tplColNo', 'tplColName', 'tplColSku',
   'tplColVariation', 'tplColQty', 'tplColPrice', 'tplColOrderSns', 'tplColNotes',
   'tplShowSignature', 'tplFooterInput'
@@ -7438,6 +7735,7 @@ onId('mobileFilterApplyBtn', 'click', () => {
   filters.store = document.getElementById('mfStore')?.value || 'All';
   filters.logistics = document.getElementById('mfLogistics')?.value || 'All';
   filters.warehouse = document.getElementById('mfWarehouse')?.value || 'All';
+  filters.printStatus = document.getElementById('mfPrintStatus')?.value || 'All';
   filters.paymentQuick = document.getElementById('mfPay')?.value || 'All';
   filters.packageType = document.getElementById('mfPkg')?.value || 'All';
   filters.timeBasis = document.getElementById('mfTimeBasis')?.value || 'order_time';

@@ -702,11 +702,119 @@
                             <option value="landscape">Landscape (Mendatar)</option>
                           </select>
                         </div>
-                        <div class="field-group">
-                          <label class="field-label" for="tplFontSizeSel">Ukuran Huruf Tabel</label>
-                          <div class="num-unit-wrap">
-                            <input type="number" id="tplFontSizeSel" class="erp-input" min="1" step="1" value="9.5" aria-label="Ukuran huruf tabel dalam pt" />
-                            <span class="num-unit-badge">pt</span>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label">Margin &amp; Spasi Teks (Angka / Panah Atas-Bawah)</label>
+                          <div class="summary-fs-grid">
+                          <div class="field-group">
+                            <label class="field-label" for="tplMarginMmInput">Margin Kertas</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplMarginMmInput" class="erp-input" min="0" max="40" step="0.5" value="10" aria-label="Margin Kertas dalam mm" />
+                              <span class="num-unit-badge">mm</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplCellPadMmInput">Margin Dalam Sel</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplCellPadMmInput" class="erp-input" min="0" max="10" step="0.5" value="1.5" aria-label="Margin Dalam Sel dalam mm" />
+                              <span class="num-unit-badge">mm</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplRowGapMmInput">Jarak Antar Baris</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplRowGapMmInput" class="erp-input" min="0" max="15" step="0.5" value="0.6" aria-label="Jarak Antar Baris dalam mm" />
+                              <span class="num-unit-badge">mm</span>
+                            </div>
+                          </div>
+                          </div>
+                        </div>
+                        <div class="field-group" style="grid-column:1 / -1;">
+                          <label class="field-label">Ukuran Teks per Jenis (Angka / Panah Atas-Bawah)</label>
+                          <div class="summary-fs-grid">
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsTitleInput">Judul Utama</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsTitleInput" class="erp-input" min="6" max="40" step="0.5" value="14" aria-label="Judul Utama dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsSubtitleInput">Subjudul</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsSubtitleInput" class="erp-input" min="5" max="30" step="0.5" value="9.5" aria-label="Subjudul dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsMetaInput">Info &amp; Tanggal</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsMetaInput" class="erp-input" min="5" max="28" step="0.5" value="8.5" aria-label="Info &amp; Tanggal dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsGroupInput">Header Grup</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsGroupInput" class="erp-input" min="6" max="32" step="0.5" value="10.5" aria-label="Header Grup dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsHeaderInput">Header Tabel</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsHeaderInput" class="erp-input" min="5" max="28" step="0.5" value="9.5" aria-label="Header Tabel dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsNameInput">Nama Produk</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsNameInput" class="erp-input" min="5" max="28" step="0.5" value="9.5" aria-label="Nama Produk dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsSkuInput">SKU</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsSkuInput" class="erp-input" min="5" max="28" step="0.5" value="9" aria-label="SKU dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsVarInput">Variasi</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsVarInput" class="erp-input" min="5" max="28" step="0.5" value="8.5" aria-label="Variasi dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsOrdersInput">No. Order</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsOrdersInput" class="erp-input" min="5" max="28" step="0.5" value="8" aria-label="No. Order dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsPriceInput">Harga</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsPriceInput" class="erp-input" min="5" max="28" step="0.5" value="9" aria-label="Harga dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsQtyInput">Qty</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsQtyInput" class="erp-input" min="5" max="32" step="0.5" value="9.5" aria-label="Qty dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
+                          <div class="field-group">
+                            <label class="field-label" for="tplFsFooterInput">Footer &amp; Paraf</label>
+                            <div class="num-unit-wrap">
+                              <input type="number" id="tplFsFooterInput" class="erp-input" min="5" max="24" step="0.5" value="8" aria-label="Footer &amp; Paraf dalam pt" />
+                              <span class="num-unit-badge">pt</span>
+                            </div>
+                          </div>
                           </div>
                         </div>
                         <div class="field-group">

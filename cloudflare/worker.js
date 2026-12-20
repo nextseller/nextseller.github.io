@@ -1157,20 +1157,32 @@ export default {
 
     if (url.pathname === '/api/r2/label-status' && request.method === 'POST') {
       if (!env.LABELS_R2) {
-        return jsonResponse({ ok: true, bound: false, cached: {} });
+        return jsonResponse({ ok: true, bound: false, cached: {}, cachedAny: {} });
       }
       const body = await request.json().catch(() => ({}));
-      const shopId = String(body.shopId || body.shop_id || '').trim();
+      const shopId = String(body.shopId || body.shop_id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || '0';
       const docType = normalizeR2DocType(body.documentType || body.docType);
-      const rawSns = Array.isArray(body.orderSns) ? body.orderSns.slice(0, 100) : [];
+      const tag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
+      const prefix = `labels/${tag}/${shopId}/`;
       const cached = {};
-      await Promise.all(rawSns.map(async (rawSn) => {
-        const sn = String(rawSn || '').trim();
-        if (!isValidR2OrderSn(sn)) return;
-        const meta = await env.LABELS_R2.head(getR2LabelKey(env, shopId, sn, docType)).catch(() => null);
-        if (meta) cached[sn] = true;
-      }));
-      return jsonResponse({ ok: true, bound: true, cached });
+      const cachedAny = {};
+      let cursor = undefined;
+      for (let page = 0; page < 5; page++) {
+        const listed = await env.LABELS_R2.list({ prefix, limit: 1000, cursor }).catch(() => null);
+        if (!listed) break;
+        for (const obj of (listed.objects || [])) {
+          const parts = String(obj.key || '').split('/');
+          const dt = parts[3] || '';
+          const file = parts[4] || '';
+          const sn = file.replace(/\.pdf$/i, '');
+          if (!sn || !isValidR2OrderSn(sn)) continue;
+          if (!cachedAny[sn] || dt === docType) cachedAny[sn] = dt;
+          if (dt === docType) cached[sn] = true;
+        }
+        if (!listed.truncated || !listed.cursor) break;
+        cursor = listed.cursor;
+      }
+      return jsonResponse({ ok: true, bound: true, cached, cachedAny, count: Object.keys(cachedAny).length });
     }
 
     if (url.pathname === '/api/r2/label-delete' && request.method === 'POST') {

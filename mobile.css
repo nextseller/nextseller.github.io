@@ -988,7 +988,54 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   align-items: center;
   justify-content: center;
 }
-.print-icons-wrap { display: inline-flex; gap: 4px; align-items: center; }
+.print-ready-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #DBEAFE;
+  border: 1px solid #93C5FD;
+  color: #1D4ED8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.print-unable-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #FEE2E2;
+  border: 1px solid #FCA5A5;
+  color: #DC2626;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mobile-label-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.mobile-label-status-badge.ready {
+  background: #DBEAFE;
+  color: #1D4ED8;
+  border: 1px solid #93C5FD;
+}
+.mobile-label-status-badge.unable {
+  background: #FEE2E2;
+  color: #DC2626;
+  border: 1px solid #FCA5A5;
+}
+.mobile-label-status-badge.printed {
+  background: #DCFCE7;
+  color: #16A34A;
+  border: 1px solid #86EFAC;
+}
+.print-icons-wrap { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 
 /* Toast */
 .toast-msg {
@@ -1168,6 +1215,10 @@ button.is-loading {
 /* Summary List Editor Styles (for Mobile Setting) */
 .summary-tpl-layout { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .summary-tpl-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; background: #F9FAFB; border: 1px solid var(--border); border-radius: 8px; }
+.summary-fs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; padding: 10px; background: #F9FAFB; border: 1px solid var(--border); border-radius: 8px; }
+.summary-fs-grid .field-label { font-size: 11px; margin-bottom: 3px; }
+.summary-fs-grid .num-unit-wrap .erp-input { height: 34px; padding: 0 8px; font-size: 12.5px; }
+.summary-fs-grid .num-unit-badge { height: 34px; padding: 0 8px; font-size: 11px; }
 .summary-preview-frame { background: #E2E8F0; padding: 10px; border-radius: 8px; overflow-x: auto; }
 .summary-preview-paper { background: #FFFFFF; color: #111827; border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px; }
 .summary-preview-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
