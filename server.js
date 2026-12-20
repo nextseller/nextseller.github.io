@@ -23,6 +23,7 @@ function isMobileUserAgent(ua = '') {
 function sendHtmlFile(res, relPath) {
   const target = path.join(__dirname, relPath);
   if (fs.existsSync(target)) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     return res.sendFile(target);
   }
   return res.status(404).send('Page not found');
@@ -473,8 +474,16 @@ app.get(['/', '/home', '/home/', '/orders', '/orders/', '/marketing', '/marketin
   return res.redirect(302, `/web/${webTab}` + suffix);
 });
 
-app.use(express.static(path.join(__dirname, 'public'), { index: false }));
-app.use(express.static(__dirname, { index: false }));
+const staticNoCacheOpts = {
+  index: false,
+  setHeaders(res, filePath) {
+    if (/\.(html|js|css)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    }
+  }
+};
+app.use(express.static(path.join(__dirname, 'public'), staticNoCacheOpts));
+app.use(express.static(__dirname, staticNoCacheOpts));
 
 app.listen(PORT, HOST, () => {
   console.log(`Server listening on http://${HOST}:${PORT}`);

@@ -6704,6 +6704,7 @@ function matchesChipValue(ord, groupKey, val) {
     if (val === 'Printed(label)') return Boolean(ord.labelPrinted);
     if (val === 'Not Printed(summary list)' || val === 'Not Printed(pick list)') return !ord.pickListPrinted;
     if (val === 'Printed(summary list)' || val === 'Printed(pick list)') return Boolean(ord.pickListPrinted);
+    return false;
   }
   if (groupKey === 'packageType') return getPackageType(ord) === val;
   if (groupKey === 'paymentQuick') return ord.paymentMethod === val;

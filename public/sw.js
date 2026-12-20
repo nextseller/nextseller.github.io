@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nextseller-pwa-v2';
+const CACHE_NAME = 'nextseller-pwa-v3';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg',
@@ -13,7 +13,7 @@ const STATIC_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS).catch(() => null))
+      .then((cache) => cache.addAll(STATIC_ASSETS.map((u) => new Request(u, { cache: 'reload' }))).catch(() => null))
       .then(() => self.skipWaiting())
   );
 });
@@ -33,9 +33,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/firebase-applet-config.json') return;
 
-  // Network-first for HTML/JS/CSS so updates arrive promptly, fallback to cache offline
+  // Network-first (bypassing stale HTTP disk cache) so updates arrive immediately
+  const isCodeAsset = /\.(html|js|css)$/i.test(url.pathname) || req.mode === 'navigate';
+  const fetchReq = isCodeAsset ? new Request(req, { cache: 'no-store' }) : req;
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((resp) => {
         if (resp && resp.ok && resp.type === 'basic') {
           const clone = resp.clone();
