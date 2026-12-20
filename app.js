@@ -3190,7 +3190,7 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
   const hdrFill = tpl.headerBg === 'purple' ? [73, 52, 178] : (tpl.headerBg === 'dark' ? [17, 24, 39] : [243, 244, 246]);
   const hdrTxt = tpl.headerBg === 'light' ? [17, 24, 39] : [255, 255, 255];
 
-  const ptToMmLine = (pt, factor = 0.44) => Math.max(1.8, Number(pt || 9) * factor);
+  const ptToMmLine = (pt, factor = 0.395) => Math.max(1.8, Number(pt || 9) * factor);
   const titleFs = Number(tpl.fsTitle || 14);
   const subFs = Number(tpl.fsSubtitle || 9.5);
   const metaFs = Number(tpl.fsMeta || 8.5);
@@ -3198,11 +3198,11 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
   const hdrFs = Number(tpl.fsHeader || 9.5);
   const footerFs = Number(tpl.fsFooter || 8);
 
-  let y = margin + ptToMmLine(titleFs, 0.36);
+  let y = margin + titleFs * 0.352778 * 0.72;
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(titleFs);
   pdf.text(tpl.title || 'SUMMARY LIST', margin, y);
-  y += ptToMmLine(titleFs, 0.38);
+  y += ptToMmLine(titleFs, 0.36);
 
   if (tpl.subtitle) {
     pdf.setFont('helvetica', 'normal');
@@ -3210,48 +3210,48 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
     pdf.setTextColor(90, 96, 110);
     pdf.text(tpl.subtitle, margin, y);
     pdf.setTextColor(17, 24, 39);
-    y += ptToMmLine(subFs, 0.48);
+    y += ptToMmLine(subFs, 0.44);
   }
 
   if (tpl.showSummaryStats) {
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(metaFs);
     pdf.text(`Paket: ${list.length}  |  SKU Unik: ${totalSku}  |  Total Item: ${totalItems}`, margin, y);
-    y += ptToMmLine(metaFs, 0.48);
+    y += ptToMmLine(metaFs, 0.44);
   }
   if (tpl.showDate) {
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(metaFs);
     pdf.text(`Waktu Cetak: ${new Date().toLocaleString('id-ID')}`, margin, y);
-    y += ptToMmLine(metaFs, 0.5);
+    y += ptToMmLine(metaFs, 0.46);
   }
-  y += Math.max(1, rowGap);
+  y += Math.max(0.8, rowGap);
 
   const drawTableHeader = () => {
-    const hdrH = Math.max(4.2, hdrFs * 0.5 + cellPad * 1.4);
+    const hdrH = Math.max(4.4, hdrFs * 0.352778 * 1.15 + cellPad * 1.35);
     pdf.setFillColor(...hdrFill);
     pdf.rect(margin, y, contentW, hdrH, 'F');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(hdrFs);
     pdf.setTextColor(...hdrTxt);
     for (const c of cols) {
-      const tx = c.align === 'right' ? (c.x + c.mmW - cellPad) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + cellPad));
-      pdf.text(c.label, tx, y + hdrH * 0.66, { align: c.align });
+      const tx = c.x + c.mmW / 2;
+      pdf.text(c.label, tx, y + hdrH / 2 + hdrFs * 0.352778 * 0.355, { align: 'center' });
     }
     pdf.setTextColor(17, 24, 39);
-    y += hdrH + Math.max(0.6, rowGap);
+    y += hdrH + Math.max(0.3, rowGap);
   };
 
   for (const grp of groups) {
     if (tpl.groupBy !== 'none') {
       if (y + 18 > pageH - margin) {
         pdf.addPage();
-        y = margin + 4;
+        y = margin;
       }
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(grpFs);
-      pdf.text(`${grp.label} (${grp.orderCount} Order · ${grp.totalItems} Pcs)`, margin, y + ptToMmLine(grpFs, 0.34));
-      y += ptToMmLine(grpFs, 0.52);
+      pdf.text(`${grp.label} (${grp.orderCount} Order · ${grp.totalItems} Pcs)`, margin, y + grpFs * 0.352778 * 0.72);
+      y += ptToMmLine(grpFs, 0.48);
     }
     drawTableHeader();
 
@@ -3290,6 +3290,26 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
           continue;
         }
 
+        if (c.key === 'qty') {
+          const qtyStr = String(row.qty);
+          const qtyFs = Number(tpl.fsQty || 9.5);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(qtyFs);
+          const qtyTextW = pdf.getTextWidth(qtyStr);
+          const qtyCapH = qtyFs * 0.352778 * 0.718;
+          const minDia = Math.max(4.4, qtyCapH * 2.0);
+          const maxAllowedDia = Math.max(4.0, c.mmW - Math.max(0.8, cellPad * 0.6));
+          const qtyDia = Math.min(maxAllowedDia, Math.max(minDia, qtyTextW + 2.2));
+          const qtyR = qtyDia / 2;
+          const renderQtyFs = (qtyTextW > qtyDia - 1.2 && qtyTextW > 0)
+            ? Math.max(5, qtyFs * ((qtyDia - 1.2) / qtyTextW))
+            : qtyFs;
+          const colH = qtyDia + 0.4;
+          cellSpecs[c.key] = { isQtyCircle: true, qtyStr, renderQtyFs, circleR: qtyR, colH };
+          if (colH > maxContentH) maxContentH = colH;
+          continue;
+        }
+
         let txt = '';
         let fs = tpl.fsName;
         let bold = false;
@@ -3299,7 +3319,6 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
         else if (c.key === 'orders') { txt = String(row.orderList || '-'); fs = tpl.fsOrders; color = [55, 65, 81]; }
         else if (c.key === 'price') { txt = formatIDR(row.unitPrice); fs = tpl.fsPrice; }
         else if (c.key === 'notes') { txt = '[   ]'; fs = tpl.fsName; }
-        else if (c.key === 'qty') { txt = String(row.qty); fs = tpl.fsQty; bold = true; }
 
         pdf.setFont('helvetica', bold ? 'bold' : 'normal');
         pdf.setFontSize(fs);
@@ -3310,40 +3329,54 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
         if (colH > maxContentH) maxContentH = colH;
       }
 
-      const rowH = maxContentH + Math.max(0.8, cellPad * 1.1);
-      if (y + rowH > pageH - margin - 6) {
+      const rowH = maxContentH + Math.max(0.8, cellPad * 1.0);
+      if (y + rowH > pageH - margin) {
         pdf.addPage();
-        y = margin + 4;
+        y = margin;
         drawTableHeader();
       }
 
       for (const c of cols) {
         const spec = cellSpecs[c.key];
+        if (spec.isQtyCircle) {
+          const cx = c.x + c.mmW / 2;
+          const cy = y + rowH / 2;
+          pdf.setDrawColor(17, 24, 39);
+          pdf.setLineWidth(0.3);
+          pdf.circle(cx, cy, spec.circleR, 'S');
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(spec.renderQtyFs);
+          pdf.setTextColor(17, 24, 39);
+          pdf.text(spec.qtyStr, cx, cy + spec.renderQtyFs * 0.352778 * 0.355, { align: 'center' });
+          continue;
+        }
         const tx = c.align === 'right' ? (c.x + c.mmW - cellPad) : (c.align === 'center' ? (c.x + c.mmW / 2) : (c.x + cellPad));
-        let lineY = y + cellPad * 0.45;
+        let lineY = y + (rowH - spec.colH) / 2;
         for (const seg of spec.segments) {
           pdf.setFont('helvetica', seg.bold ? 'bold' : 'normal');
           pdf.setFontSize(seg.fs);
           pdf.setTextColor(...seg.color);
+          const baselineOff = seg.lh * 0.5 + seg.fs * 0.352778 * 0.32;
           for (const ln of seg.lines) {
-            pdf.text(ln, tx, lineY + seg.lh * 0.78, { align: c.align });
+            pdf.text(ln, tx, lineY + baselineOff, { align: c.align });
             lineY += seg.lh;
           }
         }
       }
       pdf.setTextColor(17, 24, 39);
       pdf.setDrawColor(229, 231, 235);
-      pdf.line(margin, y + rowH - 0.3, margin + contentW, y + rowH - 0.3);
+      pdf.setLineWidth(0.2);
+      pdf.line(margin, y + rowH - 0.15, margin + contentW, y + rowH - 0.15);
       y += rowH + rowGap;
       rowIdx++;
     }
-    y += Math.max(2, rowGap + 1.5);
+    y += Math.max(1.5, rowGap + 1.0);
   }
 
   if (tpl.showSignature) {
     if (y + 24 > pageH - margin) {
       pdf.addPage();
-      y = margin + 8;
+      y = margin + 4;
     }
     y += 4;
     pdf.setFont('helvetica', 'normal');
@@ -3359,12 +3392,12 @@ function generateSummaryListPdfBlob(list, tplOverride = null) {
   if (tpl.footerText) {
     if (y + 8 > pageH - margin) {
       pdf.addPage();
-      y = margin + 6;
+      y = margin + 2;
     }
     pdf.setFont('helvetica', 'italic');
     pdf.setFontSize(footerFs);
     pdf.setTextColor(107, 114, 128);
-    pdf.text(tpl.footerText, margin, y + ptToMmLine(footerFs, 0.38));
+    pdf.text(tpl.footerText, margin, y + footerFs * 0.352778 * 0.72);
   }
 
   return pdf.output('blob');
@@ -5786,11 +5819,12 @@ function renderSummaryTemplatePreview(tplOverride = null) {
   if (tpl.colQty) colsHtml.push({ key: 'qty', label: 'Qty', align: 'center' });
   if (!colsHtml.length) colsHtml.push({ key: 'name', label: 'Produk', align: 'left' }, { key: 'qty', label: 'Qty', align: 'center' });
 
+  const qtyDiaPx = Math.max(18, Math.round(tpl.fsQty * 2.1));
   const tablesHtml = groups.map(grp => {
     const rowsHtml = grp.rows.map((r, i) => `
       <tr>
         ${colsHtml.map(c => {
-          const tdStyle = `padding:${cellPadPx + Math.round(rowGapPx / 2)}px ${cellPadPx}px;`;
+          const tdStyle = `padding:${cellPadPx + Math.round(rowGapPx / 2)}px ${cellPadPx}px;vertical-align:middle;`;
           if (c.key === 'no') return `<td style="${tdStyle}font-size:${tpl.fsName}pt;">${i + 1}</td>`;
           if (c.key === 'name') return `<td style="${tdStyle}font-size:${tpl.fsName}pt;">${escHtml(r.name)}</td>`;
           if (c.key === 'sku_var') {
@@ -5799,7 +5833,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
           if (c.key === 'orders') return `<td class="font-mono" style="${tdStyle}font-size:${tpl.fsOrders}pt;">${escHtml(r.orderList)}</td>`;
           if (c.key === 'price') return `<td style="${tdStyle}text-align:right;font-size:${tpl.fsPrice}pt;">${escHtml(formatIDR(r.unitPrice))}</td>`;
           if (c.key === 'notes') return `<td style="${tdStyle}text-align:center;font-size:${tpl.fsName}pt;">[ ]</td>`;
-          if (c.key === 'qty') return `<td style="${tdStyle}text-align:center;font-weight:700;font-size:${tpl.fsQty}pt;">${r.qty}</td>`;
+          if (c.key === 'qty') return `<td style="${tdStyle}text-align:center;"><span class="summary-qty-circle" style="min-width:${qtyDiaPx}px;height:${qtyDiaPx}px;font-size:${tpl.fsQty}pt;">${r.qty}</span></td>`;
           return `<td style="${tdStyle}"></td>`;
         }).join('')}
       </tr>
@@ -5809,7 +5843,7 @@ function renderSummaryTemplatePreview(tplOverride = null) {
       ${tpl.groupBy !== 'none' ? `<div style="margin-top:10px;font-weight:700;font-size:${tpl.fsGroup}pt;">${escHtml(grp.label)} (${grp.orderCount} Order · ${grp.totalItems} Pcs)</div>` : ''}
       <table class="summary-preview-table">
         <thead>
-          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:${c.align || 'left'};font-size:${tpl.fsHeader}pt;padding:${cellPadPx}px;${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
+          <tr>${colsHtml.map(c => `<th style="background:${hdrBgCss};color:${hdrColorCss};text-align:center;vertical-align:middle;font-size:${tpl.fsHeader}pt;padding:${cellPadPx}px;${c.width ? `width:${c.width};` : ''}">${escHtml(c.label)}</th>`).join('')}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
