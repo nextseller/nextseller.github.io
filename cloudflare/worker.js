@@ -334,7 +334,6 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   const maxTrackingFetch = Math.max(0, Math.min(10, Number(options.maxTrackingFetch ?? 6)));
   const envTag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
   const shopPrefix = `labels/${envTag}/${cleanShop}/`;
-  const cursorKey = `r2_cron_cursor:${envTag}:${cleanShop}`;
   const nowSec = Math.floor(Date.now() / 1000);
 
   const summary = {
@@ -364,17 +363,16 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     summary.errors.push(clean);
   };
 
-  // 1. Read R2 list + KV orders_cache + rotating cursor in parallel
-  const [rawCache, rawCursor] = await Promise.all([
-    env.SHOPEE_KV ? env.SHOPEE_KV.get(getOrdersCacheKey(env, cleanShop)).catch(() => null) : Promise.resolve(null),
-    env.SHOPEE_KV ? env.SHOPEE_KV.get(cursorKey).catch(() => null) : Promise.resolve(null),
-  ]);
+  // 1. Read KV orders_cache (0 KV writes for rotation: deterministic minute slot!)
+  const rawCache = env.SHOPEE_KV
+    ? await env.SHOPEE_KV.get(getOrdersCacheKey(env, cleanShop)).catch(() => null)
+    : null;
   const cachedOrderBySn = new Map();
   const cacheObj = safeJsonParse(rawCache, null);
   for (const co of (Array.isArray(cacheObj?.orders) ? cacheObj.orders : [])) {
     if (co?.order_sn) cachedOrderBySn.set(String(co.order_sn), co);
   }
-  const cursorOffset = Math.max(0, Number.parseInt(String(rawCursor || '0'), 10) || 0);
+  const nowMinute = Math.floor(Date.now() / 60000);
 
   const cachedKeysBySn = new Map();
   let r2Cursor = undefined;
@@ -433,11 +431,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   summary.alreadyCached = procSns.length - uncachedSns.length;
   summary.uncached = uncachedSns.length;
 
-  // 3. Rotating slice so failing orders NEVER block the remaining queue!
+  // 3. Deterministic minute-based rotation (0 KV writes!) so failing orders NEVER block the queue
   if (uncachedSns.length > 0) {
-    const startIdx = cursorOffset % uncachedSns.length;
-    const batchSns = [];
     const batchCount = Math.min(maxInspect, uncachedSns.length);
+    const startIdx = (nowMinute * batchCount) % uncachedSns.length;
+    const batchSns = [];
     for (let i = 0; i < batchCount; i++) {
       batchSns.push(uncachedSns[(startIdx + i) % uncachedSns.length]);
     }
@@ -445,10 +443,6 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     summary.cursorStart = startIdx;
     summary.nextCursor = nextCursor;
     summary.inspected = batchSns.length;
-
-    if (env.SHOPEE_KV) {
-      await env.SHOPEE_KV.put(cursorKey, String(nextCursor)).catch(() => null);
-    }
 
     // 3a. Fill package_number & tracking_number from KV orders_cache first (0 API calls)
     const pkgBySn = new Map();
@@ -630,8 +624,6 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
         addSampleErr(`r2put_${item.sn}`);
       }
     }
-  } else if (env.SHOPEE_KV && cursorOffset !== 0) {
-    await env.SHOPEE_KV.put(cursorKey, '0').catch(() => null);
   }
 
   // 4. Delete cached R2 keys ONLY if they exist in R2 AND transitioned to SHIPPED / CANCELLED
@@ -662,7 +654,9 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     }
   }
 
-  if (env.SHOPEE_KV) {
+  // Throttle KV status writes to stay well under Free Tier 1,000 KV writes/day
+  const hasMeaningfulChange = summary.saved > 0 || summary.deleted > 0 || summary.created > 0;
+  if (env.SHOPEE_KV && (options.forceWriteStatus || hasMeaningfulChange || (nowMinute % 15 === 0))) {
     await env.SHOPEE_KV.put('r2_cron_last_status', JSON.stringify(summary)).catch(() => null);
   }
   return { ok: true, ...summary };
@@ -1585,6 +1579,7 @@ export default {
         const r = await runBatchR2BackfillForShop(env, String(saved.shop_id || sid), saved.access_token, {
           maxDownloads: 8,
           maxInspect: 25,
+          forceWriteStatus: true,
         });
         results.push(r);
       }
