@@ -794,14 +794,32 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
       body: { shipping_document_type: dt, order_list: [orderRef] },
     }).catch(() => null);
     if (!dl?.buffer) return { ok: false, error: 'download_failed' };
+    const headStr = new TextDecoder().decode(dl.buffer.slice(0, 8));
+    if (!headStr.startsWith('%PDF')) {
+      const txt = new TextDecoder().decode(dl.buffer);
+      if (/should_print_first|print first/i.test(txt)) {
+        return { ok: false, shouldPrintFirst: true, error: 'shipping_document_should_print_first' };
+      }
+      return { ok: false, error: 'invalid_pdf' };
+    }
     const saved = await storeLabelPdfInR2(env, cleanShop, cleanSn, dt, dl.buffer);
     return saved ? { ok: true, docType: dt, byteSize: dl.buffer.byteLength } : { ok: false, error: 'invalid_pdf' };
   };
 
+  let forceCreateTarget = false;
   const [stTarget, stAlt] = await Promise.all([checkStatus(targetType), checkStatus(altType)]);
-  if (stTarget === 'READY') return await downloadAndSave(targetType);
+  if (stTarget === 'READY') {
+    const dlRes = await downloadAndSave(targetType);
+    if (dlRes.ok) return dlRes;
+    if (dlRes.shouldPrintFirst) forceCreateTarget = true;
+    else return dlRes;
+  }
   // Only fall back to altType when the requested targetType explicitly FAILED
-  if (stTarget === 'FAILED' && stAlt === 'READY') return await downloadAndSave(altType);
+  if (stTarget === 'FAILED' && stAlt === 'READY') {
+    const dlAltRes = await downloadAndSave(altType);
+    if (dlAltRes.ok) return dlAltRes;
+    if (!dlAltRes.shouldPrintFirst) return dlAltRes;
+  }
 
   // Neither is READY yet: prefer targetType unless Shopee explicitly excludes it
   let createType = targetType;
@@ -824,7 +842,7 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
   }
 
   const currentSt = createType === targetType ? stTarget : stAlt;
-  if (currentSt !== 'PROCESSING' && currentSt !== 'READY') {
+  if (forceCreateTarget || (currentSt !== 'PROCESSING' && currentSt !== 'READY')) {
     await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/create_shipping_document', {
       method: 'POST',
       body: {
@@ -1090,6 +1108,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
 
     // 3c. Download & save READY PDFs FIRST so Ready to Print always advances before spending budget on creates
     const dlAllowed = Math.min(maxDownloads, Math.max(0, Math.floor((subLeft - 3) / 2)));
+    const shouldPrintFirstItems = [];
     for (const item of readyQueue.slice(0, dlAllowed)) {
       if (subLeft < 3) break;
       const ref = refBySn.get(item.sn);
@@ -1106,8 +1125,18 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       }
       const headStr = new TextDecoder().decode(dl.buffer.slice(0, 8));
       if (!headStr.startsWith('%PDF')) {
-        const txt = new TextDecoder().decode(dl.buffer).slice(0, 110);
-        addSampleErr(`dl_nonpdf_${item.sn}:${txt}`);
+        const txt = new TextDecoder().decode(dl.buffer);
+        if (/should_print_first|print first/i.test(txt)) {
+          // Shopee reports READY but requires create_shipping_document before download is allowed!
+          shouldPrintFirstItems.push(item);
+          if (item.docType === 'NORMAL_AIR_WAYBILL') {
+            if (!needCreateNormal.includes(item.sn)) needCreateNormal.push(item.sn);
+          } else {
+            if (!needCreateThermal.includes(item.sn)) needCreateThermal.push(item.sn);
+          }
+          continue;
+        }
+        addSampleErr(`dl_nonpdf_${item.sn}:${txt.slice(0, 160)}`);
         continue;
       }
       subLeft--;
@@ -1166,6 +1195,41 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     const normalQueue = Array.from(new Set([...needCreateNormal, ...tOut.failedSns]));
     const nOut = await createBatch('NORMAL_AIR_WAYBILL', normalQueue);
     summary.created += nOut.created;
+
+    // 3e. Retry downloading items that hit shipping_document_should_print_first right after create_shipping_document
+    if (shouldPrintFirstItems.length > 0 && subLeft >= 4) {
+      await new Promise((r) => setTimeout(r, 700));
+      const failedCreateSet = new Set(tOut.failedSns);
+      const retryLimit = Math.min(shouldPrintFirstItems.length, Math.max(0, Math.floor((subLeft - 2) / 2)));
+      for (const item of shouldPrintFirstItems.slice(0, retryLimit)) {
+        if (subLeft < 3) break;
+        const retryDt = (item.docType === 'THERMAL_AIR_WAYBILL' && failedCreateSet.has(item.sn))
+          ? 'NORMAL_AIR_WAYBILL'
+          : item.docType;
+        const ref = refBySn.get(item.sn);
+        subLeft--;
+        const dl2 = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
+          method: 'POST',
+          accessToken,
+          shopId: cleanShop,
+          body: { shipping_document_type: retryDt, order_list: [ref] },
+        }).catch(() => null);
+        if (!dl2?.buffer) continue;
+        const h2 = new TextDecoder().decode(dl2.buffer.slice(0, 8));
+        if (!h2.startsWith('%PDF')) {
+          const t2 = new TextDecoder().decode(dl2.buffer);
+          addSampleErr(`dl_after_create_${item.sn}:${t2.slice(0, 180)}`);
+          continue;
+        }
+        subLeft--;
+        const savedOk = await storeLabelPdfInR2(env, cleanShop, item.sn, retryDt, dl2.buffer).catch(() => false);
+        if (savedOk) {
+          summary.saved++;
+          summary.savedSns.push(`${item.sn}:${retryDt === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'THERMAL'}`);
+          cachedKeysBySn.set(item.sn, [getR2LabelKey(env, cleanShop, item.sn, retryDt)]);
+        }
+      }
+    }
   }
 
   // 4. Delete cached R2 keys ONLY when budget allows (prioritize filling uncached labels first)
@@ -3724,13 +3788,60 @@ export default {
 
         const dlText = new TextDecoder().decode(dl.buffer);
         const dlJson = safeJsonParse(dlText, null);
+        // Handle Shopee's logistics.shipping_document_should_print_first even when status reported READY
+        if (/should_print_first|print first/i.test(dlText) && allowCreate && subrequestsLeft > 4) {
+          subrequestsLeft--;
+          await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: {
+              shipping_document_type: docType,
+              order_list: readyRefs.map((ref) => ({
+                ...(orderObjBySn.get(ref.order_sn) || ref),
+                shipping_document_type: docType,
+              })),
+            },
+          }).catch(() => null);
+          await new Promise((r) => setTimeout(r, 700));
+          subrequestsLeft--;
+          const dlRetry = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: { shipping_document_type: docType, order_list: readyRefs },
+          }).catch(() => null);
+          if (dlRetry?.buffer) {
+            const hRetry = new TextDecoder().decode(dlRetry.buffer.slice(0, 8));
+            if (dlRetry.contentType.includes('pdf') || hRetry.startsWith('%PDF')) {
+              const includedSns = readyRefs.map((r) => r.order_sn);
+              const missingSns = baseOrderRefs
+                .filter((r) => !readyRefsMap.has(r.order_sn))
+                .map((r) => r.order_sn);
+              for (const sn of missingSns) {
+                if (!reasonBySn.has(sn)) reasonBySn.set(sn, `status_${statusBySn.get(sn) || 'PROCESSING'}`);
+              }
+              return {
+                ok: true,
+                docType,
+                buffer: dlRetry.buffer,
+                includedSns,
+                missingSns,
+                failedSns: Array.from(failedSnSet),
+                reasonBySn,
+                altDocType,
+                altDocSns,
+              };
+            }
+          }
+        }
         return {
           ok: false,
           retryable: true,
           still_processing: true,
           step: 'download_shipping_document',
           error: dlJson?.error || `http_${dl.resp.status}`,
-          message: dlJson?.message || dlText.slice(0, 200) || 'Shopee belum mengembalikan file PDF resi.',
+          message: dlJson?.message || dlText.slice(0, 220) || 'Shopee belum mengembalikan file PDF resi.',
           ready_count: 0,
           total_count: baseOrderRefs.length,
           missing_sns: readyRefs.map((r) => r.order_sn),
