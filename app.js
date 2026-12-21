@@ -3099,11 +3099,20 @@ function openLoadingPdfTab(title = 'Memuat PDF...') {
   if (tab && !tab.closed) {
     try {
       tab.document.open();
-      tab.document.write(`<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#4B5563;background:#F9FAFB;"><div>Menyiapkan dokumen PDF, mohon tunggu...</div></body></html>`);
+      tab.document.write(`<!DOCTYPE html><html><head><title>${title}</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#4B5563;background:#F9FAFB;"><div id="pdfLoadMsg">Menyiapkan dokumen PDF, mohon tunggu...</div></body></html>`);
       tab.document.close();
     } catch {}
   }
   return tab;
+}
+
+function updateLoadingPdfTab(tab, message) {
+  if (!tab || tab.closed) return;
+  try {
+    const el = tab.document.getElementById('pdfLoadMsg');
+    if (el) el.textContent = String(message || '');
+    tab.document.title = String(message || 'Memuat PDF...').slice(0, 60);
+  } catch {}
 }
 
 function getJsPdfCtor() {
@@ -3542,20 +3551,68 @@ function ensurePdfLibLoaded() {
   return __pdfLibPromise;
 }
 
-async function mergePdfBlobs(blobs) {
+const THERMAL_LABEL_WIDTH_PT = 283.46;  // 100mm
+const THERMAL_LABEL_HEIGHT_PT = 425.20; // 150mm
+
+async function mergeAndNormalizeLabelPdfs(blobs, targetDocType = '') {
   if (!blobs.length) throw new Error('Tidak ada file PDF untuk digabungkan.');
-  if (blobs.length === 1) return blobs[0];
   const { PDFDocument } = await ensurePdfLibLoaded();
+  const isThermalTarget = targetDocType === 'THERMAL_AIR_WAYBILL';
   const merged = await PDFDocument.create();
+  let oversizedPageCount = 0;
+  let normalizedPageCount = 0;
+  let pageCount = 0;
+
   for (const blob of blobs) {
     const bytes = await blob.arrayBuffer();
     const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-    const indices = srcDoc.getPageIndices();
-    const copied = await merged.copyPages(srcDoc, indices);
-    copied.forEach((p) => merged.addPage(p));
+    const srcPages = srcDoc.getPages();
+    for (let i = 0; i < srcPages.length; i++) {
+      const srcPage = srcPages[i];
+      const { width: w, height: h } = srcPage.getSize();
+      const isThermalSized = w <= 360 && h <= 480;
+      const needsNormalize = isThermalTarget && isThermalSized && (
+        Math.abs(w - THERMAL_LABEL_WIDTH_PT) > 2 ||
+        Math.abs(h - THERMAL_LABEL_HEIGHT_PT) > 2
+      );
+      if (isThermalTarget && !isThermalSized) {
+        oversizedPageCount++;
+      }
+      if (needsNormalize) {
+        // Embed & center proportionally onto exact 100x150mm thermal canvas without clipping or upscaling
+        const embedded = await merged.embedPage(srcPage);
+        const scale = Math.min(THERMAL_LABEL_WIDTH_PT / w, THERMAL_LABEL_HEIGHT_PT / h, 1);
+        const drawW = w * scale;
+        const drawH = h * scale;
+        const x = (THERMAL_LABEL_WIDTH_PT - drawW) / 2;
+        const y = (THERMAL_LABEL_HEIGHT_PT - drawH) / 2;
+        const outPage = merged.addPage([THERMAL_LABEL_WIDTH_PT, THERMAL_LABEL_HEIGHT_PT]);
+        outPage.drawPage(embedded, { x, y, width: drawW, height: drawH });
+        normalizedPageCount++;
+      } else {
+        const [copied] = await merged.copyPages(srcDoc, [i]);
+        merged.addPage(copied);
+      }
+      pageCount++;
+    }
+  }
+
+  // Fast-path: preserve original single blob untouched when no page normalization was needed
+  if (blobs.length === 1 && normalizedPageCount === 0) {
+    return { blob: blobs[0], pageCount, oversizedPageCount, normalizedPageCount };
   }
   const mergedBytes = await merged.save();
-  return new Blob([mergedBytes], { type: 'application/pdf' });
+  return {
+    blob: new Blob([mergedBytes], { type: 'application/pdf' }),
+    pageCount,
+    oversizedPageCount,
+    normalizedPageCount
+  };
+}
+
+async function mergePdfBlobs(blobs, targetDocType = '') {
+  const res = await mergeAndNormalizeLabelPdfs(blobs, targetDocType);
+  return res.blob;
 }
 
 async function getPdfPageCount(blob) {
@@ -3576,6 +3633,7 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
     body: JSON.stringify({
       shopId,
       documentType: docType,
+      strictDocType: true,
       orderList: chunkOrders.map(o => ({
         order_sn: o.orderSn,
         package_number: o.packageNumber || '',
@@ -3587,6 +3645,7 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
   if (resp.ok && ct.includes('pdf')) {
     const blob = await resp.blob();
     const hasNewHeaders = resp.headers.has('X-Shopee-Included-Sns') || resp.headers.has('X-Shopee-Included-Count');
+    const returnedDocType = (resp.headers.get('X-Shopee-Doc-Type') || docType).trim();
     const includedHeader = (resp.headers.get('X-Shopee-Included-Sns') || '').trim();
     const missingHeader = (resp.headers.get('X-Shopee-Missing-Sns') || '').trim();
     const failedHeader = (resp.headers.get('X-Shopee-Failed-Sns') || '').trim();
@@ -3609,7 +3668,7 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
     const altDocSns = altDocSnsHeader
       ? altDocSnsHeader.split(',').map(s => s.trim()).filter(Boolean)
       : [];
-    return { ok: true, blob, hasNewHeaders, includedSns, missingSns, failedSns, altDocType, altDocSns, failedReasons };
+    return { ok: true, blob, hasNewHeaders, returnedDocType, includedSns, missingSns, failedSns, altDocType, altDocSns, failedReasons };
   }
   const errData = await safeJson(resp);
   return {
@@ -3624,7 +3683,7 @@ async function fetchShopeeLabelChunk(cfBase, shopId, chunkOrders, docType) {
   };
 }
 
-async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
+async function fetchShopeeOfficialLabelPdf(shopeeOrders, loadingTab = null) {
   const cfBase = getEffectiveWorkerUrl();
   const docType = getRequestedLabelDocType();
   const fallbackShopId = state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '';
@@ -3632,6 +3691,7 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
   const orderBySn = new Map(shopeeOrders.map(o => [o.orderSn, o]));
   const blobs = [];
   const includedSet = new Set();
+  const mixedDocTypeSet = new Set();
   const failedReasons = [];
   let workerIsOld = false;
   let lastErrorMsg = '';
@@ -3701,10 +3761,10 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
     } else {
       showToast(`Mengambil ${fsHitCount} resi langsung dari Firestore...`);
     }
-    const mergedBlob = blobs.length === 1 ? blobs[0] : await mergePdfBlobs(blobs);
-    const actualPages = await getPdfPageCount(mergedBlob);
+    const mergedRes = await mergeAndNormalizeLabelPdfs(blobs, docType);
+    const actualPages = mergedRes.pageCount >= 0 ? mergedRes.pageCount : await getPdfPageCount(mergedRes.blob);
     return {
-      blob: mergedBlob,
+      blob: mergedRes.blob,
       shopOrders: shopeeOrders,
       firstShopId: firstShopId || fallbackShopId,
       missingCount: 0,
@@ -3718,7 +3778,9 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         failedReasons: [],
         lastErrorMsg: '',
         fromR2Count: r2HitCount,
-        fromFirestoreCount: fsHitCount
+        fromFirestoreCount: fsHitCount,
+        oversizedPageCount: mergedRes.oversizedPageCount,
+        mixedDocTypeCount: 0
       }
     };
   }
@@ -3784,16 +3846,19 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         if (res.ok) {
           if (!res.hasNewHeaders) workerIsOld = true;
           blobs.push(res.blob);
+          if (res.returnedDocType && res.returnedDocType !== docType) {
+            for (const sn of res.includedSns) mixedDocTypeSet.add(sn);
+          }
           for (const sn of res.includedSns) includedSet.add(sn);
           doneOrders += res.includedSns.length;
           // Auto-cache single-order PDF straight into Firestore ONLY when R2 isn't bound yet
           if (!workerR2Bound && task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
-            saveShippingLabelToFirestore(task.orders[0], res.blob, task.docType).catch(() => null);
+            saveShippingLabelToFirestore(task.orders[0], res.blob, res.returnedDocType || task.docType).catch(() => null);
           }
           if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
             failedReasons.push(...res.failedReasons);
           }
-          // Queue alternate docType orders immediately if Worker detected a mismatch
+          // Queue alternate docType orders ONLY when Worker confirmed requested docType is unsupported by Shopee
           if (res.altDocType && Array.isArray(res.altDocSns) && res.altDocSns.length > 0) {
             const altOrders = res.altDocSns.filter(sn => !includedSet.has(sn)).map(sn => orderBySn.get(sn)).filter(Boolean);
             if (altOrders.length > 0) {
@@ -3822,40 +3887,81 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
         }
       }
       if (tasks.length > 1 && doneOrders > 0 && doneOrders < totalCount) {
-        showToast(`Mengambil resi Shopee (${doneOrders}/${totalCount})...`);
+        const msg = `Mengambil resi Shopee (${doneOrders}/${totalCount})...`;
+        showToast(msg);
+        updateLoadingPdfTab(loadingTab, msg);
       }
     }
 
-    // One automatic retry pass for slow/processing orders and alternate-docType orders
-    if (retryTasks.length > 0) {
-      const retryTotal = retryTasks.reduce((acc, t) => acc + t.orders.length, 0);
-      showToast(`Mengambil ${retryTotal} resi tersisa dari Shopee...`);
-      await new Promise(r => setTimeout(r, 600));
-      const retryResults = await Promise.all(retryTasks.map(async (t) => {
-        try {
-          return { task: t, res: await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, t.docType) };
-        } catch (err) {
-          return { task: t, res: { ok: false, error: err?.message || 'Koneksi gagal', failedReasons: [] } };
-        }
-      }));
-      for (const { task, res } of retryResults) {
-        if (res.ok) {
-          if (!res.hasNewHeaders) workerIsOld = true;
-          blobs.push(res.blob);
-          for (const sn of res.includedSns) includedSet.add(sn);
-          if (!workerR2Bound && task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
-            saveShippingLabelToFirestore(task.orders[0], res.blob, task.docType).catch(() => null);
+    // Continuation loop for 409 still_processing orders so requested THERMAL format finishes cleanly without falling back to A4
+    let pendingTasks = retryTasks;
+    let round = 0;
+    const MAX_CONT_ROUNDS = 25;
+    while (pendingTasks.length > 0 && round < MAX_CONT_ROUNDS) {
+      if (loadingTab && loadingTab.closed) break;
+      round++;
+      const retryTotal = pendingTasks.reduce((acc, t) => acc + t.orders.length, 0);
+      const waitMsg = `Menyiapkan resi ${docType === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'Thermal'} Shopee (${includedSet.size}/${totalCount} siap, menunggu ${retryTotal})...`;
+      showToast(waitMsg);
+      updateLoadingPdfTab(loadingTab, waitMsg);
+      const waitMs = Math.min(800 + (round - 1) * 250, 2200);
+      await new Promise(r => setTimeout(r, waitMs));
+      if (loadingTab && loadingTab.closed) break;
+
+      const nextPending = [];
+      for (let i = 0; i < pendingTasks.length; i += MAX_CONCURRENCY) {
+        if (loadingTab && loadingTab.closed) break;
+        const batch = pendingTasks.slice(i, i + MAX_CONCURRENCY);
+        const retryResults = await Promise.all(batch.map(async (t) => {
+          try {
+            return { task: t, res: await fetchShopeeLabelChunk(cfBase, t.shopId, t.orders, t.docType) };
+          } catch (err) {
+            return { task: t, res: { ok: false, retryable: true, error: err?.message || 'Koneksi gagal', missingSns: t.orders.map(o => o.orderSn), failedSns: [], failedReasons: [] } };
           }
-          if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
-            failedReasons.push(...res.failedReasons);
-          }
-        } else {
-          if (res.error) lastErrorMsg = res.error;
-          if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
-            failedReasons.push(...res.failedReasons);
+        }));
+        for (const { task, res } of retryResults) {
+          if (res.ok) {
+            if (!res.hasNewHeaders) workerIsOld = true;
+            blobs.push(res.blob);
+            if (res.returnedDocType && res.returnedDocType !== docType) {
+              for (const sn of res.includedSns) mixedDocTypeSet.add(sn);
+            }
+            for (const sn of res.includedSns) includedSet.add(sn);
+            if (!workerR2Bound && task.orders.length === 1 && res.includedSns.includes(task.orders[0].orderSn) && shouldCacheOrderLabel(task.orders[0])) {
+              saveShippingLabelToFirestore(task.orders[0], res.blob, res.returnedDocType || task.docType).catch(() => null);
+            }
+            if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+              failedReasons.push(...res.failedReasons);
+            }
+            if (res.altDocType && Array.isArray(res.altDocSns) && res.altDocSns.length > 0) {
+              const altOrders = res.altDocSns.filter(sn => !includedSet.has(sn)).map(sn => orderBySn.get(sn)).filter(Boolean);
+              if (altOrders.length > 0) {
+                nextPending.push({ shopId: task.shopId, orders: altOrders, docType: res.altDocType });
+              }
+            }
+            const failedSet = new Set(res.failedSns || []);
+            const missingRetry = (res.missingSns || [])
+              .filter(sn => !includedSet.has(sn) && !failedSet.has(sn))
+              .map(sn => orderBySn.get(sn))
+              .filter(Boolean);
+            if (missingRetry.length > 0) {
+              nextPending.push({ shopId: task.shopId, orders: missingRetry, docType: task.docType });
+            }
+          } else {
+            if (res.error) lastErrorMsg = res.error;
+            if (Array.isArray(res.failedReasons) && res.failedReasons.length) {
+              failedReasons.push(...res.failedReasons);
+            }
+            if (res.retryable) {
+              const retryOrders = (res.missingSns || []).filter(sn => !includedSet.has(sn)).map(sn => orderBySn.get(sn)).filter(Boolean);
+              if (retryOrders.length > 0) {
+                nextPending.push({ shopId: task.shopId, orders: retryOrders, docType: task.docType });
+              }
+            }
           }
         }
       }
+      pendingTasks = nextPending;
     }
 
     // Queue any newly fetched multi-order in_process items to be cached individually in background
@@ -3871,8 +3977,9 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
     throw new Error(lastErrorMsg || 'Shopee belum mengembalikan file PDF resi.');
   }
 
-  const mergedBlob = blobs.length === 1 ? blobs[0] : await mergePdfBlobs(blobs);
-  const actualPages = await getPdfPageCount(mergedBlob);
+  const mergedRes = await mergeAndNormalizeLabelPdfs(blobs, docType);
+  const mergedBlob = mergedRes.blob;
+  const actualPages = mergedRes.pageCount >= 0 ? mergedRes.pageCount : await getPdfPageCount(mergedBlob);
   const printedOrders = shopeeOrders.filter(o => includedSet.has(o.orderSn));
   const missingOrdersList = shopeeOrders.filter(o => !includedSet.has(o.orderSn));
   const missingCount = missingOrdersList.length;
@@ -3880,7 +3987,7 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
 
   for (const ord of printedOrders) {
     shippingLabelFailedReasons.delete(ord.orderSn);
-    if (workerR2Bound === true) r2ReadyLabelMap.set(ord.orderSn, docType);
+    if (workerR2Bound === true && !mixedDocTypeSet.has(ord.orderSn)) r2ReadyLabelMap.set(ord.orderSn, docType);
   }
   if (missingOrdersList.length > 0 && failedReasons.length > 0) {
     const joinedReason = Array.from(new Set(failedReasons)).slice(0, 2).join('; ');
@@ -3900,12 +4007,16 @@ async function fetchShopeeOfficialLabelPdf(shopeeOrders) {
     missingSns: missingOrdersList.map(o => o.orderSn),
     failedReasons: Array.from(new Set(failedReasons)).slice(0, 6),
     lastErrorMsg: pageShort && !failedReasons.length ? lastErrorMsg : '',
-    fromFirestoreCount: cachedCount
+    fromFirestoreCount: cachedCount,
+    oversizedPageCount: mergedRes.oversizedPageCount,
+    mixedDocTypeCount: mixedDocTypeSet.size
   };
 
   if (missingCount > 0 || pageShort || workerIsOld) {
     const shownCount = actualPages >= 0 ? actualPages : printedOrders.length;
     showToast(`PDF berisi ${shownCount}/${shopeeOrders.length} resi.${workerIsOld ? ' Deploy ulang Cloudflare Worker.' : ''}`);
+  } else if (mergedRes.oversizedPageCount > 0 || mixedDocTypeSet.size > 0) {
+    showToast(`Selesai, tetapi ada ${Math.max(mergedRes.oversizedPageCount, mixedDocTypeSet.size)} resi berukuran A4 dari Shopee.`);
   }
   return {
     blob: mergedBlob,
@@ -3929,6 +4040,7 @@ function showPrintConfirmModal(targetOrders, flagsToMark, docLabel, openedDocs, 
       (diag.actualPages >= 0 && diag.actualPages < diag.requestedCount) ||
       diag.workerIsOld
     );
+    const hasSizeMismatch = diag && (diag.oversizedPageCount > 0 || diag.mixedDocTypeCount > 0);
     let html = `Dokumen PDF <strong>${escHtml(docLabel)}</strong> untuk <strong>${targetOrders.length} pesanan</strong> telah berhasil dimuat dan dibuka di tab baru. Apakah pesanan ini sudah dicetak?`;
     if (isIncomplete) {
       const pageTxt = diag.actualPages >= 0 ? `${diag.actualPages} halaman PDF` : `${diag.includedCount} resi`;
@@ -3939,6 +4051,13 @@ function showPrintConfirmModal(targetOrders, flagsToMark, docLabel, openedDocs, 
           ${diag.missingSns?.length ? `<div style="margin-top:4px;">Order belum masuk (${diag.missingSns.length}): <span class="font-mono">${escHtml(diag.missingSns.slice(0, 8).join(', '))}${diag.missingSns.length > 8 ? ', ...' : ''}</span></div>` : ''}
           ${diag.failedReasons?.length ? `<div style="margin-top:4px;">Alasan Shopee:<br/>${diag.failedReasons.map(r => `• ${escHtml(r)}`).join('<br/>')}</div>` : ''}
           ${!diag.failedReasons?.length && diag.lastErrorMsg ? `<div style="margin-top:4px;">Info: ${escHtml(diag.lastErrorMsg)}</div>` : ''}
+        </div>
+      `;
+    } else if (hasSizeMismatch) {
+      const count = Math.max(diag.oversizedPageCount || 0, diag.mixedDocTypeCount || 0);
+      html += `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font-size:12px;line-height:1.45;">
+          <strong>Catatan ukuran resi:</strong> Terdapat <strong>${count} halaman</strong> berukuran A4 dari Shopee (kemungkinan kurir tersebut hanya mendukung format A4 atau Worker belum di-deploy ulang).
         </div>
       `;
     }
@@ -3997,7 +4116,7 @@ async function printOrders(list, mode) {
       flagsToMark = { labelPrinted: true };
       let blob = null;
       if (shopeeOrders.length > 0) {
-        const pdfRes = await fetchShopeeOfficialLabelPdf(shopeeOrders);
+        const pdfRes = await fetchShopeeOfficialLabelPdf(shopeeOrders, tabPrimary);
         if (!pdfRes) {
           if (tabPrimary && !tabPrimary.closed) tabPrimary.close();
           return;
@@ -4034,7 +4153,7 @@ async function printOrders(list, mode) {
       flagsToMark = { labelPrinted: true, pickListPrinted: true };
 
       if (shopeeOrders.length > 0) {
-        const pdfRes = await fetchShopeeOfficialLabelPdf(shopeeOrders);
+        const pdfRes = await fetchShopeeOfficialLabelPdf(shopeeOrders, tabPrimary);
         if (!pdfRes) {
           if (tabPrimary && !tabPrimary.closed) tabPrimary.close();
           if (tabSecondary && !tabSecondary.closed) tabSecondary.close();

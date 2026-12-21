@@ -800,23 +800,26 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
 
   const [stTarget, stAlt] = await Promise.all([checkStatus(targetType), checkStatus(altType)]);
   if (stTarget === 'READY') return await downloadAndSave(targetType);
-  if (stAlt === 'READY') return await downloadAndSave(altType);
+  // Only fall back to altType when the requested targetType explicitly FAILED
+  if (stTarget === 'FAILED' && stAlt === 'READY') return await downloadAndSave(altType);
 
-  // Neither is READY yet: query Shopee's suggested docType (usually NORMAL_AIR_WAYBILL or THERMAL_AIR_WAYBILL)
+  // Neither is READY yet: prefer targetType unless Shopee explicitly excludes it
   let createType = targetType;
   if (stTarget === 'FAILED' && stAlt !== 'FAILED') {
     createType = altType;
-  } else {
+  } else if (stTarget !== 'PROCESSING' && stTarget !== 'READY') {
     const paramRes = await shopeeFetchAuth(env, cleanShop, '/api/v2/logistics/get_shipping_document_parameter', {
       method: 'POST',
       body: { order_list: [orderRef] },
     }).catch(() => null);
     const p = paramRes?.response?.result_list?.[0];
+    const selectable = Array.isArray(p?.selectable_shipping_document_type) ? p.selectable_shipping_document_type : [];
     const suggested = String(p?.suggest_shipping_document_type || '').trim();
-    if (suggested === 'NORMAL_AIR_WAYBILL' || suggested === 'THERMAL_AIR_WAYBILL') {
-      createType = suggested;
-    } else if (stTarget === 'PROCESSING' && stAlt !== 'PROCESSING' && stAlt !== 'FAILED') {
-      createType = altType;
+    if (selectable.length > 0 && !selectable.includes(targetType)) {
+      const candidate = (suggested && selectable.includes(suggested)) ? suggested : selectable[0];
+      if (candidate === 'NORMAL_AIR_WAYBILL' || candidate === 'THERMAL_AIR_WAYBILL') {
+        createType = candidate;
+      }
     }
   }
 
@@ -1063,11 +1066,12 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       const n = stNormal.get(sn) || '';
       if (t === 'READY') {
         readyQueue.push({ sn, docType: 'THERMAL_AIR_WAYBILL' });
-      } else if (n === 'READY') {
+      } else if (t === 'FAILED' && n === 'READY') {
+        // Only fall back to NORMAL (A4) when THERMAL explicitly FAILED
         readyQueue.push({ sn, docType: 'NORMAL_AIR_WAYBILL' });
-      } else if (t === 'FAILED' && n !== 'PROCESSING') {
+      } else if (t === 'FAILED' && n !== 'PROCESSING' && n !== 'READY') {
         needCreateNormal.push(sn);
-      } else if (t !== 'PROCESSING' && n !== 'PROCESSING') {
+      } else if (t !== 'PROCESSING' && t !== 'READY') {
         needCreateThermal.push(sn);
       }
     }
@@ -3336,6 +3340,7 @@ export default {
       const orderObjBySn = new Map(orderList.map((o) => [o.order_sn, o]));
 
       const requireAll = body.requireAll !== false;
+      const strictDocType = body.strictDocType !== false;
       const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
       const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
       const exposeHeaders = 'X-R2-Bound, X-R2-Saved, X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
@@ -3630,9 +3635,13 @@ export default {
             if (!sn) continue;
             const suggested = String(p?.suggest_shipping_document_type || '').trim();
             const selectable = Array.isArray(p?.selectable_shipping_document_type) ? p.selectable_shipping_document_type : [];
-            const candidate = (suggested && suggested !== docType)
-              ? suggested
-              : (selectable.find((t) => t !== docType) || '');
+            // Only suggest altDocType when Shopee explicitly does NOT support the requested docType
+            const unsupported = selectable.length > 0 && !selectable.includes(docType);
+            const candidate = (unsupported || !strictDocType)
+              ? ((suggested && suggested !== docType && (!selectable.length || selectable.includes(suggested)))
+                ? suggested
+                : (selectable.find((t) => t !== docType) || ''))
+              : '';
             if (candidate) {
               if (!altDocType) altDocType = candidate;
               if (candidate === altDocType && !altDocSns.includes(sn)) altDocSns.push(sn);
@@ -3700,24 +3709,8 @@ export default {
         );
       }
 
-      // If requested docType is stuck PROCESSING, do ONE quick check to see if alternate docType is already READY on Shopee
-      if (primary.retryable && fallbackDocType && fallbackDocType !== requestedDocType) {
-        const quickAlt = await fetchPdfForDocType(fallbackDocType, false);
-        if (quickAlt.ok) {
-          return await buildPdfResponse(
-            quickAlt.buffer,
-            quickAlt.docType,
-            quickAlt.includedSns,
-            quickAlt.missingSns,
-            quickAlt.failedSns,
-            quickAlt.reasonBySn,
-            quickAlt.altDocType,
-            quickAlt.altDocSns
-          );
-        }
-      }
-
-      // Only query get_shipping_document_parameter & fallback docType if primary returned ZERO PDFs and isn't merely still processing
+      // NEVER silently fall back to NORMAL_AIR_WAYBILL (A4) while requested THERMAL_AIR_WAYBILL is still PROCESSING.
+      // Only check alternate docType if requestedDocType hard-failed AND Shopee explicitly excludes it.
       if (!primary.retryable && subrequestsLeft > 4) {
         subrequestsLeft--;
         const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
@@ -3731,9 +3724,12 @@ export default {
           ? paramList[0].selectable_shipping_document_type
           : [];
         const suggested = String(paramList[0]?.suggest_shipping_document_type || '').trim();
-        const altType = (suggested && suggested !== requestedDocType)
-          ? suggested
-          : (selectable.find((t) => t !== requestedDocType) || fallbackDocType);
+        const requestedUnsupported = selectable.length > 0 && !selectable.includes(requestedDocType);
+        const altType = (requestedUnsupported || !strictDocType)
+          ? ((suggested && suggested !== requestedDocType && (!selectable.length || selectable.includes(suggested)))
+            ? suggested
+            : (selectable.find((t) => t !== requestedDocType) || (!strictDocType ? fallbackDocType : '')))
+          : '';
 
         if (altType && altType !== requestedDocType) {
           const fallback = await fetchPdfForDocType(altType, true);
