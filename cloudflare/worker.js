@@ -865,7 +865,8 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   if (!env.LABELS_R2 || !accessToken) return { ok: false, skipped: true, reason: 'r2_or_token_missing' };
   const cleanShop = String(shopId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || '0';
   let subLeft = Math.max(8, Math.min(44, Number(options.subrequestsLeft ?? 38)));
-  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 6)));
+  const preferredDocType = normalizeR2DocType(options.preferredDocType || 'THERMAL_AIR_WAYBILL');
+  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 8)));
   const maxInspect = Math.max(maxDownloads, Math.min(30, Number(options.maxInspect || 20)));
   const maxTrackingFetch = Math.max(0, Math.min(10, Number(options.maxTrackingFetch ?? 6)));
   const envTag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
@@ -875,8 +876,10 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   const summary = {
     at: new Date().toISOString(),
     shopId: cleanShop,
+    preferredDocType,
     totalProcessed: 0,
     alreadyCached: 0,
+    alreadyCachedPreferred: 0,
     uncached: 0,
     cursorStart: 0,
     nextCursor: 0,
@@ -914,6 +917,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   const nowMinute = Math.floor(Date.now() / 60000);
 
   const cachedKeysBySn = new Map();
+  const cachedDocTypesBySn = new Map();
   let r2Cursor = undefined;
   for (let p = 0; p < 3 && subLeft > 5; p++) {
     subLeft--;
@@ -923,11 +927,17 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     });
     if (!listed) break;
     for (const obj of (listed.objects || [])) {
-      const m = String(obj.key || '').match(/\/([^/]+)\.pdf$/);
-      if (!m) continue;
-      const sn = m[1];
+      const keyStr = String(obj.key || '');
+      const parts = keyStr.split('/');
+      const dt = parts[3] || '';
+      const file = parts[4] || '';
+      if (!file.toLowerCase().endsWith('.pdf')) continue;
+      const sn = file.slice(0, -4);
+      if (!sn) continue;
       if (!cachedKeysBySn.has(sn)) cachedKeysBySn.set(sn, []);
-      cachedKeysBySn.get(sn).push(obj.key);
+      cachedKeysBySn.get(sn).push(keyStr);
+      if (!cachedDocTypesBySn.has(sn)) cachedDocTypesBySn.set(sn, new Set());
+      if (dt) cachedDocTypesBySn.get(sn).add(dt);
     }
     if (!listed.truncated || !listed.cursor) break;
     r2Cursor = listed.cursor;
@@ -968,8 +978,12 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   }
 
   summary.totalProcessed = procSns.length;
-  const uncachedSns = procSns.filter((sn) => !cachedKeysBySn.has(sn));
-  summary.alreadyCached = procSns.length - uncachedSns.length;
+  // Prioritize completely uncached orders first, then legacy wrong-format orders (e.g. A4 when Thermal is desired)
+  const uncachedAnySns = procSns.filter((sn) => !cachedKeysBySn.has(sn));
+  const upgradePrefSns = procSns.filter((sn) => cachedKeysBySn.has(sn) && !cachedDocTypesBySn.get(sn)?.has(preferredDocType));
+  const uncachedSns = [...uncachedAnySns, ...upgradePrefSns];
+  summary.alreadyCached = procSns.length - uncachedAnySns.length;
+  summary.alreadyCachedPreferred = procSns.length - uncachedSns.length;
   summary.uncached = uncachedSns.length;
 
   // 3. Deterministic minute-based rotation (0 KV writes!) so failing orders NEVER block the queue
@@ -2190,6 +2204,7 @@ export default {
       }
       const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
       const requestedShop = String(body.shopId || url.searchParams.get('shopId') || '').trim();
+      const preferredDocType = normalizeR2DocType(body.documentType || body.docType || url.searchParams.get('documentType') || 'THERMAL_AIR_WAYBILL');
       const shopIds = requestedShop ? [requestedShop] : await getConnectedShopIds(env);
       const results = [];
       let bfSubLeft = 42;
@@ -2199,9 +2214,10 @@ export default {
         const raw = await env.SHOPEE_KV.get(getTokenKey(env, sid)).catch(() => null);
         const saved = safeJsonParse(raw, null);
         if (!saved?.access_token) continue;
-        const budget = Math.min(34, bfSubLeft - 2);
+        const budget = Math.min(36, bfSubLeft - 2);
         const r = await runBatchR2BackfillForShop(env, String(saved.shop_id || sid), saved.access_token, {
-          maxDownloads: 8,
+          preferredDocType,
+          maxDownloads: 10,
           maxInspect: 25,
           subrequestsLeft: budget,
           forceWriteStatus: true,

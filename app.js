@@ -1083,11 +1083,21 @@ function getOrderLabelReadyState(ord) {
     }
     if (sn && r2ReadyLabelMap.has(sn)) {
       const dt = r2ReadyLabelMap.get(sn) || '';
+      const wantedDt = getRequestedLabelDocType();
       const fmtLabel = dt === 'NORMAL_AIR_WAYBILL' ? 'A4' : (dt === 'THERMAL_AIR_WAYBILL' ? 'Thermal' : '');
+      const wantedLabel = wantedDt === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'Thermal';
+      if (!dt || dt === wantedDt) {
+        return {
+          state: 'ready',
+          reason: `Siap cetak instan — tersimpan di Cloudflare R2${fmtLabel ? ` (${fmtLabel})` : ''}`,
+          source: 'r2',
+          docType: dt
+        };
+      }
       return {
-        state: 'ready',
-        reason: `Siap cetak — tersimpan di Cloudflare R2${fmtLabel ? ` (${fmtLabel})` : ''}`,
-        source: 'r2',
+        state: 'pending',
+        reason: `Format ${fmtLabel} tersimpan — sedang menyiapkan format ${wantedLabel} di R2`,
+        source: 'r2_mismatch',
         docType: dt
       };
     }
@@ -1111,35 +1121,48 @@ function getOrderLabelReadyState(ord) {
 
 let lastR2BackfillTriggerAt = 0;
 let isR2BackfillTriggering = false;
+let r2BackfillChainTimer = null;
+let r2BackfillChainCount = 0;
 
-async function triggerR2BackfillIfNeeded(cfBase, shopIds) {
+async function triggerR2BackfillIfNeeded(cfBase, shopIds, fromChain = false) {
   if (!cfBase || workerR2Bound !== true || isR2BackfillTriggering) return;
   const now = Date.now();
-  if ((now - lastR2BackfillTriggerAt) < 45000) return;
+  const minCooldown = fromChain ? 4000 : 25000;
+  if ((now - lastR2BackfillTriggerAt) < minCooldown) return;
+  const wantedDocType = getRequestedLabelDocType();
   const pendingShops = new Set();
   for (const ord of (state.orders || [])) {
     if (!isShopeeLabelOrder(ord) || ord.status !== 'in_process') continue;
     const sn = String(ord.orderSn || '').trim();
-    if (!sn || r2ReadyLabelMap.has(sn) || shippingLabelFailedReasons.has(sn)) continue;
+    if (!sn || shippingLabelFailedReasons.has(sn)) continue;
+    const cachedDt = r2ReadyLabelMap.get(sn);
+    if (cachedDt && cachedDt === wantedDocType) continue;
     const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
     if (sid && (!shopIds || shopIds.has(sid))) pendingShops.add(sid);
   }
-  if (pendingShops.size === 0) return;
+  if (pendingShops.size === 0) {
+    r2BackfillChainCount = 0;
+    return;
+  }
 
   isR2BackfillTriggering = true;
   lastR2BackfillTriggerAt = now;
   try {
     let totalSaved = 0;
+    let totalCreated = 0;
+    let totalUncached = 0;
     for (const shopId of Array.from(pendingShops).slice(0, 2)) {
       const resp = await fetch(`${cfBase}/api/r2/backfill`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shopId })
+        body: JSON.stringify({ shopId, documentType: wantedDocType })
       }).catch(() => null);
       if (!resp || !resp.ok) continue;
       const data = await safeJson(resp);
       for (const r of (data?.results || [])) {
         totalSaved += Number(r?.saved || 0);
+        totalCreated += Number(r?.created || 0);
+        totalUncached += Number(r?.uncached || 0);
         if (Array.isArray(r?.errors) && r.errors.length > 0 && !r.saved) {
           console.warn('[R2 Backfill]', shopId, r.errors);
         }
@@ -1147,6 +1170,21 @@ async function triggerR2BackfillIfNeeded(cfBase, shopIds) {
     }
     if (totalSaved > 0) {
       refreshOrderLabelReadyStatuses(true).catch(() => null);
+    }
+    // Automatically chain another background batch while actively making progress so all labels finish before Print is clicked
+    const shouldChain = totalUncached > 0 && (totalSaved > 0 || (totalCreated > 0 && r2BackfillChainCount < 3));
+    if (r2BackfillChainTimer) {
+      clearTimeout(r2BackfillChainTimer);
+      r2BackfillChainTimer = null;
+    }
+    if (shouldChain && r2BackfillChainCount < 8) {
+      r2BackfillChainCount++;
+      r2BackfillChainTimer = setTimeout(() => {
+        r2BackfillChainTimer = null;
+        triggerR2BackfillIfNeeded(cfBase, shopIds, true).catch(() => null);
+      }, totalSaved > 0 ? 5000 : 8000);
+    } else if (totalUncached === 0 || (totalSaved === 0 && totalCreated === 0)) {
+      r2BackfillChainCount = 0;
     }
   } finally {
     isR2BackfillTriggering = false;
