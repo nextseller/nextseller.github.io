@@ -37,6 +37,25 @@ function setToPickupOverride(orderSn, isToPickup, uid = currentUser?.uid) {
   } catch {}
 }
 
+const recentLocalStatusMap = new Map();
+
+function markLocalStatusTransition(orderId, status, ttlMs = 30000) {
+  const safeId = String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  if (!safeId) return;
+  recentLocalStatusMap.set(safeId, { status, expiresAt: Date.now() + ttlMs });
+}
+
+function getRecentLocalStatus(orderId) {
+  const safeId = String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const entry = recentLocalStatusMap.get(safeId);
+  if (!entry) return '';
+  if (entry.expiresAt < Date.now()) {
+    recentLocalStatusMap.delete(safeId);
+    return '';
+  }
+  return entry.status || '';
+}
+
 const SIDEBAR_STATUSES = [
   { key: 'new', label: 'New Orders' },
   { key: 'in_process', label: 'In-Process Orders' },
@@ -1706,8 +1725,8 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
   if (!currentUser || !db || !order?.id || isFirestorePaused()) return;
   const isShopeeOrder = String(order.id).startsWith('shopee_');
   // Cloudflare Worker owns live Shopee order state across all devices (0 Firestore writes).
-  // Firestore only stores print status marks for Shopee orders and manual non-Shopee orders.
-  if (isShopeeOrder && updateMode !== 'print') return;
+  // Firestore stores cross-device print marks and manual To Pickup <-> In-Process status overrides.
+  if (isShopeeOrder && updateMode !== 'print' && updateMode !== 'status') return;
   const safeId = String(order.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const nextStatus = order.status;
   const nextCancelPending = Boolean(order.cancelPending);
@@ -1778,7 +1797,7 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
       return;
     }
 
-    if (updateMode === 'print') {
+    if (updateMode === 'print' || updateMode === 'status') {
       if (cached.printed === nextPrinted && cached.printedAt === nextPrintedAt && cached.status === nextStatus) {
         return;
       }
@@ -2039,21 +2058,80 @@ async function persistAutomationToFirestore(options = {}) {
 }
 
 let lastFirestoreMetaFetchAt = 0;
+let isMigratingToPickup = false;
+
+async function persistOrdersStatusBatch(orders, chunkSize = 8) {
+  const list = Array.isArray(orders) ? orders.filter(Boolean) : [];
+  if (!list.length || !currentUser || !db || isFirestorePaused()) return;
+  for (let i = 0; i < list.length; i += chunkSize) {
+    if (isFirestorePaused()) break;
+    const chunk = list.slice(i, i + chunkSize);
+    await Promise.all(chunk.map(ord => persistOrderToFirestore(ord, 'status').catch(() => null)));
+  }
+}
+
+async function migrateLocalToPickupToFirestore(user) {
+  if (!user || !db || isFirestorePaused() || isMigratingToPickup) return;
+  const migratedKey = `nextseller_tp_migrated_v1_${user.uid}`;
+  if (localStorage.getItem(migratedKey) === '1') return;
+  const shopeeOrders = state.orders.filter(o => String(o?.id || '').startsWith('shopee_'));
+  if (!shopeeOrders.length) return;
+
+  const toPickupSet = getToPickupOverrideSet(user.uid);
+  const toMigrate = [];
+  let changedLocal = false;
+  for (const ord of shopeeOrders) {
+    const sn = String(ord.orderSn || '').trim();
+    const wantsToPickup = (sn && toPickupSet.has(sn)) || ord.status === 'to_pickup';
+    if (!wantsToPickup) continue;
+    if (ord.status !== 'in_process' && ord.status !== 'to_pickup') continue;
+    if (ord.status === 'in_process') {
+      ord.status = 'to_pickup';
+      changedLocal = true;
+    }
+    const safeId = String(ord.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+    const cached = firestoreDocsCache.get(safeId);
+    if (cached?.exists && cached.status === 'to_pickup') continue;
+    markLocalStatusTransition(ord.id, 'to_pickup', 45000);
+    toMigrate.push(ord);
+  }
+  if (changedLocal) {
+    saveLocalState();
+    renderAll();
+  }
+  isMigratingToPickup = true;
+  try {
+    if (toMigrate.length > 0) {
+      await persistOrdersStatusBatch(toMigrate, 8);
+    }
+    if (!isFirestorePaused()) {
+      localStorage.setItem(migratedKey, '1');
+    }
+  } finally {
+    isMigratingToPickup = false;
+  }
+}
 
 async function loadOrderMetaFromFirestore(user, force = false) {
   if (!db || !user || isFirestorePaused()) return;
   const now = Date.now();
-  if (!force && lastFirestoreMetaFetchAt > 0 && (now - lastFirestoreMetaFetchAt) < 180000) return;
+  if (!force && lastFirestoreMetaFetchAt > 0 && (now - lastFirestoreMetaFetchAt) < 60000) return;
   lastFirestoreMetaFetchAt = now;
 
   try {
-    const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid), limit(250));
+    const q = query(collection(db, 'orders'), where('ownerId', '==', user.uid), limit(500));
     const snap = await getDocs(q);
-    if (snap.empty) return;
+    if (snap.empty) {
+      await migrateLocalToPickupToFirestore(user);
+      return;
+    }
 
     const existingById = new Map(state.orders.map(o => [o.id, o]));
     let changed = false;
     const imgLookup = buildProductImageLookup();
+    const migratedKey = `nextseller_tp_migrated_v1_${user.uid}`;
+    const needsMigration = localStorage.getItem(migratedKey) !== '1';
+    const localToPickupSet = getToPickupOverrideSet(user.uid);
 
     for (const d of snap.docs) {
       const data = d.data();
@@ -2086,7 +2164,7 @@ async function loadOrderMetaFromFirestore(user, force = false) {
       const decodedFlags = decodePrintedFlags(data.printed, data.printedAt);
       const prev = existingById.get(d.id);
       if (prev) {
-        // Only merge print flags onto live Shopee orders so Firestore never overwrites fresh Worker state
+        // Merge cross-device print flags onto live Shopee orders
         if (
           prev.labelPrinted !== (prev.labelPrinted || decodedFlags.labelPrinted) ||
           prev.pickListPrinted !== (prev.pickListPrinted || decodedFlags.pickListPrinted) ||
@@ -2100,6 +2178,26 @@ async function loadOrderMetaFromFirestore(user, force = false) {
           prev.receiptPrinted = Boolean(prev.receiptPrinted || decodedFlags.receiptPrinted);
           if (data.printedAt) prev.printedAt = data.printedAt;
           changed = true;
+        }
+        // Merge cross-device manual To Pickup <-> In-Process status overrides for live Shopee orders
+        if (String(d.id).startsWith('shopee_')) {
+          const recentLocal = getRecentLocalStatus(d.id);
+          const sn = String(prev.orderSn || '').trim();
+          const hasLocalToPickup = sn && localToPickupSet.has(sn);
+          if (data.status === 'to_pickup' && prev.status === 'in_process' && recentLocal !== 'in_process') {
+            prev.status = 'to_pickup';
+            setToPickupOverride(sn || prev.id, true, user.uid);
+            changed = true;
+          } else if (
+            data.status === 'in_process' &&
+            prev.status === 'to_pickup' &&
+            recentLocal !== 'to_pickup' &&
+            !(needsMigration && hasLocalToPickup)
+          ) {
+            prev.status = 'in_process';
+            setToPickupOverride(sn || prev.id, false, user.uid);
+            changed = true;
+          }
         }
       } else if (!String(d.id).startsWith('shopee_')) {
         // Preserve manual non-Shopee orders stored only in Firestore
@@ -2153,6 +2251,9 @@ async function loadOrderMetaFromFirestore(user, force = false) {
       saveLocalState();
       renderAll();
     }
+
+    // One-time silent push of any pre-existing localStorage-only To Pickup orders to Firestore
+    await migrateLocalToPickupToFirestore(user);
   } catch (err) {
     reportFirestoreError(err, OperationType.LIST, 'orders');
   }
@@ -2902,6 +3003,7 @@ function getTargetOrdersForBulk() {
 function moveOrderBackToInProcess(ord) {
   if (!ord) return false;
   setToPickupOverride(ord.orderSn || ord.id, false);
+  markLocalStatusTransition(ord.id, 'in_process');
   ord.status = 'in_process';
   if (!ord.packedTs) ord.packedTs = Date.now();
   return true;
@@ -2960,6 +3062,7 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
     const cfBase = getEffectiveWorkerUrl();
     let updatedCount = 0;
     let failedErrors = [];
+    const statusBatchToPersist = [];
 
     for (const ord of targets) {
       if (action === 'pack') {
@@ -3015,23 +3118,32 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
         if (ord.status === 'in_process') {
           ord.status = 'to_pickup';
           setToPickupOverride(ord.orderSn || ord.id, true);
+          markLocalStatusTransition(ord.id, 'to_pickup');
         } else {
           ord.status = 'shipped';
           setToPickupOverride(ord.orderSn || ord.id, false);
+          markLocalStatusTransition(ord.id, 'shipped');
           queueShippingLabelSync(ord, { forcePurge: true });
         }
         if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
           ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
         }
         updatedCount++;
+        statusBatchToPersist.push(ord);
+        continue;
       } else if (action === 'return-in-process') {
         moveOrderBackToInProcess(ord);
         queueShippingLabelSync(ord);
         updatedCount++;
+        statusBatchToPersist.push(ord);
+        continue;
       } else if (action === 'complete') {
         setToPickupOverride(ord.orderSn || ord.id, false);
+        markLocalStatusTransition(ord.id, 'completed');
         ord.status = 'completed';
         updatedCount++;
+        statusBatchToPersist.push(ord);
+        continue;
       } else if (action === 'accept-cancel' || action === 'refuse-cancel') {
         if (!(ord.status === 'cancel' && ord.cancelPending)) {
           failedErrors.push(`${ord.orderSn}: ${action === 'accept-cancel' ? 'Pesanan sudah Canceled dari Shopee / bukan Cancel Request.' : 'Tidak bisa Refuse Request karena pesanan sudah Canceled dari Shopee.'}`);
@@ -3105,14 +3217,21 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
         updatedCount++;
       } else if (action === 'restore') {
         setToPickupOverride(ord.orderSn || ord.id, false);
+        markLocalStatusTransition(ord.id, 'in_process');
         ord.status = 'in_process';
         queueShippingLabelSync(ord);
         updatedCount++;
+        statusBatchToPersist.push(ord);
+        continue;
       } else if (action === 'remind-unpaid') {
         showToast(`Pengingat pembayaran dikirim ke ${targets.length} pembeli Unpaid.`);
         return;
       }
       await persistOrderToFirestore(ord, 'shipping');
+    }
+
+    if (statusBatchToPersist.length > 0) {
+      await persistOrdersStatusBatch(statusBatchToPersist, 8);
     }
 
     saveLocalState();
@@ -3139,30 +3258,37 @@ async function handleSingleRowAction(act, id) {
   if (act === 'accept-cancel' || act === 'refuse-cancel') return handlePrimaryToolbarAction(act, [ord]);
   beginGlobalLoad();
   try {
+    let useStatusSync = false;
     if (act === 'ship') {
       if (ord.status === 'in_process') {
         ord.status = 'to_pickup';
         setToPickupOverride(ord.orderSn || ord.id, true);
+        markLocalStatusTransition(ord.id, 'to_pickup');
       } else {
         ord.status = 'shipped';
         setToPickupOverride(ord.orderSn || ord.id, false);
+        markLocalStatusTransition(ord.id, 'shipped');
         queueShippingLabelSync(ord, { forcePurge: true });
       }
       if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
         ord.trackingNumber = `SPXID${String(Math.floor(1000000000 + Math.random() * 8999999999))}`;
       }
+      useStatusSync = true;
     } else if (act === 'return-in-process') {
       moveOrderBackToInProcess(ord);
       queueShippingLabelSync(ord);
+      useStatusSync = true;
     } else if (act === 'toggle-method') {
       ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
     } else if (act === 'mark') {
       ord.marked = !ord.marked;
     } else if (act === 'void') {
       setToPickupOverride(ord.orderSn || ord.id, false);
+      markLocalStatusTransition(ord.id, 'voided');
       ord.status = 'voided';
+      useStatusSync = true;
     }
-    await persistOrderToFirestore(ord);
+    await persistOrderToFirestore(ord, useStatusSync ? 'status' : 'shipping');
     saveLocalState();
     renderAll();
     showToast(`Pesanan ${ord.internalNo} diperbarui.`);
@@ -4438,7 +4564,7 @@ function openOrderDetailModal(id) {
     });
     footEl.querySelector('#detailReturnInProcBtn')?.addEventListener('click', async () => {
       moveOrderBackToInProcess(ord);
-      await persistOrderToFirestore(ord);
+      await persistOrderToFirestore(ord, 'status');
       saveLocalState();
       renderAll();
       closeModal('detailModal');
@@ -5032,6 +5158,10 @@ async function syncFromCloudflareWorker(silent = false) {
           mapped.receiptPrinted = Boolean(mapped.receiptPrinted || cfFlags.receiptPrinted);
           if (cachedMeta.printedAt) mapped.printedAt = cachedMeta.printedAt;
         }
+        if (cachedMeta?.status === 'to_pickup' && mapped.status === 'in_process') {
+          mapped.status = 'to_pickup';
+          setToPickupOverride(mapped.orderSn, true, uid);
+        }
         state.orders.unshift(mapped);
         addedCount++;
         changed = true;
@@ -5089,8 +5219,8 @@ async function syncFromCloudflareWorker(silent = false) {
     }
 
     // Live Shopee orders stay synced straight from Cloudflare Worker (0 Firestore write units!).
-    // On manual Sync click, also pull latest cross-device print status flags from Firestore once.
-    if (!silent && currentUser) {
+    // On manual Sync click or when new orders are first loaded, pull cross-device print marks & To Pickup statuses from Firestore.
+    if ((!silent || addedCount > 0) && currentUser) {
       loadOrderMetaFromFirestore(currentUser, true);
     }
     // Auto-save shipping labels to Firestore when in_process & delete when shipped/canceled
@@ -7470,27 +7600,39 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
     if (act === 'unmark-all-print') return unmarkOrderPrint(targets, 'all');
 
     await withButtonLoading(document.getElementById('bulkActionsDropdownBtn'), 'Memproses...', async () => {
+      const statusBatch = [];
       for (const ord of targets) {
         if (act === 'return-in-process') {
           moveOrderBackToInProcess(ord);
           queueShippingLabelSync(ord);
+          statusBatch.push(ord);
+          continue;
         }
         else if (act === 'select-logistics') ord.shippingMethod = ord.shippingMethod === 'pickup' ? 'dropoff' : 'pickup';
         else if (act === 'move-shipped') {
           ord.status = 'shipped';
           setToPickupOverride(ord.orderSn || ord.id, false);
+          markLocalStatusTransition(ord.id, 'shipped');
           queueShippingLabelSync(ord, { forcePurge: true });
           if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
             ord.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
           }
+          statusBatch.push(ord);
+          continue;
         }
         else if (act === 'add-mark') ord.marked = true;
         else if (act === 'remove-mark') ord.marked = false;
         else if (act === 'void-order') {
           setToPickupOverride(ord.orderSn || ord.id, false);
+          markLocalStatusTransition(ord.id, 'voided');
           ord.status = 'voided';
+          statusBatch.push(ord);
+          continue;
         }
         await persistOrderToFirestore(ord);
+      }
+      if (statusBatch.length > 0) {
+        await persistOrdersStatusBatch(statusBatch, 8);
       }
       saveLocalState();
       selectedOrderIds.clear();
@@ -7511,8 +7653,8 @@ onId('repackBtn', 'click', async () => {
       if (!String(o.id || '').startsWith('shopee_') && !o.trackingNumber) {
         o.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
       }
-      await persistOrderToFirestore(o);
     }
+    await persistOrdersStatusBatch(targets, 8);
     saveLocalState();
     renderAll();
     showToast(`${targets.length} pesanan dipindahkan ke In-Process Orders.`);
@@ -7545,9 +7687,10 @@ onId('executeScanShipBtn', 'click', async () => {
   }
   await withButtonLoading('executeScanShipBtn', 'Memproses...', async () => {
     setToPickupOverride(match.orderSn || match.id, false);
+    markLocalStatusTransition(match.id, 'shipped');
     match.status = 'shipped';
     queueShippingLabelSync(match, { forcePurge: true });
-    await persistOrderToFirestore(match);
+    await persistOrderToFirestore(match, 'status');
     saveLocalState();
     renderAll();
     if (resBox) resBox.innerHTML = `<span style="color:var(--success);font-weight:600;">Berhasil! ${escHtml(match.internalNo)} (${escHtml(match.orderSn)}) dipindahkan ke Shipped.</span>`;
