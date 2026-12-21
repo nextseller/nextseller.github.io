@@ -7165,6 +7165,69 @@ bindDropdown('notifBtn', 'notifMenu');
 bindDropdown('userProfileBtn', 'userProfileMenu');
 document.addEventListener('click', closeAllDropdowns);
 
+function openSummaryListScopeModal(selectedOrders, allFilteredOrders, hasCheckboxSelection) {
+  let modal = document.getElementById('summaryListScopeModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.className = 'modal-backdrop';
+    modal.id = 'summaryListScopeModal';
+    modal.innerHTML = `
+      <div class="modal-box" style="max-width:440px;">
+        <div class="modal-head">
+          <span>Pilih Cakupan Print Summary List</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="summaryScopeCloseBtn">Tutup</button>
+        </div>
+        <div class="modal-body" style="font-size:13px;color:var(--text-main);line-height:1.55;">
+          <p id="summaryScopeDesc" style="margin:0 0 12px;"></p>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button type="button" class="btn btn-secondary" id="summaryScopeSelectedBtn" style="justify-content:space-between;width:100%;padding:10px 14px;text-align:left;"></button>
+            <button type="button" class="btn btn-primary" id="summaryScopeAllBtn" style="justify-content:space-between;width:100%;padding:10px 14px;text-align:left;"></button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal('summaryListScopeModal');
+    });
+    modal.querySelector('#summaryScopeCloseBtn')?.addEventListener('click', () => {
+      closeModal('summaryListScopeModal');
+    });
+  }
+
+  const descEl = modal.querySelector('#summaryScopeDesc');
+  const selBtn = modal.querySelector('#summaryScopeSelectedBtn');
+  const allBtn = modal.querySelector('#summaryScopeAllBtn');
+  const selCount = selectedOrders.length;
+  const allCount = allFilteredOrders.length;
+  const totalPages = Math.max(1, Math.ceil(allCount / Math.max(1, Number(pageSize) || 100)));
+  const selLabel = hasCheckboxSelection ? 'Pesanan Terpilih' : 'Halaman Ini';
+
+  if (descEl) {
+    descEl.innerHTML = allCount > selCount
+      ? `Ditemukan <strong>${allCount} pesanan</strong> dalam <strong>${totalPages} halaman</strong> sesuai filter saat ini. Pilih pesanan yang ingin dicetak ke Summary List:`
+      : `Pilih cakupan pesanan yang ingin dicetak ke Summary List (<strong>${allCount} pesanan</strong> sesuai filter saat ini):`;
+  }
+  if (selBtn) {
+    selBtn.innerHTML = `<span>Print ${selLabel}</span><strong>${selCount} pesanan</strong>`;
+    selBtn.disabled = selCount === 0;
+    selBtn.onclick = () => {
+      closeModal('summaryListScopeModal');
+      printOrders(selectedOrders, 'picklist');
+    };
+  }
+  if (allBtn) {
+    allBtn.innerHTML = `<span>Print Seluruh Pesanan${totalPages > 1 ? ` (${totalPages} halaman)` : ''}</span><strong>${allCount} pesanan</strong>`;
+    allBtn.disabled = allCount === 0;
+    allBtn.onclick = () => {
+      closeModal('summaryListScopeModal');
+      printOrders(allFilteredOrders, 'picklist');
+    };
+  }
+
+  openModal('summaryListScopeModal');
+}
+
 document.querySelectorAll('[data-print-action]').forEach(btn => {
   btn.addEventListener('click', () => {
     closeAllDropdowns();
@@ -7174,6 +7237,19 @@ document.querySelectorAll('[data-print-action]').forEach(btn => {
       switchModule('setting', true, 'print');
       setTimeout(() => document.getElementById('tplTitleInput')?.focus(), 100);
       return;
+    }
+    if (act === 'picklist') {
+      const allFiltered = getFilteredOrders();
+      if (!allFiltered.length) return showToast('Tidak ada pesanan pada filter saat ini.');
+      const hasCheckboxSelection = selectedOrderIds.size > 0;
+      const selectedTargets = getTargetOrdersForBulk();
+      if (allFiltered.length > selectedTargets.length) {
+        return openSummaryListScopeModal(selectedTargets, allFiltered, hasCheckboxSelection);
+      }
+      if (hasCheckboxSelection) {
+        return openSummaryListScopeModal(selectedTargets, allFiltered, true);
+      }
+      return printOrders(allFiltered, 'picklist');
     }
     printOrders(getTargetOrdersForBulk(), act);
   });

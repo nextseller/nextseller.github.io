@@ -3226,7 +3226,11 @@ export default {
         .map((o) => String(o.order_sn || o.orderSn || '').trim())
         .filter((sn) => sn && !dedupMap.has(sn));
 
+      // Track subrequests to stay safely within Cloudflare Workers Free plan (50 subrequests/invocation)
+      let subrequestsLeft = 46;
+
       // Read token & cached orders in parallel (2 KV subrequests total)
+      subrequestsLeft -= 2;
       const [rawTok, rawCache] = await Promise.all([
         env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null),
         env.SHOPEE_KV.get(getOrdersCacheKey(env, shopId)).catch(() => null),
@@ -3237,7 +3241,8 @@ export default {
       }
 
       const ensureFreshToken = async (resObj) => {
-        if (resObj?.error && /token|auth/i.test(String(resObj.error)) && tok.refresh_token) {
+        if (subrequestsLeft > 3 && resObj?.error && /token|auth/i.test(String(resObj.error)) && tok.refresh_token) {
+          subrequestsLeft--;
           const refreshed = await refreshShopToken(env, shopId, tok);
           if (refreshed?.access_token) {
             tok = refreshed;
@@ -3266,14 +3271,16 @@ export default {
 
       // Batch-fetch missing package_number in ONE single get_order_detail call
       const missingPkgSns = rawOrders.filter((o) => !o.package_number).map((o) => o.order_sn);
-      if (missingPkgSns.length > 0) {
+      if (missingPkgSns.length > 0 && subrequestsLeft > 5) {
+        subrequestsLeft--;
         let det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
           method: 'GET',
           accessToken: tok.access_token,
           shopId,
           query: { order_sn_list: missingPkgSns.slice(0, 50).join(','), response_optional_fields: 'package_list' },
         }).catch(() => null);
-        if (await ensureFreshToken(det)) {
+        if (await ensureFreshToken(det) && subrequestsLeft > 5) {
+          subrequestsLeft--;
           det = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
             method: 'GET',
             accessToken: tok.access_token,
@@ -3291,12 +3298,14 @@ export default {
         }
       }
 
-      // Fetch missing tracking_number in PARALLEL (capped at 15 to stay under Cloudflare's 50-subrequest limit)
-      const missingTrackingOrders = rawOrders.filter((o) => !o.tracking_number).slice(0, 15);
+      // Fetch missing tracking_number in PARALLEL while preserving subrequest budget for polling & download
+      const maxTrackingLookups = Math.max(0, Math.min(20, subrequestsLeft - 14));
+      const missingTrackingOrders = rawOrders.filter((o) => !o.tracking_number).slice(0, maxTrackingLookups);
       if (missingTrackingOrders.length > 0) {
         const concurrency = 6;
         for (let i = 0; i < missingTrackingOrders.length; i += concurrency) {
           const slice = missingTrackingOrders.slice(i, i + concurrency);
+          subrequestsLeft -= slice.length;
           await Promise.all(slice.map(async (o) => {
             const trRes = await shopeeFetch(env, '/api/v2/logistics/get_tracking_number', {
               method: 'GET',
@@ -3326,6 +3335,7 @@ export default {
       });
       const orderObjBySn = new Map(orderList.map((o) => [o.order_sn, o]));
 
+      const requireAll = body.requireAll !== false;
       const requestedDocType = body.documentType === 'NORMAL_AIR_WAYBILL' ? 'NORMAL_AIR_WAYBILL' : 'THERMAL_AIR_WAYBILL';
       const fallbackDocType = requestedDocType === 'NORMAL_AIR_WAYBILL' ? 'THERMAL_AIR_WAYBILL' : 'NORMAL_AIR_WAYBILL';
       const exposeHeaders = 'X-R2-Bound, X-R2-Saved, X-Shopee-Doc-Type, X-Shopee-Included-Count, X-Shopee-Included-Sns, X-Shopee-Missing-Sns, X-Shopee-Failed-Sns, X-Shopee-Failed-Reasons, X-Shopee-Alt-Doc-Type, X-Shopee-Alt-Doc-Sns';
@@ -3373,14 +3383,32 @@ export default {
       };
 
       const fetchPdfForDocType = async (docType, allowCreate = true) => {
+        if (subrequestsLeft <= 3) {
+          return {
+            ok: false,
+            retryable: true,
+            still_processing: true,
+            step: 'subrequest_continuation',
+            error: 'still_processing',
+            message: 'Melanjutkan pengambilan resi Shopee...',
+            ready_count: 0,
+            total_count: baseOrderRefs.length,
+            missing_sns: baseOrderRefs.map((r) => r.order_sn),
+            failed_sns: [],
+            failed_reasons: [],
+          };
+        }
+
         // FAST-PATH: check if documents are ALREADY READY on Shopee before calling create_shipping_document
+        subrequestsLeft--;
         let firstCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
           method: 'POST',
           accessToken: tok.access_token,
           shopId,
           body: { shipping_document_type: docType, order_list: baseOrderRefs },
         }).catch(() => null);
-        if (await ensureFreshToken(firstCheck)) {
+        if (await ensureFreshToken(firstCheck) && subrequestsLeft > 3) {
+          subrequestsLeft--;
           firstCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
             method: 'POST',
             accessToken: tok.access_token,
@@ -3423,7 +3451,7 @@ export default {
 
         // If every single order is already READY, skip create_shipping_document & jump straight to download!
         const allInitiallyReady = baseOrderRefs.length > 0 && readyRefsMap.size === baseOrderRefs.length;
-        if (!allInitiallyReady && allowCreate) {
+        if (!allInitiallyReady && allowCreate && subrequestsLeft > 3) {
           // Only create documents for orders NOT already READY and NOT already PROCESSING
           const needCreate = baseOrderRefs
             .filter((ref) => {
@@ -3436,6 +3464,7 @@ export default {
             }));
 
           if (needCreate.length > 0) {
+            subrequestsLeft--;
             const createRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
               method: 'POST',
               accessToken: tok.access_token,
@@ -3472,38 +3501,111 @@ export default {
           }
         }
 
-        // Poll until ALL non-failed orders are READY (adaptive backoff up to ~13s total; stops immediately once complete)
-        if (readyRefsMap.size < baseOrderRefs.length) {
-          const delays = [300, 400, 500, 650, 800, 950, 1050, 1150, 1200, 1200, 1200, 1200, 1200];
-          for (let attempt = 0; attempt < delays.length; attempt++) {
-            const pendingRefs = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
-            if (pendingRefs.length === 0) break;
-            await new Promise((r) => setTimeout(r, delays[attempt]));
-            const resCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
+        // Poll until ALL non-failed orders are READY with NO premature wall-clock cutoff.
+        // Only stops early if subrequestBudget nears limit (returns 409 continuation so client resumes seamlessly).
+        const getPollDelayMs = (attempt) => (attempt < 2 ? 400 : attempt < 5 ? 700 : attempt < 9 ? 1100 : attempt < 15 ? 1600 : 2200);
+        let attempt = 0;
+        let probedStuckParams = false;
+        let nudgedStuckCreate = false;
+        const stuckAltDocMap = new Map();
+        while (subrequestsLeft > 3) {
+          const pendingRefs = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
+          if (pendingRefs.length === 0) break;
+          await new Promise((r) => setTimeout(r, getPollDelayMs(attempt++)));
+          subrequestsLeft--;
+          const resCheck = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
+            method: 'POST',
+            accessToken: tok.access_token,
+            shopId,
+            body: { shipping_document_type: docType, order_list: pendingRefs },
+          }).catch(() => null);
+          const results = resCheck?.response?.result_list || [];
+          if (results.length > 0) recordResults(results);
+
+          // If Anteraja/SPX orders appear stuck in PROCESSING/UNPROCESSED, verify supported docType once
+          const stillNow = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
+          if (stillNow.length > 0 && !probedStuckParams && attempt >= 5 && subrequestsLeft > 5) {
+            probedStuckParams = true;
+            subrequestsLeft--;
+            const pRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
               method: 'POST',
               accessToken: tok.access_token,
               shopId,
-              body: { shipping_document_type: docType, order_list: pendingRefs },
+              body: { order_list: stillNow },
             }).catch(() => null);
-            const results = resCheck?.response?.result_list || [];
-            if (results.length > 0) recordResults(results);
-            const stillPending = baseOrderRefs.filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn));
-            if (stillPending.length === 0) break;
+            for (const p of (pRes?.response?.result_list || [])) {
+              const sn = String(p?.order_sn || '').trim();
+              if (!sn) continue;
+              const selectable = Array.isArray(p?.selectable_shipping_document_type) ? p.selectable_shipping_document_type : [];
+              const suggested = String(p?.suggest_shipping_document_type || '').trim();
+              if (selectable.length > 0 && !selectable.includes(docType)) {
+                const candidate = (suggested && suggested !== docType) ? suggested : selectable[0];
+                if (candidate && candidate !== docType) {
+                  stuckAltDocMap.set(sn, candidate);
+                  failedSnSet.add(sn);
+                  reasonBySn.set(sn, `Tipe dokumen ${docType} tidak didukung, pakai ${candidate}`);
+                }
+              }
+            }
+          }
+
+          // One gentle re-create nudge for orders reported UNPROCESSED or missing from result_list
+          if (stillNow.length > 0 && !nudgedStuckCreate && attempt >= 8 && subrequestsLeft > 5) {
+            const needNudge = stillNow
+              .filter((ref) => {
+                const st = statusBySn.get(ref.order_sn) || '';
+                return !st || st === 'UNPROCESSED';
+              })
+              .map((ref) => ({
+                ...(orderObjBySn.get(ref.order_sn) || ref),
+                shipping_document_type: docType,
+              }));
+            if (needNudge.length > 0) {
+              nudgedStuckCreate = true;
+              subrequestsLeft--;
+              await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
+                method: 'POST',
+                accessToken: tok.access_token,
+                shopId,
+                body: { shipping_document_type: docType, order_list: needNudge },
+              }).catch(() => null);
+            }
           }
         }
 
         const readyRefs = Array.from(readyRefsMap.values());
-        if (readyRefs.length === 0) {
-          const stillProcessing = baseOrderRefs.filter((ref) => !failedSnSet.has(ref.order_sn)).map((ref) => ref.order_sn);
+        const stillProcessing = baseOrderRefs
+          .filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn))
+          .map((ref) => ref.order_sn);
+
+        // Collect any alternate docType discovered during stuck-order probing
+        let probedAltDocType = '';
+        const probedAltDocSns = [];
+        for (const [sn, cand] of stuckAltDocMap.entries()) {
+          if (!readyRefsMap.has(sn)) {
+            if (!probedAltDocType) probedAltDocType = cand;
+            if (cand === probedAltDocType) probedAltDocSns.push(sn);
+          }
+        }
+
+        // CRITICAL: Never return a partial/truncated PDF while any order is still PROCESSING.
+        // Return 409 continuation so the client immediately resumes polling until 100% are READY!
+        if ((requireAll && stillProcessing.length > 0) || readyRefs.length === 0) {
           for (const sn of stillProcessing) {
             if (!reasonBySn.has(sn)) reasonBySn.set(sn, `status_${statusBySn.get(sn) || 'PROCESSING'}`);
           }
           return {
             ok: false,
             retryable: stillProcessing.length > 0,
+            still_processing: stillProcessing.length > 0,
             step: 'get_shipping_document_result',
-            error: lastErrObj?.error || (stillProcessing.length > 0 ? 'still_processing' : 'document_failed'),
-            message: lastErrObj?.message || (stillProcessing.length > 0 ? 'Shopee masih memproses dokumen resi. Silakan coba lagi.' : 'Dokumen resi gagal dibuat oleh Shopee.'),
+            error: stillProcessing.length > 0 ? 'still_processing' : (lastErrObj?.error || 'document_failed'),
+            message: stillProcessing.length > 0
+              ? `Shopee masih menyiapkan resi (${readyRefs.length}/${baseOrderRefs.length} siap). Menunggu seluruh resi selesai...`
+              : (lastErrObj?.message || 'Dokumen resi gagal dibuat oleh Shopee.'),
+            ready_count: readyRefs.length,
+            total_count: baseOrderRefs.length,
+            ready_sns: readyRefs.map((r) => r.order_sn),
             missing_sns: stillProcessing,
             failed_sns: Array.from(failedSnSet),
             failed_reasons: Array.from(reasonBySn.entries()).slice(0, 6).map(([sn, m]) => `${sn}: ${String(m).slice(0, 70)}`),
@@ -3511,16 +3613,17 @@ export default {
           };
         }
 
-        // For any orders that failed with this docType, probe get_shipping_document_parameter once to see if another docType works
-        let altDocType = '';
-        const altDocSns = [];
-        if (failedSnSet.size > 0) {
-          const failedRefs = baseOrderRefs.filter((ref) => failedSnSet.has(ref.order_sn));
+        // For any orders that failed with this docType (excluding ones already probed above), check alternate docType once
+        let altDocType = probedAltDocType;
+        const altDocSns = [...probedAltDocSns];
+        const unprobedFailedRefs = baseOrderRefs.filter((ref) => failedSnSet.has(ref.order_sn) && !stuckAltDocMap.has(ref.order_sn));
+        if (unprobedFailedRefs.length > 0 && subrequestsLeft > 1) {
+          subrequestsLeft--;
           const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
             method: 'POST',
             accessToken: tok.access_token,
             shopId,
-            body: { order_list: failedRefs },
+            body: { order_list: unprobedFailedRefs },
           }).catch(() => null);
           for (const p of (paramRes?.response?.result_list || [])) {
             const sn = String(p?.order_sn || '').trim();
@@ -3532,11 +3635,12 @@ export default {
               : (selectable.find((t) => t !== docType) || '');
             if (candidate) {
               if (!altDocType) altDocType = candidate;
-              if (candidate === altDocType) altDocSns.push(sn);
+              if (candidate === altDocType && !altDocSns.includes(sn)) altDocSns.push(sn);
             }
           }
         }
 
+        subrequestsLeft--;
         const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
           method: 'POST',
           accessToken: tok.access_token,
@@ -3571,9 +3675,12 @@ export default {
         return {
           ok: false,
           retryable: true,
+          still_processing: true,
           step: 'download_shipping_document',
           error: dlJson?.error || `http_${dl.resp.status}`,
           message: dlJson?.message || dlText.slice(0, 200) || 'Shopee belum mengembalikan file PDF resi.',
+          ready_count: 0,
+          total_count: baseOrderRefs.length,
           missing_sns: readyRefs.map((r) => r.order_sn),
         };
       };
@@ -3611,7 +3718,8 @@ export default {
       }
 
       // Only query get_shipping_document_parameter & fallback docType if primary returned ZERO PDFs and isn't merely still processing
-      if (!primary.retryable) {
+      if (!primary.retryable && subrequestsLeft > 4) {
+        subrequestsLeft--;
         const paramRes = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_parameter', {
           method: 'POST',
           accessToken: tok.access_token,
@@ -3641,7 +3749,7 @@ export default {
               fallback.altDocSns
             );
           }
-          return jsonResponse(fallback, 400);
+          return jsonResponse(fallback, fallback.retryable ? 409 : 400);
         }
       }
 
