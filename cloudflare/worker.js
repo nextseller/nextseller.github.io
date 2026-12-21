@@ -846,7 +846,8 @@ async function ensureOrderLabelCachedInR2(env, shopId, orderSn, docType = 'THERM
 async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {}) {
   if (!env.LABELS_R2 || !accessToken) return { ok: false, skipped: true, reason: 'r2_or_token_missing' };
   const cleanShop = String(shopId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || '0';
-  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 5)));
+  let subLeft = Math.max(8, Math.min(44, Number(options.subrequestsLeft ?? 38)));
+  const maxDownloads = Math.max(1, Math.min(10, Number(options.maxDownloads || 6)));
   const maxInspect = Math.max(maxDownloads, Math.min(30, Number(options.maxInspect || 20)));
   const maxTrackingFetch = Math.max(0, Math.min(10, Number(options.maxTrackingFetch ?? 6)));
   const envTag = env.SHOPEE_ENV === 'production' ? 'prod' : 'sandbox';
@@ -868,6 +869,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     saved: 0,
     created: 0,
     deleted: 0,
+    subrequestsRemaining: subLeft,
     errors: [],
     savedSns: [],
   };
@@ -881,9 +883,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   };
 
   // 1. Read KV orders_cache (0 KV writes for rotation: deterministic minute slot!)
-  const rawCache = env.SHOPEE_KV
-    ? await env.SHOPEE_KV.get(getOrdersCacheKey(env, cleanShop)).catch(() => null)
-    : null;
+  let rawCache = null;
+  if (env.SHOPEE_KV && subLeft > 4) {
+    subLeft--;
+    rawCache = await env.SHOPEE_KV.get(getOrdersCacheKey(env, cleanShop)).catch(() => null);
+  }
   const cachedOrderBySn = new Map();
   const cacheObj = safeJsonParse(rawCache, null);
   for (const co of (Array.isArray(cacheObj?.orders) ? cacheObj.orders : [])) {
@@ -893,7 +897,8 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
 
   const cachedKeysBySn = new Map();
   let r2Cursor = undefined;
-  for (let p = 0; p < 3; p++) {
+  for (let p = 0; p < 3 && subLeft > 5; p++) {
+    subLeft--;
     const listed = await env.LABELS_R2.list({ prefix: shopPrefix, limit: 1000, cursor: r2Cursor }).catch((e) => {
       addSampleErr(`r2_list:${e?.message || 'err'}`);
       return null;
@@ -913,7 +918,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   // 2. List ALL PROCESSED orders from the last 14 days (up to 200 orders in 2 API calls)
   const procSns = [];
   let cursor = '';
-  for (let page = 0; page < 2; page++) {
+  for (let page = 0; page < 2 && subLeft > 5; page++) {
     const query = {
       time_range_field: 'update_time',
       time_from: nowSec - 14 * 86400,
@@ -922,6 +927,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       order_status: 'PROCESSED',
     };
     if (cursor) query.cursor = cursor;
+    subLeft--;
     const procRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
       method: 'GET',
       accessToken,
@@ -949,7 +955,7 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
   summary.uncached = uncachedSns.length;
 
   // 3. Deterministic minute-based rotation (0 KV writes!) so failing orders NEVER block the queue
-  if (uncachedSns.length > 0) {
+  if (uncachedSns.length > 0 && subLeft > 6) {
     const batchCount = Math.min(maxInspect, uncachedSns.length);
     const startIdx = (nowMinute * batchCount) % uncachedSns.length;
     const batchSns = [];
@@ -975,7 +981,8 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
 
     // Single get_order_detail batch for any missing package_number
     const missingPkgSns = batchSns.filter((sn) => !pkgBySn.has(sn));
-    if (missingPkgSns.length > 0) {
+    if (missingPkgSns.length > 0 && subLeft > 6) {
+      subLeft--;
       const detRes = await shopeeFetch(env, '/api/v2/order/get_order_detail', {
         method: 'GET',
         accessToken,
@@ -996,9 +1003,11 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       }
     }
 
-    // Fetch missing tracking_number in parallel (capped to stay under 50 subrequests)
-    const missingTnSns = batchSns.filter((sn) => !trackingBySn.has(sn)).slice(0, maxTrackingFetch);
+    // Fetch missing tracking_number in parallel, strictly preserving budget for result check + download + R2 put
+    const trackingBudget = Math.max(0, Math.min(maxTrackingFetch, subLeft - 12));
+    const missingTnSns = batchSns.filter((sn) => !trackingBySn.has(sn)).slice(0, trackingBudget);
     if (missingTnSns.length > 0) {
+      subLeft -= missingTnSns.length;
       await Promise.all(missingTnSns.map(async (sn) => {
         const q = { order_sn: sn };
         if (pkgBySn.has(sn)) q.package_number = pkgBySn.get(sn);
@@ -1027,14 +1036,16 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       },
     ]));
 
-    // 3b. Two batch status calls: THERMAL + NORMAL (still parses result_list on common.batch_api_all_failed!)
-    const checkBatch = async (dt) => {
+    // 3b. Check THERMAL first (saves 1 subrequest when healthy); check NORMAL only for THERMAL-FAILED orders
+    const checkBatch = async (dt, refs = orderRefs) => {
+      if (!refs.length || subLeft <= 3) return new Map();
       const tag = dt === 'NORMAL_AIR_WAYBILL' ? 'resN' : 'resT';
+      subLeft--;
       const res = await shopeeFetch(env, '/api/v2/logistics/get_shipping_document_result', {
         method: 'POST',
         accessToken,
         shopId: cleanShop,
-        body: { shipping_document_type: dt, order_list: orderRefs },
+        body: { shipping_document_type: dt, order_list: refs },
       }).catch(() => null);
       const map = new Map();
       const list = Array.isArray(res?.response?.result_list) ? res.response.result_list : [];
@@ -1052,10 +1063,9 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
       return map;
     };
 
-    const [stThermal, stNormal] = await Promise.all([
-      checkBatch('THERMAL_AIR_WAYBILL'),
-      checkBatch('NORMAL_AIR_WAYBILL'),
-    ]);
+    const stThermal = await checkBatch('THERMAL_AIR_WAYBILL', orderRefs);
+    const thermalFailedRefs = orderRefs.filter((r) => stThermal.get(r.order_sn) === 'FAILED');
+    const stNormal = thermalFailedRefs.length > 0 ? await checkBatch('NORMAL_AIR_WAYBILL', thermalFailedRefs) : new Map();
 
     const readyQueue = [];
     const needCreateThermal = [];
@@ -1078,10 +1088,47 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
 
     summary.readyNow = readyQueue.length;
 
-    // 3c. Batch create documents (with tracking_number!) + auto-fallback THERMAL -> NORMAL
+    // 3c. Download & save READY PDFs FIRST so Ready to Print always advances before spending budget on creates
+    const dlAllowed = Math.min(maxDownloads, Math.max(0, Math.floor((subLeft - 3) / 2)));
+    for (const item of readyQueue.slice(0, dlAllowed)) {
+      if (subLeft < 3) break;
+      const ref = refBySn.get(item.sn);
+      subLeft--;
+      const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
+        method: 'POST',
+        accessToken,
+        shopId: cleanShop,
+        body: { shipping_document_type: item.docType, order_list: [ref] },
+      }).catch(() => null);
+      if (!dl?.buffer) {
+        addSampleErr(`dl_${item.sn}`);
+        continue;
+      }
+      const headStr = new TextDecoder().decode(dl.buffer.slice(0, 8));
+      if (!headStr.startsWith('%PDF')) {
+        const txt = new TextDecoder().decode(dl.buffer).slice(0, 110);
+        addSampleErr(`dl_nonpdf_${item.sn}:${txt}`);
+        continue;
+      }
+      subLeft--;
+      const savedOk = await storeLabelPdfInR2(env, cleanShop, item.sn, item.docType, dl.buffer).catch((e) => {
+        addSampleErr(`r2put_${item.sn}:${e?.message || 'err'}`);
+        return false;
+      });
+      if (savedOk) {
+        summary.saved++;
+        summary.savedSns.push(`${item.sn}:${item.docType === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'THERMAL'}`);
+        cachedKeysBySn.set(item.sn, [getR2LabelKey(env, cleanShop, item.sn, item.docType)]);
+      } else {
+        addSampleErr(`r2put_${item.sn}:size_${dl.buffer.byteLength}`);
+      }
+    }
+
+    // 3d. Batch create documents (with tracking_number!) + auto-fallback THERMAL -> NORMAL only on explicit failure
     const createBatch = async (dt, sns) => {
-      if (!sns.length) return { failedSns: [], created: 0 };
+      if (!sns.length || subLeft <= 2) return { failedSns: [], created: 0 };
       const tag = dt === 'NORMAL_AIR_WAYBILL' ? 'crN' : 'crT';
+      subLeft--;
       const cRes = await shopeeFetch(env, '/api/v2/logistics/create_shipping_document', {
         method: 'POST',
         accessToken,
@@ -1119,35 +1166,15 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     const normalQueue = Array.from(new Set([...needCreateNormal, ...tOut.failedSns]));
     const nOut = await createBatch('NORMAL_AIR_WAYBILL', normalQueue);
     summary.created += nOut.created;
-
-    // 3d. Download & save up to maxDownloads READY PDFs individually (clean per-order files!)
-    for (const item of readyQueue.slice(0, maxDownloads)) {
-      const ref = refBySn.get(item.sn);
-      const dl = await shopeeFetchRaw(env, '/api/v2/logistics/download_shipping_document', {
-        method: 'POST',
-        accessToken,
-        shopId: cleanShop,
-        body: { shipping_document_type: item.docType, order_list: [ref] },
-      }).catch(() => null);
-      if (!dl?.buffer) {
-        addSampleErr(`dl_${item.sn}`);
-        continue;
-      }
-      const savedOk = await storeLabelPdfInR2(env, cleanShop, item.sn, item.docType, dl.buffer).catch(() => false);
-      if (savedOk) {
-        summary.saved++;
-        summary.savedSns.push(`${item.sn}:${item.docType === 'NORMAL_AIR_WAYBILL' ? 'A4' : 'THERMAL'}`);
-        cachedKeysBySn.set(item.sn, [getR2LabelKey(env, cleanShop, item.sn, item.docType)]);
-      } else {
-        addSampleErr(`r2put_${item.sn}`);
-      }
-    }
   }
 
-  // 4. Delete cached R2 keys ONLY if they exist in R2 AND transitioned to SHIPPED / CANCELLED
-  if (cachedKeysBySn.size > 0) {
+  // 4. Delete cached R2 keys ONLY when budget allows (prioritize filling uncached labels first)
+  const shouldRunPurge = cachedKeysBySn.size > 0 && subLeft >= 6 && (uncachedSns.length === 0 || (nowMinute % 3 === 0));
+  if (shouldRunPurge) {
     const purgeFrom = nowSec - 86400;
     for (const purgeStatus of ['SHIPPED', 'CANCELLED']) {
+      if (subLeft < 3) break;
+      subLeft--;
       const pList = await shopeeFetch(env, '/api/v2/order/get_order_list', {
         method: 'GET',
         accessToken,
@@ -1161,10 +1188,13 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
         },
       }).catch(() => null);
       for (const item of (pList?.response?.order_list || [])) {
+        if (subLeft < 2) break;
         const sn = String(item?.order_sn || '').trim();
         const keys = cachedKeysBySn.get(sn);
         if (!keys?.length) continue;
         for (const k of keys) {
+          if (subLeft < 2) break;
+          subLeft--;
           await env.LABELS_R2.delete(k).catch(() => null);
           summary.deleted++;
         }
@@ -1172,9 +1202,12 @@ async function runBatchR2BackfillForShop(env, shopId, accessToken, options = {})
     }
   }
 
+  summary.subrequestsRemaining = subLeft;
+
   // Store status in R2 (_meta/) so cron consumes 0 KV writes/day (fallback KV only if R2 unbound)
   const hasMeaningfulChange = summary.saved > 0 || summary.deleted > 0 || summary.created > 0;
-  if (options.forceWriteStatus || hasMeaningfulChange || (nowMinute % 15 === 0)) {
+  const shouldWriteDiag = (summary.errors.length > 0 && (nowMinute % 2 === 0)) || (nowMinute % 15 === 0);
+  if ((options.forceWriteStatus || hasMeaningfulChange || shouldWriteDiag) && subLeft >= 1) {
     if (env.LABELS_R2) {
       await r2WriteJson(env, '_meta/r2_cron_last_status.json', summary);
     } else if (env.SHOPEE_KV) {
@@ -2095,15 +2128,25 @@ export default {
       const requestedShop = String(body.shopId || url.searchParams.get('shopId') || '').trim();
       const shopIds = requestedShop ? [requestedShop] : await getConnectedShopIds(env);
       const results = [];
+      let bfSubLeft = 42;
       for (const sid of shopIds.slice(0, 2)) {
+        if (bfSubLeft < 10) break;
+        bfSubLeft--;
         const raw = await env.SHOPEE_KV.get(getTokenKey(env, sid)).catch(() => null);
         const saved = safeJsonParse(raw, null);
         if (!saved?.access_token) continue;
+        const budget = Math.min(34, bfSubLeft - 2);
         const r = await runBatchR2BackfillForShop(env, String(saved.shop_id || sid), saved.access_token, {
           maxDownloads: 8,
           maxInspect: 25,
+          subrequestsLeft: budget,
           forceWriteStatus: true,
         });
+        if (typeof r?.subrequestsRemaining === 'number') {
+          bfSubLeft = Math.max(0, bfSubLeft - Math.max(0, budget - r.subrequestsRemaining));
+        } else {
+          bfSubLeft = Math.max(0, bfSubLeft - budget);
+        }
         results.push(r);
       }
       return jsonResponse({ ok: true, results });
@@ -5045,17 +5088,29 @@ export default {
     }
   },
 
-  // Cron Trigger: refresh Shopee access_token (>= 2h old) & auto-pack any READY_TO_SHIP orders 24/7
+  // Cron Trigger: refresh Shopee access_token (>= 2h old), auto-pack READY_TO_SHIP, and backfill R2 labels within 50-subrequest Free Plan cap
   async scheduled(_event, env) {
     if (!env.SHOPEE_KV || !env.SHOPEE_PARTNER_ID || !env.SHOPEE_PARTNER_KEY) return;
-    const autoCfg = await getAutoArrangeConfig(env);
-    const shopIds = await getConnectedShopIds(env);
+    let cronSubLeft = 45;
+    const nowMinute = Math.floor(Date.now() / 60000);
+    cronSubLeft -= 2;
+    const [autoCfg, shopIds] = await Promise.all([
+      getAutoArrangeConfig(env),
+      getConnectedShopIds(env),
+    ]);
+    if (!shopIds.length) return;
     const nowSec = Math.floor(Date.now() / 1000);
     const fromSec = nowSec - 14 * 86400;
     const cronEvents = [];
 
-    for (const shopId of shopIds) {
+    // Rotate starting shop each minute so multi-shop setups share the 50-subrequest Cron budget fairly
+    const startShopIdx = nowMinute % shopIds.length;
+    const rotatedShopIds = shopIds.map((_, i) => shopIds[(startShopIdx + i) % shopIds.length]);
+
+    for (const shopId of rotatedShopIds) {
+      if (cronSubLeft < 8) break;
       try {
+        cronSubLeft--;
         const raw = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!raw) continue;
         let saved = safeJsonParse(raw, null);
@@ -5063,12 +5118,15 @@ export default {
 
         const targetShopId = String(saved.shop_id || shopId);
         const savedAgeMs = Date.now() - Date.parse(saved.saved_at || 0);
-        if (!saved.saved_at || Number.isNaN(savedAgeMs) || savedAgeMs > 2 * 3600 * 1000) {
+        if ((!saved.saved_at || Number.isNaN(savedAgeMs) || savedAgeMs > 2 * 3600 * 1000) && cronSubLeft >= 6) {
+          cronSubLeft -= 2;
           const refreshed = await refreshShopToken(env, targetShopId, saved);
           if (refreshed?.access_token) saved = refreshed;
         }
 
-        if (autoCfg.enabled && saved.access_token) {
+        // Keep at least 26 subrequests reserved for R2 label backfill when LABELS_R2 is bound
+        const reserveForR2 = env.LABELS_R2 ? 26 : 0;
+        if (autoCfg.enabled && saved.access_token && cronSubLeft > reserveForR2 + 3) {
           const listQuery = {
             time_range_field: 'update_time',
             time_from: fromSec,
@@ -5076,6 +5134,7 @@ export default {
             page_size: 20,
             order_status: 'READY_TO_SHIP',
           };
+          cronSubLeft--;
           let listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
             method: 'GET',
             accessToken: saved.access_token,
@@ -5083,10 +5142,12 @@ export default {
             query: listQuery,
           }).catch(() => null);
 
-          if (listRes?.error && /token|auth/i.test(String(listRes.error)) && saved.refresh_token) {
+          if (listRes?.error && /token|auth/i.test(String(listRes.error)) && saved.refresh_token && cronSubLeft > reserveForR2 + 5) {
+            cronSubLeft -= 2;
             const refreshed = await refreshShopToken(env, targetShopId, saved);
             if (refreshed?.access_token) {
               saved = refreshed;
+              cronSubLeft--;
               listRes = await shopeeFetch(env, '/api/v2/order/get_order_list', {
                 method: 'GET',
                 accessToken: saved.access_token,
@@ -5096,9 +5157,11 @@ export default {
             }
           }
 
-          const readyOrders = (listRes?.response?.order_list || []).slice(0, 12);
+          const maxPackBudget = Math.max(0, Math.min(6, Math.floor((cronSubLeft - reserveForR2) / 3)));
+          const readyOrders = (listRes?.response?.order_list || []).slice(0, maxPackBudget);
           for (const o of readyOrders) {
-            if (!o?.order_sn) continue;
+            if (!o?.order_sn || cronSubLeft <= reserveForR2 + 2) break;
+            cronSubLeft -= 3; // token read + get_shipping_parameter + ship_order
             const res = await autoArrangeOrder(env, targetShopId, o.order_sn, autoCfg.defaultMethod, {
               skipTracking: true,
               pickupDatePref: autoCfg.pickupDatePref,
@@ -5119,16 +5182,24 @@ export default {
         }
 
         // 24/7 R2 Shipping Label Auto-Backfill (PROCESSED, last 14 days) & Auto-Delete (SHIPPED/CANCELLED)
-        // Uses batched Shopee API calls (well under Cloudflare Workers 50-subrequest limit!)
-        if (env.LABELS_R2 && saved.access_token) {
-          await runBatchR2BackfillForShop(env, targetShopId, saved.access_token, {
+        if (env.LABELS_R2 && saved.access_token && cronSubLeft >= 10) {
+          const backfillBudget = Math.min(34, cronSubLeft - 2);
+          const bf = await runBatchR2BackfillForShop(env, targetShopId, saved.access_token, {
             maxDownloads: 6,
             maxInspect: 20,
+            subrequestsLeft: backfillBudget,
           }).catch(() => null);
+          if (bf && typeof bf.subrequestsRemaining === 'number') {
+            const spent = Math.max(0, backfillBudget - bf.subrequestsRemaining);
+            cronSubLeft = Math.max(0, cronSubLeft - spent);
+          } else {
+            cronSubLeft = Math.max(0, cronSubLeft - backfillBudget);
+          }
         }
 
-        // 24/7 Marketing automation: rotating Auto-Boost & Recurring Flash Sales
-        if (saved.access_token) {
+        // Stagger Marketing automation so it never starves R2 shipping label backfill
+        if (saved.access_token && cronSubLeft >= 8 && (nowMinute % 5 === 0)) {
+          cronSubLeft -= 4;
           const boostOut = await runAutoBoostForShop(env, targetShopId, false).catch(() => null);
           if (boostOut?.boosted?.length) {
             cronEvents.push({
@@ -5139,6 +5210,9 @@ export default {
               data: { boosted: boostOut.boosted },
             });
           }
+        }
+        if (saved.access_token && cronSubLeft >= 10 && (nowMinute % 15 === 0)) {
+          cronSubLeft -= 6;
           const fsOut = await runRecurringFlashSalesForShop(env, targetShopId).catch(() => null);
           if (fsOut?.created > 0) {
             cronEvents.push({
@@ -5155,7 +5229,7 @@ export default {
       }
     }
 
-    if (cronEvents.length > 0 && (env.LABELS_R2 || env.SHOPEE_KV)) {
+    if (cronEvents.length > 0 && cronSubLeft >= 2 && (env.LABELS_R2 || env.SHOPEE_KV)) {
       await appendRecentEvents(env, cronEvents, 50).catch(() => null);
     }
   },

@@ -1109,6 +1109,50 @@ function getOrderLabelReadyState(ord) {
   return { state: 'ready', reason: 'Siap cetak (resi manual lokal)', source: 'local', docType: 'MANUAL' };
 }
 
+let lastR2BackfillTriggerAt = 0;
+let isR2BackfillTriggering = false;
+
+async function triggerR2BackfillIfNeeded(cfBase, shopIds) {
+  if (!cfBase || workerR2Bound !== true || isR2BackfillTriggering) return;
+  const now = Date.now();
+  if ((now - lastR2BackfillTriggerAt) < 45000) return;
+  const pendingShops = new Set();
+  for (const ord of (state.orders || [])) {
+    if (!isShopeeLabelOrder(ord) || ord.status !== 'in_process') continue;
+    const sn = String(ord.orderSn || '').trim();
+    if (!sn || r2ReadyLabelMap.has(sn) || shippingLabelFailedReasons.has(sn)) continue;
+    const sid = String(ord.shopId || (ord.storeName || '').match(/#(\d+)/)?.[1] || state.shopeeConfig?.shopId || state.authorizedStores?.[0]?.shop_id || '').trim();
+    if (sid && (!shopIds || shopIds.has(sid))) pendingShops.add(sid);
+  }
+  if (pendingShops.size === 0) return;
+
+  isR2BackfillTriggering = true;
+  lastR2BackfillTriggerAt = now;
+  try {
+    let totalSaved = 0;
+    for (const shopId of Array.from(pendingShops).slice(0, 2)) {
+      const resp = await fetch(`${cfBase}/api/r2/backfill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shopId })
+      }).catch(() => null);
+      if (!resp || !resp.ok) continue;
+      const data = await safeJson(resp);
+      for (const r of (data?.results || [])) {
+        totalSaved += Number(r?.saved || 0);
+        if (Array.isArray(r?.errors) && r.errors.length > 0 && !r.saved) {
+          console.warn('[R2 Backfill]', shopId, r.errors);
+        }
+      }
+    }
+    if (totalSaved > 0) {
+      refreshOrderLabelReadyStatuses(true).catch(() => null);
+    }
+  } finally {
+    isR2BackfillTriggering = false;
+  }
+}
+
 async function refreshOrderLabelReadyStatuses(force = false) {
   const cfBase = getEffectiveWorkerUrl();
   if (!cfBase || isR2StatusChecking) return;
@@ -1162,6 +1206,9 @@ async function refreshOrderLabelReadyStatuses(force = false) {
     if (nextSig !== prevSig) {
       renderAllFilterChipCounts();
       renderOrdersTable();
+    }
+    if (anyBound) {
+      triggerR2BackfillIfNeeded(cfBase, shopIds).catch(() => null);
     }
   } finally {
     isR2StatusChecking = false;
