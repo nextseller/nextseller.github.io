@@ -5650,7 +5650,7 @@ function matchesHomeDimension(ord, includeStatus = true) {
   if (homeFilters.payment !== 'All' && ord.paymentMethod !== homeFilters.payment) return false;
   if (includeStatus) {
     if (homeFilters.status === 'All') {
-      if (ord.status === 'cancel' || ord.status === 'voided') return false;
+      if (ord.status === 'cancel' || ord.status === 'voided' || ord.status === 'unpaid') return false;
     } else if (homeFilters.status !== 'all_including_cancel') {
       if (ord.status !== homeFilters.status) return false;
     }
@@ -5708,9 +5708,11 @@ function renderHomePage() {
   const currStatusBaseOrders = [];
 
   for (const ord of state.orders) {
-    const ts = getOrderTimestampMs(ord);
-    const inCurr = ts >= win.start && ts <= win.end;
-    const inPrev = ts >= win.prevStart && ts <= win.prevEnd;
+    const paidOrCreateTs = (ord.status !== 'unpaid' && ord.status !== 'cancel' && ord.status !== 'voided')
+      ? (getOrderBasisTimestampMs(ord, 'paid_time') || getOrderTimestampMs(ord))
+      : getOrderTimestampMs(ord);
+    const inCurr = paidOrCreateTs >= win.start && paidOrCreateTs <= win.end;
+    const inPrev = paidOrCreateTs >= win.prevStart && paidOrCreateTs <= win.prevEnd;
     if (inCurr && matchesHomeDimension(ord, false)) {
       currStatusBaseOrders.push(ord);
     }
