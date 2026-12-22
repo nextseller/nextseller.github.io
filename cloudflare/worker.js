@@ -254,6 +254,72 @@ async function appendRecentEvents(env, newEvents, limit = 50) {
   }
 }
 
+const TO_PICKUP_R2_KEY = '_meta/to_pickup_overrides.json';
+const TO_PICKUP_KV_KEY = 'to_pickup_overrides:v1';
+
+async function readToPickupOverrides(env) {
+  let raw = null;
+  if (env.LABELS_R2) {
+    raw = await r2ReadJson(env, TO_PICKUP_R2_KEY, null);
+  }
+  if (!raw && env.SHOPEE_KV) {
+    raw = safeJsonParse(await env.SHOPEE_KV.get(TO_PICKUP_KV_KEY).catch(() => null), null);
+  }
+  const map = {};
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (raw && typeof raw === 'object') {
+    const src = raw.items && typeof raw.items === 'object' ? raw.items : null;
+    if (src) {
+      for (const [sn, ts] of Object.entries(src)) {
+        const clean = String(sn || '').trim();
+        const t = Number(ts || nowSec);
+        if (clean && isValidR2OrderSn(clean) && (nowSec - t < 30 * 86400)) {
+          map[clean] = t;
+        }
+      }
+    } else if (Array.isArray(raw.orderSns)) {
+      for (const sn of raw.orderSns) {
+        const clean = String(sn || '').trim();
+        if (clean && isValidR2OrderSn(clean)) map[clean] = nowSec;
+      }
+    }
+  }
+  return {
+    items: map,
+    orderSns: Object.keys(map),
+    updatedAt: raw?.updatedAt || new Date().toISOString(),
+  };
+}
+
+async function writeToPickupOverrides(env, itemsMap) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cleanMap = {};
+  const entries = Object.entries(itemsMap || {})
+    .filter(([sn, ts]) => isValidR2OrderSn(String(sn || '').trim()) && (nowSec - Number(ts || nowSec) < 30 * 86400))
+    .slice(-1000);
+  for (const [sn, ts] of entries) {
+    cleanMap[String(sn).trim()] = Number(ts || nowSec);
+  }
+  const payload = {
+    items: cleanMap,
+    orderSns: Object.keys(cleanMap),
+    updatedAt: new Date().toISOString(),
+  };
+  if (env.LABELS_R2) {
+    const ok = await r2WriteJson(env, TO_PICKUP_R2_KEY, payload);
+    if (ok) return { ok: true, storage: 'r2', ...payload };
+  }
+  if (env.SHOPEE_KV) {
+    try {
+      await env.SHOPEE_KV.put(TO_PICKUP_KV_KEY, JSON.stringify(payload));
+      return { ok: true, storage: 'kv', ...payload };
+    } catch (kvErr) {
+      return { ok: false, error: kvErr?.message || 'kv_put_failed' };
+    }
+  }
+  return { ok: false, error: 'LABELS_R2 dan SHOPEE_KV belum terpasang di Worker.' };
+}
+
 const AI_AUTOREPLY_CONFIG_R2_KEY = '_meta/ai_autoreply_config.json';
 const AI_AUTOREPLY_STATE_R2_KEY = '_meta/ai_autoreply_state.json';
 const AI_AUTOREPLY_CONFIG_KV_KEY = 'ai_autoreply_config:v1';
@@ -2673,6 +2739,55 @@ export default {
       return jsonResponse({ events });
     }
 
+    // 4a. Cross-device To Pickup status overrides (stored in R2 _meta/, 0 KV writes, 0 Firestore quota)
+    if (url.pathname === '/api/orders/to-pickup') {
+      if (request.method === 'GET') {
+        const st = await readToPickupOverrides(env);
+        return jsonResponse({
+          ok: true,
+          storage: env.LABELS_R2 ? 'r2' : (env.SHOPEE_KV ? 'kv' : 'none'),
+          orderSns: st.orderSns,
+          updatedAt: st.updatedAt,
+        });
+      }
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const nowSec = Math.floor(Date.now() / 1000);
+        let nextMap = {};
+        if (Array.isArray(body.replace)) {
+          for (const rawSn of body.replace) {
+            const sn = String(rawSn || '').trim();
+            if (isValidR2OrderSn(sn)) nextMap[sn] = nowSec;
+          }
+        } else {
+          const current = await readToPickupOverrides(env);
+          nextMap = { ...current.items };
+          if (Array.isArray(body.add)) {
+            for (const rawSn of body.add) {
+              const sn = String(rawSn || '').trim();
+              if (isValidR2OrderSn(sn)) nextMap[sn] = nowSec;
+            }
+          }
+          if (Array.isArray(body.remove)) {
+            for (const rawSn of body.remove) {
+              const sn = String(rawSn || '').trim();
+              if (sn) delete nextMap[sn];
+            }
+          }
+        }
+        const saved = await writeToPickupOverrides(env, nextMap);
+        if (!saved.ok) {
+          return jsonResponse({ ok: false, error: saved.error || 'save_failed' }, 500);
+        }
+        return jsonResponse({
+          ok: true,
+          storage: saved.storage,
+          orderSns: saved.orderSns,
+          updatedAt: saved.updatedAt,
+        });
+      }
+    }
+
     // 4b. Fetch orders from connected Shopee shops in KV (supports fast incremental delta sync + KV cache)
     if (url.pathname === '/api/shopee/orders' && (request.method === 'GET' || request.method === 'POST')) {
       if (!env.SHOPEE_KV) {
@@ -3211,7 +3326,10 @@ export default {
         else await writeTask;
       }
 
-      const events = includeEvents ? await readRecentEvents(env) : [];
+      const [events, toPickupState] = await Promise.all([
+        includeEvents ? readRecentEvents(env) : Promise.resolve([]),
+        readToPickupOverrides(env).catch(() => ({ orderSns: [], updatedAt: '' })),
+      ]);
       return jsonResponse({
         ok: true,
         incremental: allShopsIncrementalForClient,
@@ -3221,6 +3339,8 @@ export default {
         default_shipping_method: autoCfg.defaultMethod,
         connected_shops: activeShops.length ? activeShops : shopIds,
         orders: fetchedOrders,
+        to_pickup_sns: Array.isArray(toPickupState?.orderSns) ? toPickupState.orderSns : [],
+        to_pickup_updated_at: toPickupState?.updatedAt || '',
         auto_pack_results: autoPackResults,
         events,
         errors,

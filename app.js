@@ -56,6 +56,41 @@ function getRecentLocalStatus(orderId) {
   return entry.status || '';
 }
 
+async function syncToPickupToWorker({ add = [], remove = [], replace = null } = {}) {
+  const cfBase = getEffectiveWorkerUrl();
+  if (!cfBase) return { ok: false, noWorker: true };
+  const cleanList = (arr) => Array.from(new Set(
+    (Array.isArray(arr) ? arr : [])
+      .map(s => String(s || '').trim())
+      .filter(s => /^[a-zA-Z0-9_-]{3,64}$/.test(s))
+  ));
+  const payload = Array.isArray(replace)
+    ? { replace: cleanList(replace) }
+    : { add: cleanList(add), remove: cleanList(remove) };
+  if (!Array.isArray(replace) && payload.add.length === 0 && payload.remove.length === 0) {
+    return { ok: true, noop: true };
+  }
+  try {
+    const resp = await fetch(`${cfBase}/api/orders/to-pickup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await safeJson(resp);
+    if (data && data.service && data.ok === undefined) {
+      window.__nsWorkerSupportsToPickup = false;
+      return { ok: false, needsRedeploy: true };
+    }
+    if (!resp.ok || !data?.ok || !Array.isArray(data.orderSns)) {
+      return { ok: false, error: data?.error || `http_${resp.status}` };
+    }
+    window.__nsWorkerSupportsToPickup = true;
+    return { ok: true, orderSns: data.orderSns, storage: data.storage || 'r2' };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || 'network_error') };
+  }
+}
+
 const SIDEBAR_STATUSES = [
   { key: 'new', label: 'New Orders' },
   { key: 'in_process', label: 'In-Process Orders' },
@@ -1780,12 +1815,8 @@ async function persistOrderToFirestore(order, updateMode = 'shipping') {
         });
         return;
       } catch (createErr) {
-        const msg = String(createErr?.message || createErr || '');
-        if (String(createErr?.code || '') === 'resource-exhausted' || /quota/i.test(msg)) {
-          reportFirestoreError(createErr, OperationType.WRITE, `orders/${safeId}`);
-          return;
-        }
-        cached = { exists: true, status: nextStatus, cancelPending: nextCancelPending };
+        reportFirestoreError(createErr, OperationType.WRITE, `orders/${safeId}`);
+        return;
       }
     }
 
@@ -2101,10 +2132,21 @@ async function migrateLocalToPickupToFirestore(user) {
   }
   isMigratingToPickup = true;
   try {
+    let workerSynced = false;
     if (toMigrate.length > 0) {
+      const sns = toMigrate.map(o => String(o.orderSn || '').trim()).filter(Boolean);
+      const wRes = await syncToPickupToWorker({ add: sns });
+      if (wRes.ok) {
+        workerSynced = true;
+        localStorage.setItem(`nextseller_tp_worker_mig_v1_${user.uid}`, '1');
+      }
       await persistOrdersStatusBatch(toMigrate, 8);
     }
-    if (!isFirestorePaused()) {
+    const allCachedOk = toMigrate.every(ord => {
+      const safeId = String(ord.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+      return firestoreDocsCache.get(safeId)?.status === 'to_pickup';
+    });
+    if (!isFirestorePaused() && (workerSynced || allCachedOk || toMigrate.length === 0)) {
       localStorage.setItem(migratedKey, '1');
     }
   } finally {
@@ -2179,8 +2221,8 @@ async function loadOrderMetaFromFirestore(user, force = false) {
           if (data.printedAt) prev.printedAt = data.printedAt;
           changed = true;
         }
-        // Merge cross-device manual To Pickup <-> In-Process status overrides for live Shopee orders
-        if (String(d.id).startsWith('shopee_')) {
+        // Merge cross-device manual To Pickup <-> In-Process status overrides from Firestore only when Worker R2 sync is unavailable
+        if (String(d.id).startsWith('shopee_') && window.__nsWorkerSupportsToPickup !== true) {
           const recentLocal = getRecentLocalStatus(d.id);
           const sn = String(prev.orderSn || '').trim();
           const hasLocalToPickup = sn && localToPickupSet.has(sn);
@@ -3063,6 +3105,8 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
     let updatedCount = 0;
     let failedErrors = [];
     const statusBatchToPersist = [];
+    const tpAdd = [];
+    const tpRemove = [];
 
     for (const ord of targets) {
       if (action === 'pack') {
@@ -3119,10 +3163,12 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
           ord.status = 'to_pickup';
           setToPickupOverride(ord.orderSn || ord.id, true);
           markLocalStatusTransition(ord.id, 'to_pickup');
+          if (ord.orderSn) tpAdd.push(ord.orderSn);
         } else {
           ord.status = 'shipped';
           setToPickupOverride(ord.orderSn || ord.id, false);
           markLocalStatusTransition(ord.id, 'shipped');
+          if (ord.orderSn) tpRemove.push(ord.orderSn);
           queueShippingLabelSync(ord, { forcePurge: true });
         }
         if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
@@ -3133,6 +3179,7 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
         continue;
       } else if (action === 'return-in-process') {
         moveOrderBackToInProcess(ord);
+        if (ord.orderSn) tpRemove.push(ord.orderSn);
         queueShippingLabelSync(ord);
         updatedCount++;
         statusBatchToPersist.push(ord);
@@ -3140,6 +3187,7 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
       } else if (action === 'complete') {
         setToPickupOverride(ord.orderSn || ord.id, false);
         markLocalStatusTransition(ord.id, 'completed');
+        if (ord.orderSn) tpRemove.push(ord.orderSn);
         ord.status = 'completed';
         updatedCount++;
         statusBatchToPersist.push(ord);
@@ -3218,6 +3266,7 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
       } else if (action === 'restore') {
         setToPickupOverride(ord.orderSn || ord.id, false);
         markLocalStatusTransition(ord.id, 'in_process');
+        if (ord.orderSn) tpRemove.push(ord.orderSn);
         ord.status = 'in_process';
         queueShippingLabelSync(ord);
         updatedCount++;
@@ -3230,8 +3279,11 @@ async function handlePrimaryToolbarAction(action, overrideTargets = null, trigge
       await persistOrderToFirestore(ord, 'shipping');
     }
 
+    if (tpAdd.length > 0 || tpRemove.length > 0) {
+      await syncToPickupToWorker({ add: tpAdd, remove: tpRemove });
+    }
     if (statusBatchToPersist.length > 0) {
-      await persistOrdersStatusBatch(statusBatchToPersist, 8);
+      persistOrdersStatusBatch(statusBatchToPersist, 8).catch(() => null);
     }
 
     saveLocalState();
@@ -3259,15 +3311,19 @@ async function handleSingleRowAction(act, id) {
   beginGlobalLoad();
   try {
     let useStatusSync = false;
+    const tpAdd = [];
+    const tpRemove = [];
     if (act === 'ship') {
       if (ord.status === 'in_process') {
         ord.status = 'to_pickup';
         setToPickupOverride(ord.orderSn || ord.id, true);
         markLocalStatusTransition(ord.id, 'to_pickup');
+        if (ord.orderSn) tpAdd.push(ord.orderSn);
       } else {
         ord.status = 'shipped';
         setToPickupOverride(ord.orderSn || ord.id, false);
         markLocalStatusTransition(ord.id, 'shipped');
+        if (ord.orderSn) tpRemove.push(ord.orderSn);
         queueShippingLabelSync(ord, { forcePurge: true });
       }
       if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
@@ -3276,6 +3332,7 @@ async function handleSingleRowAction(act, id) {
       useStatusSync = true;
     } else if (act === 'return-in-process') {
       moveOrderBackToInProcess(ord);
+      if (ord.orderSn) tpRemove.push(ord.orderSn);
       queueShippingLabelSync(ord);
       useStatusSync = true;
     } else if (act === 'toggle-method') {
@@ -3285,8 +3342,12 @@ async function handleSingleRowAction(act, id) {
     } else if (act === 'void') {
       setToPickupOverride(ord.orderSn || ord.id, false);
       markLocalStatusTransition(ord.id, 'voided');
+      if (ord.orderSn) tpRemove.push(ord.orderSn);
       ord.status = 'voided';
       useStatusSync = true;
+    }
+    if (tpAdd.length > 0 || tpRemove.length > 0) {
+      await syncToPickupToWorker({ add: tpAdd, remove: tpRemove });
     }
     await persistOrderToFirestore(ord, useStatusSync ? 'status' : 'shipping');
     saveLocalState();
@@ -4564,6 +4625,7 @@ function openOrderDetailModal(id) {
     });
     footEl.querySelector('#detailReturnInProcBtn')?.addEventListener('click', async () => {
       moveOrderBackToInProcess(ord);
+      if (ord.orderSn) await syncToPickupToWorker({ remove: [ord.orderSn] });
       await persistOrderToFirestore(ord, 'status');
       saveLocalState();
       renderAll();
@@ -5090,14 +5152,50 @@ async function syncFromCloudflareWorker(silent = false) {
     let updatedCount = 0;
     const toPersist = [];
     const transitionedToPurge = [];
-    const toPickupSet = getToPickupOverrideSet(uid);
+    const hasWorkerToPickup = Array.isArray(data.to_pickup_sns);
+    const remoteToPickupSet = new Set(hasWorkerToPickup ? data.to_pickup_sns.map(s => String(s || '').trim()).filter(Boolean) : []);
+    const localToPickupSet = getToPickupOverrideSet(uid);
+    const workerMigKey = `nextseller_tp_worker_mig_v1_${uid}`;
+    if (hasWorkerToPickup) {
+      window.__nsWorkerSupportsToPickup = true;
+      if (localStorage.getItem(workerMigKey) !== '1') {
+        const missingLocalSns = [];
+        for (const sn of localToPickupSet) {
+          if (sn && !remoteToPickupSet.has(sn)) missingLocalSns.push(sn);
+        }
+        for (const ord of state.orders) {
+          if (String(ord?.id || '').startsWith('shopee_') && ord.status === 'to_pickup' && ord.orderSn && !remoteToPickupSet.has(ord.orderSn) && !missingLocalSns.includes(ord.orderSn)) {
+            missingLocalSns.push(ord.orderSn);
+          }
+        }
+        if (missingLocalSns.length > 0) {
+          for (const sn of missingLocalSns) remoteToPickupSet.add(sn);
+          syncToPickupToWorker({ add: missingLocalSns }).then((wRes) => {
+            if (wRes.ok) localStorage.setItem(workerMigKey, '1');
+          }).catch(() => null);
+        } else {
+          localStorage.setItem(workerMigKey, '1');
+        }
+      }
+    }
+    const toPickupSet = hasWorkerToPickup ? remoteToPickupSet : localToPickupSet;
     for (const mapped of mappedList) {
       const idx = state.orders.findIndex(o => o.orderSn === mapped.orderSn || o.id === mapped.id);
       let target = mapped;
       let changed = false;
-      const isMarkedToPickup = toPickupSet.has(mapped.orderSn) || (idx >= 0 && state.orders[idx].status === 'to_pickup');
+      const recentLocal = getRecentLocalStatus(mapped.id);
+      const isMarkedToPickup = recentLocal === 'to_pickup'
+        || (recentLocal !== 'in_process' && (hasWorkerToPickup
+          ? remoteToPickupSet.has(mapped.orderSn)
+          : (localToPickupSet.has(mapped.orderSn) || (idx >= 0 && state.orders[idx].status === 'to_pickup'))));
       const preserveToPickup = isMarkedToPickup && mapped.status === 'in_process';
-      if (isMarkedToPickup && mapped.status !== 'in_process' && mapped.status !== 'to_pickup') {
+      if (preserveToPickup) {
+        setToPickupOverride(mapped.orderSn, true, uid);
+      } else if (mapped.status !== 'in_process' && mapped.status !== 'to_pickup') {
+        if (toPickupSet.has(mapped.orderSn) || localToPickupSet.has(mapped.orderSn)) {
+          setToPickupOverride(mapped.orderSn, false, uid);
+        }
+      } else if (hasWorkerToPickup && !remoteToPickupSet.has(mapped.orderSn) && recentLocal !== 'to_pickup') {
         setToPickupOverride(mapped.orderSn, false, uid);
       }
       if (idx >= 0) {
@@ -5158,7 +5256,7 @@ async function syncFromCloudflareWorker(silent = false) {
           mapped.receiptPrinted = Boolean(mapped.receiptPrinted || cfFlags.receiptPrinted);
           if (cachedMeta.printedAt) mapped.printedAt = cachedMeta.printedAt;
         }
-        if (cachedMeta?.status === 'to_pickup' && mapped.status === 'in_process') {
+        if (preserveToPickup || (cachedMeta?.status === 'to_pickup' && mapped.status === 'in_process' && !hasWorkerToPickup)) {
           mapped.status = 'to_pickup';
           setToPickupOverride(mapped.orderSn, true, uid);
         }
@@ -5174,6 +5272,24 @@ async function syncFromCloudflareWorker(silent = false) {
         });
         if (!firestoreDocsCache.has(docSafeId)) {
           toPersist.push(target);
+        }
+      }
+    }
+    // Reconcile To Pickup <-> In-Process across ALL local orders even during incremental delta syncs
+    if (hasWorkerToPickup && uid) {
+      for (const ord of state.orders) {
+        if (!String(ord?.id || '').startsWith('shopee_')) continue;
+        const sn = String(ord.orderSn || '').trim();
+        if (!sn) continue;
+        const recentLocal = getRecentLocalStatus(ord.id);
+        if (remoteToPickupSet.has(sn) && ord.status === 'in_process' && recentLocal !== 'in_process') {
+          ord.status = 'to_pickup';
+          setToPickupOverride(sn, true, uid);
+          updatedCount++;
+        } else if (!remoteToPickupSet.has(sn) && ord.status === 'to_pickup' && recentLocal !== 'to_pickup') {
+          ord.status = 'in_process';
+          setToPickupOverride(sn, false, uid);
+          updatedCount++;
         }
       }
     }
@@ -7601,9 +7717,11 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
 
     await withButtonLoading(document.getElementById('bulkActionsDropdownBtn'), 'Memproses...', async () => {
       const statusBatch = [];
+      const tpRemove = [];
       for (const ord of targets) {
         if (act === 'return-in-process') {
           moveOrderBackToInProcess(ord);
+          if (ord.orderSn) tpRemove.push(ord.orderSn);
           queueShippingLabelSync(ord);
           statusBatch.push(ord);
           continue;
@@ -7613,6 +7731,7 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
           ord.status = 'shipped';
           setToPickupOverride(ord.orderSn || ord.id, false);
           markLocalStatusTransition(ord.id, 'shipped');
+          if (ord.orderSn) tpRemove.push(ord.orderSn);
           queueShippingLabelSync(ord, { forcePurge: true });
           if (!ord.trackingNumber && !String(ord.id || '').startsWith('shopee_')) {
             ord.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
@@ -7625,14 +7744,18 @@ document.querySelectorAll('[data-bulk-action]').forEach(btn => {
         else if (act === 'void-order') {
           setToPickupOverride(ord.orderSn || ord.id, false);
           markLocalStatusTransition(ord.id, 'voided');
+          if (ord.orderSn) tpRemove.push(ord.orderSn);
           ord.status = 'voided';
           statusBatch.push(ord);
           continue;
         }
         await persistOrderToFirestore(ord);
       }
+      if (tpRemove.length > 0) {
+        await syncToPickupToWorker({ remove: tpRemove });
+      }
       if (statusBatch.length > 0) {
-        await persistOrdersStatusBatch(statusBatch, 8);
+        persistOrdersStatusBatch(statusBatch, 8).catch(() => null);
       }
       saveLocalState();
       selectedOrderIds.clear();
@@ -7647,14 +7770,19 @@ onId('repackBtn', 'click', async () => {
   const targets = getTargetOrdersForBulk();
   if (!targets.length) return showToast('Pilih pesanan untuk di-Repack.');
   await withButtonLoading('repackBtn', 'Memproses...', async () => {
+    const tpRemove = [];
     for (const o of targets) {
       moveOrderBackToInProcess(o);
+      if (o.orderSn) tpRemove.push(o.orderSn);
       queueShippingLabelSync(o);
       if (!String(o.id || '').startsWith('shopee_') && !o.trackingNumber) {
         o.trackingNumber = `SPXID${Math.floor(10000000000 + Math.random() * 89999999999)}`;
       }
     }
-    await persistOrdersStatusBatch(targets, 8);
+    if (tpRemove.length > 0) {
+      await syncToPickupToWorker({ remove: tpRemove });
+    }
+    persistOrdersStatusBatch(targets, 8).catch(() => null);
     saveLocalState();
     renderAll();
     showToast(`${targets.length} pesanan dipindahkan ke In-Process Orders.`);
@@ -7689,6 +7817,7 @@ onId('executeScanShipBtn', 'click', async () => {
     setToPickupOverride(match.orderSn || match.id, false);
     markLocalStatusTransition(match.id, 'shipped');
     match.status = 'shipped';
+    if (match.orderSn) await syncToPickupToWorker({ remove: [match.orderSn] });
     queueShippingLabelSync(match, { forcePurge: true });
     await persistOrderToFirestore(match, 'status');
     saveLocalState();
