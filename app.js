@@ -2862,7 +2862,7 @@ function renderOrdersTable() {
             </button>
             <span style="color:var(--text-secondary);">Buyer-designated Logistics: <strong>${escHtml(ord.courier)}</strong></span>
             ${ord.marked ? '<span style="color:#D97706;font-weight:600;">★ Marked</span>' : ''}
-            ${ord.note ? `<span style="color:var(--erp-purple);">Note: ${escHtml(ord.note)}</span>` : ''}
+            ${ord.note ? `<span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-weight:600;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(ord.note)}">Catatan: ${escHtml(ord.note)}</span>` : ''}
           </div>
           <div style="font-weight:600;color:var(--text-main);display:inline-flex;align-items:center;gap:6px;">${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}<span>${escHtml(ord.storeName)}</span></div>
         </div>
@@ -4575,7 +4575,8 @@ function openOrderDetailModal(id) {
       <div><strong>Alamat Pengiriman:</strong> ${escHtml(ord.address || '-')}</div>
       <div><strong>Kurir &amp; Metode:</strong> ${escHtml(ord.courier)} · ${escHtml(ord.shippingMethod || 'Belum Diatur')} · Resi: <span class="font-mono">${escHtml(ord.trackingNumber || '-')}</span></div>
       <div><strong>Status Cetak:</strong> ${renderPrintIcons(ord)}</div>
-      <div><strong>Catatan:</strong> ${escHtml(ord.note || '-')}</div>
+      <div><strong>Catatan Pembeli / Pesanan:</strong> ${ord.buyerNote ? `<span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:2px 6px;font-weight:600;">${escHtml(ord.buyerNote)}</span>` : escHtml(ord.note || '-')}</div>
+      ${ord.buyerNote && ord.sellerNote && ord.sellerNote !== ord.buyerNote ? `<div><strong>Catatan Toko:</strong> ${escHtml(ord.sellerNote)}</div>` : ''}
       <div style="border-top:1px solid var(--border);padding-top:10px;">
         <strong>Daftar Produk (${enrichedItems.length} Item):</strong>
         <div style="display:grid;gap:8px;margin-top:8px;">
@@ -5107,7 +5108,11 @@ async function syncFromCloudflareWorker(silent = false) {
         printedTs: 0,
         marked: false,
         preOrder: false,
-        note: cleanText(ord.note || retNote || ''),
+        buyerNote: cleanText(ord.message_to_seller || ''),
+        sellerNote: cleanText(ord.note || ''),
+        note: [cleanText(ord.message_to_seller || ''), cleanText(ord.note || ''), retNote]
+          .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+          .join(' · '),
         riskBuyer: 'low',
         priorityDelivery: false,
         createdAt: fmtShopeeTs(ord.create_time),
@@ -5223,7 +5228,9 @@ async function syncFromCloudflareWorker(silent = false) {
           Boolean(prev.cancelPending) !== Boolean(target.cancelPending) ||
           (prev.trackingNumber || '') !== (target.trackingNumber || '') ||
           (prev.shippingMethod || '') !== (target.shippingMethod || '') ||
-          (prev.note || '') !== (target.note || '')
+          (prev.note || '') !== (target.note || '') ||
+          (prev.buyerNote || '') !== (target.buyerNote || '') ||
+          (prev.sellerNote || '') !== (target.sellerNote || '')
         );
         const timeChanged = (
           (prev.createdAt || '') !== (target.createdAt || '') ||
@@ -5998,6 +6005,8 @@ function renderMobileOrderCards(filteredList = null) {
           <span>${escHtml(ord.paidAt && ord.paidAt !== 'Unpaid' ? ord.paidAt : ord.createdAt)}${ord.trackingNumber ? ` · Resi: <span class="font-mono">${escHtml(ord.trackingNumber)}</span>` : ''}</span>
           ${renderMobileLabelStatusBadge(ord)}
         </div>
+
+        ${ord.note ? `<div style="margin:6px 0 2px;padding:5px 8px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:6px;font-size:11.5px;line-height:1.35;"><strong>Catatan:</strong> ${escHtml(ord.note)}</div>` : ''}
 
         <div class="mobile-card-foot">
           <span class="mobile-card-courier" title="${escHtml(ord.courier)}">${escHtml(ord.courier)}</span>

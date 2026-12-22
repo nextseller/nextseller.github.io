@@ -2961,11 +2961,13 @@ export default {
               if (sn) {
                 liveActiveQueueSet.add(sn);
                 if (activeSt === 'IN_CANCEL') liveInCancelSet.add(sn);
-                const cachedSt = String(cachedBySn.get(sn)?.order_status || '').toUpperCase();
+                const cachedOrd = cachedBySn.get(sn);
+                const cachedSt = String(cachedOrd?.order_status || '').toUpperCase();
                 const shouldFetchDetail = (
                   activeSt === 'IN_CANCEL' ||
                   forceFull ||
-                  !cachedBySn.has(sn) ||
+                  !cachedOrd ||
+                  cachedOrd.message_to_seller === undefined ||
                   !useDeltaMode ||
                   cachedSt !== activeSt
                 );
@@ -3159,7 +3161,7 @@ export default {
                   shopId,
                   query: {
                     order_sn_list: batchSns.join(','),
-                    response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,note,cancel_by,cancel_reason,buyer_cancel_reason,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
+                    response_optional_fields: 'buyer_user_id,buyer_username,recipient_address,estimated_shipping_fee,actual_shipping_fee,message_to_seller,note,cancel_by,cancel_reason,buyer_cancel_reason,item_list,pay_time,payment_method,shipping_carrier,total_amount,package_list',
                   },
                 }).catch((e) => ({ error: 'detail_fetch_error', message: e?.message || 'Detail fetch failed' }))
               )
@@ -3281,6 +3283,8 @@ export default {
             tracking_number: trackingMap.get(ord.order_sn) || ord.tracking_number || '',
             ...(retMeta ? retMeta : {}),
             ...ord,
+            message_to_seller: String(ord.message_to_seller || '').trim(),
+            note: String(ord.note || '').trim(),
             order_status: orderStatus,
             in_cancel: orderStatus === 'IN_CANCEL',
           };
