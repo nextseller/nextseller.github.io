@@ -5708,11 +5708,9 @@ function renderHomePage() {
   const currStatusBaseOrders = [];
 
   for (const ord of state.orders) {
-    const paidOrCreateTs = (ord.status !== 'unpaid' && ord.status !== 'cancel' && ord.status !== 'voided')
-      ? (getOrderBasisTimestampMs(ord, 'paid_time') || getOrderTimestampMs(ord))
-      : getOrderTimestampMs(ord);
-    const inCurr = paidOrCreateTs >= win.start && paidOrCreateTs <= win.end;
-    const inPrev = paidOrCreateTs >= win.prevStart && paidOrCreateTs <= win.prevEnd;
+    const ts = getOrderTimestampMs(ord);
+    const inCurr = ts >= win.start && ts <= win.end;
+    const inPrev = ts >= win.prevStart && ts <= win.prevEnd;
     if (inCurr && matchesHomeDimension(ord, false)) {
       currStatusBaseOrders.push(ord);
     }

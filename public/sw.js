@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nextseller-pwa-v8';
+const CACHE_NAME = 'nextseller-pwa-v9';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg',
