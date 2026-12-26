@@ -2831,11 +2831,15 @@ export default {
       let usedWorkerCache = false;
       const kvWritePromises = [];
 
-      for (const shopId of shopIds) {
-        if (subrequestBudget <= 4) {
-          allShopsIncrementalForClient = false;
-          break;
-        }
+      for (let shopIdx = 0; shopIdx < shopIds.length; shopIdx++) {
+        const shopId = shopIds[shopIdx];
+        const remainingShops = shopIds.length - shopIdx;
+        const allocatedForShop = remainingShops > 1
+          ? Math.max(8, Math.floor(subrequestBudget / remainingShops))
+          : subrequestBudget;
+        const savedBudgetAfterShop = Math.max(0, subrequestBudget - allocatedForShop);
+        subrequestBudget = allocatedForShop;
+        try {
         const cacheKey = getOrdersCacheKey(env, shopId);
         const [rawTok, rawCache] = await Promise.all([
           env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null),
@@ -2851,6 +2855,14 @@ export default {
         const cachedBySn = new Map();
         for (const co of cachedOrders) {
           if (co?.order_sn) cachedBySn.set(co.order_sn, co);
+        }
+        if (subrequestBudget <= 4) {
+          allShopsIncrementalForClient = false;
+          if (cachedOrders.length > 0) {
+            usedWorkerCache = true;
+            for (const co of cachedOrders) fetchedOrders.push(co);
+          }
+          continue;
         }
 
         if (!tok.shop_name && subrequestBudget > 6) {
@@ -3321,6 +3333,9 @@ export default {
         } else {
           if (canCacheDelta) usedWorkerCache = true;
           for (const mOrd of mergedShopOrders) fetchedOrders.push(mOrd);
+        }
+        } finally {
+          subrequestBudget = savedBudgetAfterShop + Math.max(0, subrequestBudget);
         }
       }
 

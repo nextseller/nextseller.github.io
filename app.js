@@ -4930,78 +4930,195 @@ async function syncFromCloudflareWorker(silent = false) {
         .catch(() => null);
     }
 
-    const knownTrackedSns = (state.orders || [])
-      .filter(o => o.trackingNumber && o.orderSn)
-      .slice(0, 1000)
-      .map(o => o.orderSn);
+    const knownTrackedByShop = {};
+    for (const o of (state.orders || [])) {
+      if (o.trackingNumber && o.orderSn) {
+        const sid = String(o.shopId || targetShopId || '').trim();
+        if (!sid) continue;
+        if (!knownTrackedByShop[sid]) knownTrackedByShop[sid] = [];
+        if (knownTrackedByShop[sid].length < 1000) knownTrackedByShop[sid].push(o.orderSn);
+      }
+    }
+
+    const shopTargets = Array.from(new Set(
+      (state.authorizedStores || [])
+        .filter(s => {
+          const m = String(s?.marketplace || 'Shopee').toLowerCase();
+          return !m || m === 'shopee';
+        })
+        .map(s => String(s?.shop_id || '').trim())
+        .filter(Boolean)
+    ));
+    if (!shopTargets.length && targetShopId) {
+      shopTargets.push(String(targetShopId).trim());
+    }
 
     const reconcileKey = `nextseller_reconcile_v5_${uid}`;
     const needsReconcile = !localStorage.getItem(reconcileKey);
     const isInitialEmpty = state.orders.length === 0;
-    const savedLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
-    const forceFullSync = !silent || isInitialEmpty || needsReconcile || savedLastSyncSec <= 0;
-    const effectiveSince = forceFullSync ? 0 : savedLastSyncSec;
+    const globalLastSyncSec = isInitialEmpty ? 0 : (Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}`) || 0) || 0);
 
     const activeByShop = {};
+    const verifyByShop = {};
     for (const o of (state.orders || [])) {
-      if (
-        String(o.id || '').startsWith('shopee_') &&
-        ['new', 'in_process', 'to_pickup'].includes(o.status) &&
-        o.orderSn
-      ) {
-        const sid = String(o.shopId || targetShopId || '').trim();
-        if (!sid) continue;
+      if (!String(o.id || '').startsWith('shopee_') || !o.orderSn) continue;
+      const sid = String(o.shopId || targetShopId || '').trim();
+      if (!sid) continue;
+      if (['new', 'in_process', 'to_pickup'].includes(o.status)) {
         if (!activeByShop[sid]) activeByShop[sid] = [];
         if (activeByShop[sid].length < 350) activeByShop[sid].push(o.orderSn);
       }
-    }
-
-    const verifyByShop = {};
-    if (forceFullSync) {
-      const activeToVerify = (state.orders || []).filter(o =>
-        String(o.id || '').startsWith('shopee_') &&
-        o.orderSn &&
-        (
-          ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'retur'].includes(o.status) ||
-          (o.status === 'cancel' && (o.cancelPending || Number(o.createdTs || 0) >= (Date.now() - 15 * 86400 * 1000)))
-        )
-      );
-      for (const o of activeToVerify) {
-        const sid = String(o.shopId || targetShopId || '').trim();
-        if (!sid) continue;
+      if (
+        ['new', 'in_process', 'to_pickup', 'shipped', 'platform_processing', 'retur'].includes(o.status) ||
+        (o.status === 'cancel' && (o.cancelPending || Number(o.createdTs || 0) >= (Date.now() - 15 * 86400 * 1000)))
+      ) {
         if (!verifyByShop[sid]) verifyByShop[sid] = [];
         if (verifyByShop[sid].length < 150) verifyByShop[sid].push(o.orderSn);
       }
     }
 
-    const resp = await fetch(`${cfBase}/api/shopee/orders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        shop_id: ownedShops.length ? ownedShops.join(',') : targetShopId,
-        auto_pack: Boolean(state.automation?.autoArrangeEnabled),
-        days: forceFullSync ? 60 : 15,
-        full: forceFullSync,
-        include_events: !silent,
-        since: effectiveSince,
-        skip_tracking: knownTrackedSns,
-        ...(Object.keys(activeByShop).length ? { active_sns: activeByShop } : {}),
-        ...(forceFullSync && Object.keys(verifyByShop).length ? { verify_sns: verifyByShop } : {})
-      })
-    });
-    let data = await safeJson(resp);
+    const shopSyncMap = new Map();
+    const mergedConnectedShops = new Set();
+    const mergedOrders = [];
+    const mergedEvents = [];
+    const mergedErrors = [];
+    const mergedAutoPackResults = [];
+    const mergedToPickupSns = new Set();
+    let anyWorkerToPickup = false;
+    let mergedToPickupUpdatedAt = '';
     let workerNeedsRedeploy = false;
+    let allIncremental = shopTargets.length > 0;
+    let anyCachedFromWorker = false;
+    let maxLastSyncSec = 0;
 
-    if (!Array.isArray(data.orders) && (data.service === 'NextSeller Shopee Worker' || data.service === 'SellerHub Shopee Worker')) {
-      workerNeedsRedeploy = true;
-      const evResp = await fetch(`${cfBase}/api/shopee/events`);
-      const evJson = await safeJson(evResp);
-      data = { ok: true, connected_shops: [], orders: [], events: evJson.events || [], errors: [] };
-    } else if (!resp.ok || data.error) {
-      throw new Error(data.error || `HTTP ${resp.status}`);
+    // Fetch each connected Shopee store separately so every store gets its own full Cloudflare Worker subrequest budget
+    for (let i = 0; i < shopTargets.length; i += 3) {
+      const batch = shopTargets.slice(i, i + 3);
+      const batchResults = await Promise.all(batch.map(async (sid, bIdx) => {
+        const isFirstCall = i === 0 && bIdx === 0;
+        const hasLocalForShop = (state.orders || []).some(
+          o => String(o.id || '').startsWith('shopee_') && String(o.shopId || '').trim() === sid
+        );
+        const rawShopLastSync = Number(localStorage.getItem(`nextseller_last_sync_sec_${uid}_${sid}`) || 0) || 0;
+        const shopLastSyncSec = hasLocalForShop ? (rawShopLastSync || globalLastSyncSec) : 0;
+        const shopForceFull = !silent || isInitialEmpty || !hasLocalForShop || needsReconcile || shopLastSyncSec <= 0;
+        const shopEffectiveSince = shopForceFull ? 0 : shopLastSyncSec;
+        const shopActive = activeByShop[sid] ? { [sid]: activeByShop[sid] } : {};
+        const shopVerify = (shopForceFull && verifyByShop[sid]) ? { [sid]: verifyByShop[sid] } : {};
+        try {
+          const resp = await fetch(`${cfBase}/api/shopee/orders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              shop_id: sid,
+              auto_pack: Boolean(state.automation?.autoArrangeEnabled),
+              days: shopForceFull ? 60 : 15,
+              full: shopForceFull,
+              include_events: !silent && isFirstCall,
+              since: shopEffectiveSince,
+              skip_tracking: knownTrackedByShop[sid] || [],
+              ...(Object.keys(shopActive).length ? { active_sns: shopActive } : {}),
+              ...(Object.keys(shopVerify).length ? { verify_sns: shopVerify } : {})
+            })
+          });
+          const sData = await safeJson(resp);
+          if (!Array.isArray(sData.orders) && (sData.service === 'NextSeller Shopee Worker' || sData.service === 'SellerHub Shopee Worker')) {
+            return { sid, shopForceFull, needsRedeploy: true, ok: true, sData: { ok: true, connected_shops: [], orders: [], events: [], errors: [] } };
+          }
+          if (!resp.ok || sData.error) {
+            return {
+              sid,
+              shopForceFull,
+              ok: false,
+              sData: { ok: false, connected_shops: [sid], orders: [], events: [], errors: [{ shop_id: sid, step: 'http_error', error: sData.error || `HTTP ${resp.status}`, message: sData.message || sData.error || `HTTP ${resp.status}` }] }
+            };
+          }
+          return { sid, shopForceFull, ok: true, sData };
+        } catch (err) {
+          return {
+            sid,
+            shopForceFull,
+            ok: false,
+            sData: { ok: false, connected_shops: [sid], orders: [], events: [], errors: [{ shop_id: sid, step: 'client_fetch', error: err?.message || 'fetch_failed', message: err?.message || 'Gagal menghubungi Worker' }] }
+          };
+        }
+      }));
+
+      for (const r of batchResults) {
+        const sData = r.sData || {};
+        if (r.needsRedeploy) workerNeedsRedeploy = true;
+        const sErrs = Array.isArray(sData.errors) ? sData.errors : [];
+        const sHasFatalErr = !r.ok || sErrs.some(e => e.step !== 'auto_pack');
+        const sOrders = Array.isArray(sData.orders) ? sData.orders : [];
+        const sSns = new Set();
+        for (const so of sOrders) {
+          const sn = cleanText(so.order_sn);
+          if (sn) sSns.add(sn);
+          mergedOrders.push(so);
+        }
+        for (const csid of (Array.isArray(sData.connected_shops) ? sData.connected_shops : [])) {
+          if (csid) mergedConnectedShops.add(String(csid));
+        }
+        if (r.ok && !sHasFatalErr) mergedConnectedShops.add(r.sid);
+        if (Array.isArray(sData.events)) {
+          for (const ev of sData.events) mergedEvents.push(ev);
+        }
+        if (Array.isArray(sData.auto_pack_results)) {
+          for (const pr of sData.auto_pack_results) mergedAutoPackResults.push(pr);
+        }
+        for (const e of sErrs) {
+          mergedErrors.push({ shop_id: r.sid, ...e });
+        }
+        if (Array.isArray(sData.to_pickup_sns)) {
+          anyWorkerToPickup = true;
+          for (const sn of sData.to_pickup_sns) {
+            const cleanSn = String(sn || '').trim();
+            if (cleanSn) mergedToPickupSns.add(cleanSn);
+          }
+          if (sData.to_pickup_updated_at && String(sData.to_pickup_updated_at) > mergedToPickupUpdatedAt) {
+            mergedToPickupUpdatedAt = String(sData.to_pickup_updated_at);
+          }
+        }
+        if (!sData.incremental) allIncremental = false;
+        if (sData.cached_from_worker) anyCachedFromWorker = true;
+        const sLastSync = Number(sData.last_sync_sec || 0) || 0;
+        if (sLastSync > maxLastSyncSec) maxLastSyncSec = sLastSync;
+        shopSyncMap.set(r.sid, {
+          ok: r.ok,
+          fullSync: r.shopForceFull,
+          incremental: Boolean(sData.incremental),
+          hasFatalErr: sHasFatalErr,
+          ordersCount: sOrders.length,
+          lastSyncSec: sLastSync,
+          orderSns: sSns
+        });
+      }
+    }
+
+    let data = {
+      ok: true,
+      incremental: allIncremental,
+      cached_from_worker: anyCachedFromWorker,
+      last_sync_sec: maxLastSyncSec,
+      connected_shops: Array.from(mergedConnectedShops),
+      orders: mergedOrders,
+      events: mergedEvents,
+      auto_pack_results: mergedAutoPackResults,
+      errors: mergedErrors,
+      ...(anyWorkerToPickup ? { to_pickup_sns: Array.from(mergedToPickupSns), to_pickup_updated_at: mergedToPickupUpdatedAt } : {})
+    };
+
+    if (workerNeedsRedeploy && !mergedEvents.length) {
+      const evResp = await fetch(`${cfBase}/api/shopee/events`).catch(() => null);
+      const evJson = evResp ? await safeJson(evResp) : {};
+      data.events = evJson.events || [];
     }
 
     const hasFatalSyncErr = Array.isArray(data.errors) && data.errors.some(e => e.step !== 'auto_pack');
+    const allShopsSucceeded = shopTargets.length > 0 && shopTargets.every(sid => {
+      const st = shopSyncMap.get(sid);
+      return st && st.ok && !st.hasFatalErr;
+    });
 
     const connectedShops = Array.isArray(data.connected_shops) ? data.connected_shops : [];
     if (connectedShops.length && !state.shopeeConfig.shopId) {
@@ -5300,13 +5417,10 @@ async function syncFromCloudflareWorker(silent = false) {
         }
       }
     }
-    // Reconcile local shopee_* orders strictly with Worker's canonical list on full sync
-    // so laptop & mobile always show identical counts with zero extra Firestore reads/writes.
+    // Reconcile local shopee_* orders per shop strictly with Worker's canonical list on full sync
+    // so laptop & mobile always show identical counts without dropping orders from a shop that failed/errored.
     let prunedCount = 0;
-    if (forceFullSync && !data.incremental && !hasFatalSyncErr && !workerNeedsRedeploy && mappedList.length > 0) {
-      const canonicalSns = new Set(mappedList.map(m => m.orderSn).filter(Boolean));
-      const canonicalIds = new Set(mappedList.map(m => m.id).filter(Boolean));
-      const syncedShopSet = new Set(connectedShops.map(String).filter(Boolean));
+    if (!workerNeedsRedeploy) {
       const kept = [];
       for (const ord of state.orders) {
         const isShopeeOrd = String(ord?.id || '').startsWith('shopee_');
@@ -5315,8 +5429,9 @@ async function syncFromCloudflareWorker(silent = false) {
           continue;
         }
         const ordShop = String(ord.shopId || '').trim();
-        const inSyncedScope = syncedShopSet.size === 0 || !ordShop || syncedShopSet.has(ordShop);
-        if (!inSyncedScope || canonicalSns.has(ord.orderSn) || canonicalIds.has(ord.id)) {
+        const st = ordShop ? shopSyncMap.get(ordShop) : null;
+        const canPruneShop = Boolean(st && st.ok && st.fullSync && !st.incremental && !st.hasFatalErr && st.ordersCount > 0);
+        if (!canPruneShop || st.orderSns.has(ord.orderSn)) {
           kept.push(ord);
         } else {
           prunedCount++;
@@ -5362,9 +5477,16 @@ async function syncFromCloudflareWorker(silent = false) {
     }
     // Refresh Cloudflare R2 label-ready status map in one lightweight list call per shop
     refreshOrderLabelReadyStatuses(false).catch(() => null);
-    if (data.last_sync_sec && !hasFatalSyncErr && !workerNeedsRedeploy) {
-      localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
-      if (forceFullSync) localStorage.setItem(reconcileKey, String(Date.now()));
+    if (!workerNeedsRedeploy) {
+      for (const [sid, st] of shopSyncMap.entries()) {
+        if (st && st.ok && !st.hasFatalErr && st.lastSyncSec > 0) {
+          localStorage.setItem(`nextseller_last_sync_sec_${uid}_${sid}`, String(st.lastSyncSec));
+        }
+      }
+      if (data.last_sync_sec && allShopsSucceeded && !hasFatalSyncErr) {
+        localStorage.setItem(`nextseller_last_sync_sec_${uid}`, String(data.last_sync_sec));
+        localStorage.setItem(reconcileKey, String(Date.now()));
+      }
     }
 
     if (productsPromise) {
@@ -5413,6 +5535,7 @@ async function syncFromCloudflareWorker(silent = false) {
       }, null, 2);
     }
 
+    const nonPackErrors = Array.isArray(data.errors) ? data.errors.filter(e => e.step !== 'auto_pack') : [];
     if (packedOk > 0) {
       showToast(`Auto-Pack berhasil mengatur ${packedOk} order Shopee ke In-Process Orders!`);
     } else if (!silent) {
@@ -5420,12 +5543,18 @@ async function syncFromCloudflareWorker(silent = false) {
         showToast('Worker masih versi lama. Deploy ulang cloudflare/worker.js untuk menarik daftar order & produk Shopee.');
       } else if (packErr) {
         showToast(`Order disinkron, tapi Auto-Pack ditolak Shopee (${packErr.order_sn}): ${packErr.message || packErr.error}`);
+      } else if (realOrders.length > 0 && nonPackErrors.length > 0) {
+        const e0 = nonPackErrors[0];
+        const eStore = (state.authorizedStores || []).find(s => String(s.shop_id) === String(e0.shop_id))?.shop_name || e0.shop_id || 'Toko';
+        showToast(`Sinkron ${realOrders.length} order (${addedCount} baru, ${updatedCount} diperbarui). Cek ${eStore}: ${e0.error || e0.message}`);
       } else if (realOrders.length > 0 || productsUpdated) {
-        showToast(`Berhasil sinkron ${realOrders.length} order Shopee (${addedCount} baru, ${updatedCount} diperbarui).`);
-      } else if (data.incremental && state.orders.length > 0) {
+        showToast(`Berhasil sinkron ${realOrders.length} order dari ${connectedShops.length || shopTargets.length} toko (${addedCount} baru, ${updatedCount} diperbarui).`);
+      } else if (data.incremental && state.orders.length > 0 && nonPackErrors.length === 0) {
         showToast(`Semua pesanan sudah sinkron (${state.orders.length} order, tidak ada pembaruan baru).`);
-      } else if (Array.isArray(data.errors) && data.errors.length) {
-        showToast(`Worker merespons error Shopee: ${data.errors[0].error || data.errors[0].message}`);
+      } else if (nonPackErrors.length > 0) {
+        const e0 = nonPackErrors[0];
+        const eStore = (state.authorizedStores || []).find(s => String(s.shop_id) === String(e0.shop_id))?.shop_name || e0.shop_id || 'Toko';
+        showToast(`Error sinkron ${eStore}: ${e0.error || e0.message}`);
       } else {
         showToast(`Worker terhubung (Toko: ${connectedShops.join(', ') || '-'}). Belum ada order di Shopee.`);
       }
