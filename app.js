@@ -2870,7 +2870,6 @@ function renderOrdersTable() {
             </button>
             <span style="color:var(--text-secondary);">Buyer-designated Logistics: <strong>${escHtml(ord.courier)}</strong></span>
             ${ord.marked ? '<span style="color:#D97706;font-weight:600;">★ Marked</span>' : ''}
-            ${ord.note ? `<span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-weight:600;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(ord.note)}">${ord.buyerNote ? 'Catatan Pembeli' : 'Catatan'}: ${escHtml(ord.note)}</span>` : ''}
           </div>
           <div style="font-weight:600;color:var(--text-main);display:inline-flex;align-items:center;gap:6px;">${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}<span>${escHtml(ord.storeName)}</span></div>
         </div>
@@ -2883,12 +2882,16 @@ function renderOrdersTable() {
     bodyTr.className = 'order-body-row';
     bodyTr.dataset.orderId = ord.id;
     const enrichedItems = enrichOrderItemImages(ord.items || [], imgLookup);
-    const itemsHtml = enrichedItems.map(it => {
+    const orderNoteHtml = ord.note
+      ? `<div style="margin-top:5px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:3px 7px;font-size:11px;line-height:1.35;font-weight:600;word-break:break-word;" title="${escHtml(ord.note)}">${ord.buyerNote ? 'Catatan Pembeli' : 'Catatan'}: ${escHtml(ord.note)}</div>`
+      : '';
+    const itemsHtml = enrichedItems.map((it, idx) => {
       const thumbCode = escHtml((it.sku || 'SKU').slice(0, 4));
       const imgUrl = String(it.imageUrl || it.image_url || '').trim();
       const thumbHtml = imgUrl
         ? `<div class="item-thumb"><img src="${escHtml(imgUrl)}" alt="${escHtml(it.name)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="item-thumb-fallback" style="display:none;">${thumbCode}</span></div>`
         : `<div class="item-thumb"><span class="item-thumb-fallback">${thumbCode}</span></div>`;
+      const isLastItem = idx === enrichedItems.length - 1;
       return `
         <div class="item-line">
           ${thumbHtml}
@@ -2896,14 +2899,16 @@ function renderOrdersTable() {
             <div class="item-title" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
             <div class="item-sku">${escHtml(it.sku)} · ${escHtml(it.variation)}</div>
             <div class="item-qty-price">x${it.qty} &nbsp;|&nbsp; Unit Price: ${formatIDR(it.unitPrice)}</div>
+            ${isLastItem ? orderNoteHtml : ''}
           </div>
         </div>
       `;
     }).join('');
+    const itemCellHtml = enrichedItems.length ? itemsHtml : orderNoteHtml;
 
     bodyTr.innerHTML = `
       <td class="col-sticky-cb"></td>
-      <td class="col-sticky-item">${itemsHtml}</td>
+      <td class="col-sticky-item">${itemCellHtml}</td>
       <td>
         <div class="val-total">${formatIDR(total)}</div>
         <span class="pay-tag ${ord.paymentMethod === 'COD' ? 'pay-cod' : 'pay-prepaid'}">${escHtml(ord.paymentMethod)}</span>
