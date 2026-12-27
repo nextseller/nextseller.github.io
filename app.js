@@ -576,12 +576,18 @@ async function copyText(val, label = 'Teks') {
 function parseOrderTimeMs(rawStr, fallbackMs = Date.now()) {
   const s = String(rawStr || '').trim();
   if (!s) return fallbackMs;
-  const wibMatch = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?\s+WIB$/i);
+  const dmyMatch = s.match(/^(\d{2})-(\d{2})-(\d{4})\s*(?:\|\s*)?(\d{2}:\d{2})(?::(\d{2}))?(?:\s+(WIB))?$/i);
+  if (dmyMatch) {
+    const tz = dmyMatch[6] ? '+07:00' : 'Z';
+    const ms = Date.parse(`${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}T${dmyMatch[4]}:${dmyMatch[5] || '00'}${tz}`);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  const wibMatch = s.match(/^(\d{4}-\d{2}-\d{2})\s*(?:\|\s*)?(\d{2}:\d{2})(?::(\d{2}))?\s+WIB$/i);
   if (wibMatch) {
     const ms = Date.parse(`${wibMatch[1]}T${wibMatch[2]}:${wibMatch[3] || '00'}+07:00`);
     if (!Number.isNaN(ms)) return ms;
   }
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?$/);
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})\s*(?:\|\s*)?(\d{2}:\d{2})(?::(\d{2}))?$/);
   if (m) {
     const iso = `${m[1]}T${m[2]}:${m[3] || '00'}Z`;
     const ms = Date.parse(iso);
@@ -594,12 +600,12 @@ function parseOrderTimeMs(rawStr, fallbackMs = Date.now()) {
 function normalizeOrderDisplayTimes(ord) {
   if (!ord || typeof ord !== 'object') return ord;
   let next = ord;
-  const hasWib = (v) => /\bWIB\b/i.test(String(v || ''));
-  if (ord.createdAt && !hasWib(ord.createdAt)) {
+  const isDmyPipeWib = (v) => /^\d{2}-\d{2}-\d{4}\s*\|\s*\d{2}:\d{2}\s+WIB$/i.test(String(v || '').trim());
+  if (ord.createdAt && !isDmyPipeWib(ord.createdAt)) {
     const ms = ord.createdTs ? Number(ord.createdTs) : parseOrderTimeMs(ord.createdAt, 0);
     if (ms > 0) next = { ...next, createdAt: fmtShopeeTs(Math.floor(ms / 1000)), createdTs: ms };
   }
-  if (ord.paidAt && ord.paidAt !== 'Unpaid' && !hasWib(ord.paidAt)) {
+  if (ord.paidAt && ord.paidAt !== 'Unpaid' && !isDmyPipeWib(ord.paidAt)) {
     const pMs = parseOrderTimeMs(ord.paidAt, Number(next.createdTs || 0));
     if (pMs > 0) next = { ...next, paidAt: fmtShopeeTs(Math.floor(pMs / 1000)) };
   }
@@ -2401,7 +2407,7 @@ async function attachFirestoreSync(user) {
 
 // --- Filtering & Rendering ---
 function getFilteredOrders(options = {}) {
-  const { ignoreFilterGroup = null, ignoreSubTab = false, ignoreAllFilterChips = false } = options;
+  const { ignoreFilterGroup = null, ignoreSubTab = false, ignoreAllFilterChips = false, ignoreNotesFilter = false } = options;
   const now = new Date();
   const startTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
   const startYesterdayMs = startTodayMs - 86400 * 1000;
@@ -2481,8 +2487,10 @@ function getFilteredOrders(options = {}) {
     if (filters.adv.carryMethod && ord.shippingMethod !== filters.adv.carryMethod) return false;
     if (filters.adv.preOrder === 'yes' && !ord.preOrder) return false;
     if (filters.adv.preOrder === 'no' && ord.preOrder) return false;
-    if (filters.adv.notes === 'has' && !ord.note) return false;
-    if (filters.adv.notes === 'none' && ord.note) return false;
+    if (!ignoreNotesFilter) {
+      if (filters.adv.notes === 'has' && !orderHasBuyerNote(ord)) return false;
+      if (filters.adv.notes === 'none' && orderHasBuyerNote(ord)) return false;
+    }
     if (filters.adv.riskBuyer && ord.riskBuyer !== filters.adv.riskBuyer) return false;
     if (filters.adv.priorityDelivery === 'yes' && !ord.priorityDelivery) return false;
     if (filters.adv.priorityDelivery === 'no' && ord.priorityDelivery) return false;
@@ -4709,6 +4717,12 @@ function normalizeEpochMs(raw) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
+function orderHasBuyerNote(ord) {
+  if (!ord) return false;
+  if (typeof ord.buyerNote === 'string') return Boolean(ord.buyerNote.trim());
+  return Boolean(String(ord.note || '').trim());
+}
+
 function fmtShopeeTs(sec) {
   const ms = sec ? normalizeEpochMs(sec) : Date.now();
   const safeDate = new Date(ms || Date.now());
@@ -4717,7 +4731,7 @@ function fmtShopeeTs(sec) {
     if (p.type !== 'literal') parts[p.type] = p.value;
   }
   const hr = parts.hour === '24' ? '00' : parts.hour;
-  return `${parts.year}-${parts.month}-${parts.day} ${hr}:${parts.minute} WIB`;
+  return `${parts.day}-${parts.month}-${parts.year} | ${hr}:${parts.minute} WIB`;
 }
 
 function getOrderExpireMeta(ord) {
@@ -6266,6 +6280,10 @@ function openMobileFilterSheet() {
       ['Printed(summary list)', statusBasePool.filter(o => matchesChipValue(o, 'printStatus', 'Printed(summary list)')).length]
     ], filters.printStatus)}
     ${mkSelect('mfPay', 'Metode Pembayaran', [['COD', null], ['Prepaid', null]], filters.paymentQuick)}
+    ${mkSelect('mfNotes', 'Catatan Pembeli', [
+      ['Ada Catatan Pembeli', statusBasePool.filter(o => orderHasBuyerNote(o)).length],
+      ['Tanpa Catatan Pembeli', statusBasePool.filter(o => !orderHasBuyerNote(o)).length]
+    ], filters.adv.notes === 'has' ? 'Ada Catatan Pembeli' : (filters.adv.notes === 'none' ? 'Tanpa Catatan Pembeli' : 'All'))}
     ${mkSelect('mfPkg', 'Tipe Paket', [['Single Item(1 qty)', null], ['Single Item(multiple qty)', null], ['Multiple Items', null]], filters.packageType)}
     <div class="field-group">
       <label class="field-label" for="mfTimeBasis">Dasar Waktu</label>
@@ -7443,7 +7461,7 @@ function matchesChipValue(ord, groupKey, val) {
 }
 
 function renderAllFilterChipCounts() {
-  const statusBasePool = getFilteredOrders({ ignoreAllFilterChips: true, ignoreSubTab: activeStatus !== 'cancel' });
+  const statusBasePool = getFilteredOrders({ ignoreAllFilterChips: true, ignoreNotesFilter: true, ignoreSubTab: activeStatus !== 'cancel' });
 
   const dynamicSpecs = [
     { key: 'marketplace', field: 'marketplace' },
@@ -7503,6 +7521,17 @@ function renderAllFilterChipCounts() {
       }
       chip.classList.toggle('active', filters[key] === val);
     });
+  }
+
+  const noteBtn = document.getElementById('buyerNoteQuickBtn');
+  if (noteBtn) {
+    const noteCnt = statusBasePool.filter(o => orderHasBuyerNote(o)).length;
+    noteBtn.textContent = `Catatan Pembeli (${noteCnt})`;
+    noteBtn.classList.toggle('active', filters.adv.notes === 'has');
+  }
+  const advNotesEl = document.querySelector('#otherFiltersGrid select[data-adv="notes"]');
+  if (advNotesEl && advNotesEl.value !== (filters.adv.notes || '')) {
+    advNotesEl.value = filters.adv.notes || '';
   }
 }
 
@@ -7653,6 +7682,12 @@ document.querySelectorAll('[data-collapse-group]').forEach(btn => {
       renderOrdersTable();
     });
   });
+});
+
+onId('buyerNoteQuickBtn', 'click', () => {
+  filters.adv.notes = filters.adv.notes === 'has' ? '' : 'has';
+  renderAllFilterChipCounts();
+  renderOrdersTable();
 });
 
 // Toggle Other 10 Filters
@@ -8572,6 +8607,8 @@ onId('mobileFilterApplyBtn', 'click', () => {
   filters.warehouse = document.getElementById('mfWarehouse')?.value || 'All';
   filters.printStatus = document.getElementById('mfPrintStatus')?.value || 'All';
   filters.paymentQuick = document.getElementById('mfPay')?.value || 'All';
+  const mfNotesVal = document.getElementById('mfNotes')?.value || 'All';
+  filters.adv.notes = mfNotesVal === 'Ada Catatan Pembeli' ? 'has' : (mfNotesVal === 'Tanpa Catatan Pembeli' ? 'none' : '');
   filters.packageType = document.getElementById('mfPkg')?.value || 'All';
   filters.timeBasis = document.getElementById('mfTimeBasis')?.value || 'order_time';
   filters.timeRange = document.getElementById('mfTime')?.value || 'All';

@@ -274,11 +274,12 @@
               <div class="other-header">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                   <span class="filter-label" style="padding:0;">Other:</span>
-                  <div class="filter-chips" data-filter-group="paymentQuick">
+                  <div class="filter-chips" data-filter-group="paymentQuick" style="flex:none;">
                     <button type="button" class="filter-chip active" data-val="All">All</button>
                     <button type="button" class="filter-chip" data-val="COD">COD</button>
                     <button type="button" class="filter-chip" data-val="Prepaid">Prepaid</button>
                   </div>
+                  <button type="button" class="filter-chip" id="buyerNoteQuickBtn" data-label="Catatan Pembeli">Catatan Pembeli</button>
                 </div>
                 <button type="button" class="other-toggle-btn" id="toggleOtherFiltersBtn">
                   <span id="toggleOtherLabel">Expand (10 Filters)</span>
@@ -1415,6 +1416,6 @@
   </div>
 
   <div class="toast-msg" id="toastMsg"></div>
-  <script type="module" src="/app.js?v=20261227a"></script>
+  <script type="module" src="/app.js?v=20261227b"></script>
 </body>
 </html>
