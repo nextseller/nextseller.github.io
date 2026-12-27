@@ -2862,7 +2862,7 @@ function renderOrdersTable() {
             </button>
             <span style="color:var(--text-secondary);">Buyer-designated Logistics: <strong>${escHtml(ord.courier)}</strong></span>
             ${ord.marked ? '<span style="color:#D97706;font-weight:600;">★ Marked</span>' : ''}
-            ${ord.note ? `<span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-weight:600;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(ord.note)}">Catatan: ${escHtml(ord.note)}</span>` : ''}
+            ${ord.note ? `<span style="background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-weight:600;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(ord.note)}">${ord.buyerNote ? 'Catatan Pembeli' : 'Catatan'}: ${escHtml(ord.note)}</span>` : ''}
           </div>
           <div style="font-weight:600;color:var(--text-main);display:inline-flex;align-items:center;gap:6px;">${renderMktBadgeHtml(ord.marketplace, 'mkt-logo-icon')}<span>${escHtml(ord.storeName)}</span></div>
         </div>
@@ -2911,8 +2911,17 @@ function renderOrdersTable() {
       </td>
       <td>
         <div class="time-line">Created: ${escHtml(ord.createdAt)}</div>
-        ${ord.expireNote ? `<div class="time-line time-expire">${escHtml(ord.expireNote)}</div>` : ''}
         <div class="time-line">Paid: ${escHtml(ord.paidAt)}</div>
+        ${(() => {
+          const exp = getOrderExpireMeta(ord);
+          if (exp) {
+            const st = exp.isOverdue
+              ? 'color:#B91C1C;font-weight:700;'
+              : (exp.isSoon ? 'color:#B45309;font-weight:600;' : 'color:#6B7280;');
+            return `<div class="time-line time-expire" style="${st}">${exp.isOverdue ? 'Lewat Batas' : 'Expired'}: ${escHtml(exp.text)}</div>`;
+          }
+          return ord.expireNote ? `<div class="time-line time-expire">${escHtml(ord.expireNote)}</div>` : '';
+        })()}
       </td>
       <td>
         <div style="font-weight:600;color:var(--text-main);">${escHtml(ord.recipientMasked)}</div>
@@ -4570,6 +4579,14 @@ function openOrderDetailModal(id) {
         <div><span style="color:var(--text-muted);">Pembayaran:</span><br/><strong>${escHtml(ord.paymentMethod)}</strong></div>
         <div><span style="color:var(--text-muted);">Waktu Order:</span><br/><span>${escHtml(ord.createdAt)}</span></div>
         <div><span style="color:var(--text-muted);">Status Bayar:</span><br/><span>${escHtml(ord.paidAt)}</span></div>
+        <div><span style="color:var(--text-muted);">Expired / Batas Kirim:</span><br/>${(() => {
+          const exp = getOrderExpireMeta(ord);
+          if (!exp) return `<span>${escHtml(ord.expireNote || '-')}</span>`;
+          const st = exp.isOverdue
+            ? 'color:#B91C1C;font-weight:700;'
+            : (exp.isSoon ? 'color:#B45309;font-weight:700;' : 'color:var(--text-main);font-weight:600;');
+          return `<span style="${st}">${exp.isOverdue ? 'Lewat Batas · ' : ''}${escHtml(exp.text)}</span>`;
+        })()}</div>
       </div>
       <div><strong>Pembeli &amp; Penerima:</strong> ${escHtml(ord.buyerUsername || '-')} · ${escHtml(ord.recipientMasked || '-')}</div>
       <div><strong>Alamat Pengiriman:</strong> ${escHtml(ord.address || '-')}</div>
@@ -4701,6 +4718,26 @@ function fmtShopeeTs(sec) {
   }
   const hr = parts.hour === '24' ? '00' : parts.hour;
   return `${parts.year}-${parts.month}-${parts.day} ${hr}:${parts.minute} WIB`;
+}
+
+function getOrderExpireMeta(ord) {
+  if (!ord) return null;
+  let expMs = Number(ord.expireTs || ord.autoCancelTs || 0);
+  if (expMs > 0) expMs = normalizeEpochMs(expMs);
+  if (!expMs && ord.expireNote) {
+    const parsed = parseOrderTimeMs(ord.expireNote, 0);
+    if (parsed > 0) expMs = parsed;
+  }
+  if (!expMs || !Number.isFinite(expMs)) return null;
+  const isActive = ['unpaid', 'new', 'in_process', 'to_pickup'].includes(ord.status);
+  const diffMs = expMs - Date.now();
+  return {
+    expMs,
+    text: fmtShopeeTs(expMs),
+    isActive,
+    isOverdue: isActive && diffMs < 0,
+    isSoon: isActive && diffMs >= 0 && diffMs <= 24 * 3600 * 1000
+  };
 }
 
 let isSyncingWorker = false;
@@ -5351,7 +5388,8 @@ async function syncFromCloudflareWorker(silent = false) {
         );
         const timeChanged = (
           (prev.createdAt || '') !== (target.createdAt || '') ||
-          (prev.paidAt || '') !== (target.paidAt || '')
+          (prev.paidAt || '') !== (target.paidAt || '') ||
+          Number(prev.expireTs || 0) !== Number(target.expireTs || 0)
         );
         changed = firestoreChanged || timeChanged;
         state.orders[idx] = target;
@@ -6134,8 +6172,18 @@ function renderMobileOrderCards(filteredList = null) {
           <span>${escHtml(ord.paidAt && ord.paidAt !== 'Unpaid' ? ord.paidAt : ord.createdAt)}${ord.trackingNumber ? ` · Resi: <span class="font-mono">${escHtml(ord.trackingNumber)}</span>` : ''}</span>
           ${renderMobileLabelStatusBadge(ord)}
         </div>
+        ${(() => {
+          const exp = getOrderExpireMeta(ord);
+          if (!exp) return '';
+          const styleStr = exp.isOverdue
+            ? 'color:#B91C1C;background:#FEE2E2;border:1px solid #FECACA;font-weight:700;padding:2px 6px;border-radius:4px;display:inline-block;'
+            : (exp.isSoon
+              ? 'color:#B45309;background:#FEF3C7;border:1px solid #FDE68A;font-weight:600;padding:2px 6px;border-radius:4px;display:inline-block;'
+              : 'color:#6B7280;');
+          return `<div style="margin-top:4px;font-size:11px;line-height:1.3;"><span style="${styleStr}">${exp.isOverdue ? 'Lewat Batas' : 'Expired'}: ${escHtml(exp.text)}</span></div>`;
+        })()}
 
-        ${ord.note ? `<div style="margin:6px 0 2px;padding:5px 8px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:6px;font-size:11.5px;line-height:1.35;"><strong>Catatan:</strong> ${escHtml(ord.note)}</div>` : ''}
+        ${ord.note ? `<div style="margin:6px 0 2px;padding:5px 8px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:6px;font-size:11.5px;line-height:1.35;"><strong>${ord.buyerNote ? 'Catatan Pembeli' : 'Catatan'}:</strong> ${escHtml(ord.note)}</div>` : ''}
 
         <div class="mobile-card-foot">
           <span class="mobile-card-courier" title="${escHtml(ord.courier)}">${escHtml(ord.courier)}</span>
