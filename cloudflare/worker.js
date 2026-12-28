@@ -3840,7 +3840,9 @@ export default {
           }
         }
 
-        const readyRefs = Array.from(readyRefsMap.values());
+        const readyRefs = baseOrderRefs
+          .filter((ref) => readyRefsMap.has(ref.order_sn))
+          .map((ref) => readyRefsMap.get(ref.order_sn));
         const stillProcessing = baseOrderRefs
           .filter((ref) => !readyRefsMap.has(ref.order_sn) && !failedSnSet.has(ref.order_sn))
           .map((ref) => ref.order_sn);
