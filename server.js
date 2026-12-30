@@ -450,6 +450,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
 
 app.get(['/web', '/web/', '/web/orders', '/web/orders/'], (_req, res) => sendHtmlFile(res, 'web/orders/index.html'));
 app.get(['/web/home', '/web/home/'], (_req, res) => sendHtmlFile(res, 'web/home/index.html'));
+app.get(['/web/products', '/web/products/'], (_req, res) => sendHtmlFile(res, 'web/products/index.html'));
 app.get(['/web/marketing', '/web/marketing/'], (_req, res) => sendHtmlFile(res, 'web/marketing/index.html'));
 app.get(['/web/chat', '/web/chat/'], (_req, res) => sendHtmlFile(res, 'web/chat/index.html'));
 app.get(['/web/setting', '/web/setting/'], (_req, res) => sendHtmlFile(res, 'web/setting/index.html'));
@@ -458,6 +459,7 @@ app.get(['/web/service', '/web/service/'], (_req, res) => sendHtmlFile(res, 'web
 
 app.get(['/m', '/m/', '/m/orders', '/m/orders/'], (_req, res) => sendHtmlFile(res, 'm/orders/index.html'));
 app.get(['/m/home', '/m/home/'], (_req, res) => sendHtmlFile(res, 'm/home/index.html'));
+app.get(['/m/products', '/m/products/'], (_req, res) => sendHtmlFile(res, 'm/products/index.html'));
 app.get(['/m/marketing', '/m/marketing/'], (_req, res) => sendHtmlFile(res, 'm/marketing/index.html'));
 app.get(['/m/chat', '/m/chat/'], (_req, res) => sendHtmlFile(res, 'm/chat/index.html'));
 app.get(['/m/mine', '/m/mine/'], (_req, res) => sendHtmlFile(res, 'm/mine/index.html'));
@@ -465,7 +467,7 @@ app.get(['/m/setting', '/m/setting/'], (_req, res) => sendHtmlFile(res, 'm/setti
 app.get(['/m/integration', '/m/integration/'], (_req, res) => sendHtmlFile(res, 'm/integration/index.html'));
 app.get(['/m/service', '/m/service/'], (_req, res) => sendHtmlFile(res, 'm/service/index.html'));
 
-app.get(['/', '/home', '/home/', '/orders', '/orders/', '/marketing', '/marketing/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
+app.get(['/', '/home', '/home/', '/orders', '/orders/', '/products', '/products/', '/marketing', '/marketing/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
   const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase() || 'orders';
   const webTab = cleanTab === 'mine' ? 'orders' : cleanTab;
   const rawUrl = String(req.originalUrl || '');

@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="/vendor/jspdf/jspdf.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';document.head.appendChild(s);"></script>
-  <link rel="stylesheet" href="/app.css?v=20261220g" />
+  <link rel="stylesheet" href="/app.css?v=20261229a" />
 </head>
 <body data-surface="web" data-page-route="setting">
   <div id="globalLoadingBar" class="global-loading-bar" aria-hidden="true"></div>
@@ -74,6 +74,7 @@
         <nav class="top-menu" id="topMenuNav" aria-label="Navigasi utama">
           <a href="/web/home" class="top-menu-btn" data-module="home">Home</a>
           <a href="/web/orders" class="top-menu-btn" data-module="orders">Orders</a>
+          <a href="/web/products" class="top-menu-btn" data-module="products">Products</a>
           <a href="/web/chat" class="top-menu-btn" data-module="chat">Chat <span id="topChatUnreadBadge" class="chat-unread-pill" style="display:none;margin-left:4px;">0</span></a>
           <a href="/web/marketing" class="top-menu-btn" data-module="marketing">Marketing</a>
         </nav>
@@ -507,7 +508,109 @@
           </div>
         </section>
 
-                <!-- Module 5: Marketing (Shopee Open Platform v2) -->
+                        <!-- Module: Products (All Marketplaces Catalog, CRUD, Copy, Duplicate & Bulk Edit) -->
+        <section class="module-view" id="module-products">
+          <div class="module-header">
+            <div>
+              <h2 class="module-title">Products</h2>
+              <p class="module-sub">Katalog lengkap produk dari semua marketplace &amp; toko. Kelola tambah, edit, hapus, copy, duplicate, dan edit massal.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-secondary btn-sm" id="prodSyncBtn">Sync Semua Toko</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="prodExportCsvBtn">Export CSV</button>
+              <button type="button" class="btn btn-primary btn-sm" id="prodAddBtn">+ Tambah Produk</button>
+            </div>
+          </div>
+
+          <div class="prod-summary-strip" id="prodSummaryStrip">
+            <div class="prod-stat"><span>Total Produk</span><strong id="prodStatTotal">0</strong></div>
+            <div class="prod-stat"><span>Aktif</span><strong id="prodStatActive">0</strong></div>
+            <div class="prod-stat"><span>Diarsipkan / Draft</span><strong id="prodStatHidden">0</strong></div>
+            <div class="prod-stat"><span>Stok Habis</span><strong id="prodStatOos" style="color:var(--danger);">0</strong></div>
+            <div class="prod-stat"><span>Terpilih</span><strong id="prodStatSelected" style="color:var(--erp-purple);">0</strong></div>
+          </div>
+
+          <div class="erp-card prod-filter-card">
+            <div class="prod-filter-grid">
+              <div class="prod-search-wrap">
+                <input type="text" id="prodSearchInput" class="erp-input" placeholder="Cari judul, SKU, Item ID, variasi, atau kategori..." />
+              </div>
+              <select id="prodMarketplaceFilter" class="erp-select-sm" aria-label="Filter Marketplace">
+                <option value="All">Semua Marketplace</option>
+                <option value="Shopee">Shopee</option>
+                <option value="Lazada">Lazada</option>
+                <option value="TikTok Shop">TikTok Shop</option>
+                <option value="Tokopedia">Tokopedia</option>
+                <option value="Blibli">Blibli</option>
+                <option value="Shopify">Shopify</option>
+                <option value="Other">Lainnya</option>
+              </select>
+              <select id="prodStoreFilter" class="erp-select-sm" aria-label="Filter Toko">
+                <option value="All">Semua Toko</option>
+              </select>
+              <select id="prodStatusFilter" class="erp-select-sm" aria-label="Filter Status">
+                <option value="All">Semua Status</option>
+                <option value="NORMAL">Aktif / Normal</option>
+                <option value="UNLIST">Diarsipkan (Unlist)</option>
+                <option value="DRAFT">Draft / Lokal</option>
+                <option value="OOS">Stok Habis (0)</option>
+                <option value="BANNED">Diblokir / Review</option>
+              </select>
+              <select id="prodCategoryFilter" class="erp-select-sm" aria-label="Filter Kategori">
+                <option value="All">Semua Kategori</option>
+              </select>
+              <select id="prodSortSelect" class="erp-select-sm" aria-label="Urutkan">
+                <option value="updated_desc">Terbaru Diperbarui</option>
+                <option value="name_asc">Judul A → Z</option>
+                <option value="name_desc">Judul Z → A</option>
+                <option value="price_asc">Harga Terendah</option>
+                <option value="price_desc">Harga Tertinggi</option>
+                <option value="stock_asc">Stok Terendah</option>
+                <option value="stock_desc">Stok Tertinggi</option>
+                <option value="sku_asc">SKU A → Z</option>
+              </select>
+            </div>
+            <div class="prod-bulk-bar" id="prodBulkBar" style="display:none;">
+              <div class="prod-bulk-info">
+                <strong id="prodBulkCountText">0 produk terpilih</strong>
+                <button type="button" class="btn btn-ghost btn-sm" id="prodSelectAllFilteredBtn">Pilih Semua Hasil Filter</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="prodClearSelectionBtn">Batal Pilih</button>
+              </div>
+              <div class="prod-bulk-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="prodBulkEditBtn">Edit Massal</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="prodBulkCopyStoreBtn">Copy ke Toko</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="prodBulkDuplicateBtn">Duplicate</button>
+                <button type="button" class="btn btn-danger btn-sm" id="prodBulkDeleteBtn">Hapus</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="prodStatusBanner" class="prod-status-banner" style="display:none;"></div>
+
+          <div class="erp-card prod-list-card">
+            <div class="prod-table-wrap">
+              <table class="prod-table" id="prodTable">
+                <thead>
+                  <tr>
+                    <th style="width:36px;"><input type="checkbox" id="prodSelectAllPageChk" aria-label="Pilih semua produk di halaman ini" /></th>
+                    <th>Produk</th>
+                    <th style="width:155px;">Toko &amp; Marketplace</th>
+                    <th style="width:140px;">SKU</th>
+                    <th style="width:130px;text-align:right;">Harga</th>
+                    <th style="width:84px;text-align:right;">Stok</th>
+                    <th style="width:105px;">Status</th>
+                    <th style="width:210px;text-align:right;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="prodTableBody"></tbody>
+              </table>
+            </div>
+            <div class="prod-cards-list" id="prodCardsList"></div>
+            <div class="prod-pagination-bar" id="prodPaginationBar"></div>
+          </div>
+        </section>
+
+<!-- Module 5: Marketing (Shopee Open Platform v2) -->
         <section class="module-view" id="module-marketing">
           <div class="module-header">
             <div>
@@ -1415,7 +1518,430 @@
     </div>
   </div>
 
+    <!-- Product Add / Edit / Duplicate Modal -->
+  <div class="modal-backdrop" id="productEditorModal">
+    <div class="modal-box prod-modal-xl">
+      <div class="modal-head">
+        <span id="prodEditorTitle">Tambah Produk</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="productEditorModal">Tutup</button>
+      </div>
+      <div class="prod-modal-tabs" id="prodEditorTabs">
+        <button type="button" class="prod-tab-btn active" data-prod-tab="basic">Info Dasar</button>
+        <button type="button" class="prod-tab-btn" data-prod-tab="images">Gambar</button>
+        <button type="button" class="prod-tab-btn" data-prod-tab="desc">Deskripsi &amp; Kategori</button>
+        <button type="button" class="prod-tab-btn" data-prod-tab="pricing">Harga, Stok &amp; Variasi</button>
+        <button type="button" class="prod-tab-btn" data-prod-tab="shipping">Pengiriman</button>
+      </div>
+      <div class="modal-body prod-modal-body">
+        <input type="hidden" id="prodEditId" />
+        <input type="hidden" id="prodEditMode" value="add" />
+
+        <!-- Tab: Info Dasar -->
+        <div class="prod-tab-panel active" id="prodTab-basic">
+          <div class="form-grid">
+            <div class="field-group">
+              <label class="field-label" for="prodEditMarketplace">Marketplace</label>
+              <select id="prodEditMarketplace" class="erp-select">
+                <option value="Shopee">Shopee</option>
+                <option value="Lazada">Lazada</option>
+                <option value="TikTok Shop">TikTok Shop</option>
+                <option value="Tokopedia">Tokopedia</option>
+                <option value="Blibli">Blibli</option>
+                <option value="Shopify">Shopify</option>
+                <option value="Other">Lainnya</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditShopSelect">Toko Tujuan</label>
+              <select id="prodEditShopSelect" class="erp-select"></select>
+            </div>
+            <div class="field-group" style="grid-column:1 / -1;">
+              <label class="field-label" for="prodEditName">Judul Produk <span style="color:var(--danger);">*</span></label>
+              <input type="text" id="prodEditName" class="erp-input" maxlength="200" placeholder="Nama lengkap produk (maks 120 karakter disarankan untuk Shopee)" />
+              <div class="prod-field-hint"><span id="prodEditNameCount">0</span> / 120 karakter</div>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditSku">Parent SKU</label>
+              <input type="text" id="prodEditSku" class="erp-input" placeholder="Contoh: PRF-SAUVAGE-50" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditStatus">Status Produk</label>
+              <select id="prodEditStatus" class="erp-select">
+                <option value="NORMAL">Aktif / Normal</option>
+                <option value="UNLIST">Diarsipkan (Unlist)</option>
+                <option value="DRAFT">Draft / Lokal</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditCondition">Kondisi</label>
+              <select id="prodEditCondition" class="erp-select">
+                <option value="NEW">Baru</option>
+                <option value="USED">Bekas</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditPreOrder">Pre-Order</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <label class="inline-chk"><input type="checkbox" id="prodEditPreOrder" /> Aktif</label>
+                <input type="number" id="prodEditDaysToShip" class="erp-input" style="width:90px;" min="2" max="30" value="7" placeholder="Hari" />
+                <span style="font-size:11.5px;color:var(--text-muted);">hari</span>
+              </div>
+            </div>
+            <div class="field-group" style="grid-column:1 / -1;">
+              <label class="inline-chk">
+                <input type="checkbox" id="prodEditPushShopee" checked />
+                <span>Simpan &amp; kirim perubahan langsung ke API Shopee (jika toko Shopee terhubung)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: Gambar -->
+        <div class="prod-tab-panel" id="prodTab-images">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <input type="url" id="prodEditImageUrlInput" class="erp-input" style="flex:1;min-width:200px;" placeholder="Tempel URL gambar (https://...) lalu klik Tambah" />
+            <button type="button" class="btn btn-secondary btn-sm" id="prodEditAddImageUrlBtn">Tambah URL</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0;">
+              Upload File
+              <input type="file" id="prodEditImageFileInput" accept="image/*" multiple hidden />
+            </label>
+          </div>
+          <div class="prod-field-hint" style="margin-bottom:10px;">Gambar pertama akan menjadi foto sampul utama. Maksimal 9 gambar untuk Shopee.</div>
+          <div class="prod-image-grid" id="prodEditImageGrid"></div>
+        </div>
+
+        <!-- Tab: Deskripsi, Kategori & Atribut -->
+        <div class="prod-tab-panel" id="prodTab-desc">
+          <div class="field-group" style="margin-bottom:12px;">
+            <label class="field-label" for="prodEditDesc">Deskripsi Produk</label>
+            <textarea id="prodEditDesc" class="erp-textarea" rows="6" placeholder="Tuliskan deskripsi lengkap, spesifikasi, cara pakai, dll."></textarea>
+            <div class="prod-field-hint"><span id="prodEditDescCount">0</span> karakter</div>
+          </div>
+          <div class="form-grid" style="margin-bottom:12px;">
+            <div class="field-group">
+              <label class="field-label" for="prodEditCategoryId">Kategori (ID &amp; Nama)</label>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="prodEditCategoryId" class="erp-input" style="width:120px;" placeholder="ID Kategori" />
+                <input type="text" id="prodEditCategoryName" class="erp-input" style="flex:1;" placeholder="Nama / jalur kategori" list="prodCategoryDatalist" />
+              </div>
+              <datalist id="prodCategoryDatalist"></datalist>
+            </div>
+            <div class="field-group">
+              <label class="field-label">Ambil Data Shopee</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" id="prodLoadCategoriesBtn">Muat Kategori Shopee</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="prodLoadAttributesBtn">Muat Atribut Kategori</button>
+              </div>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditBrandName">Merek / Brand</label>
+              <input type="text" id="prodEditBrandName" class="erp-input" placeholder="Contoh: NoBrand / Nama Merek" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditBrandId">Brand ID (opsional)</label>
+              <input type="number" id="prodEditBrandId" class="erp-input" min="0" value="0" />
+            </div>
+          </div>
+          <div class="prod-subhead">
+            <span>Atribut Produk</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="prodEditAddAttrBtn">+ Tambah Atribut</button>
+          </div>
+          <div id="prodEditAttrList" class="prod-attr-list"></div>
+        </div>
+
+        <!-- Tab: Harga, Stok & Variasi -->
+        <div class="prod-tab-panel" id="prodTab-pricing">
+          <div class="form-grid" style="margin-bottom:14px;">
+            <div class="field-group">
+              <label class="field-label" for="prodEditPrice">Harga Jual (Rp)</label>
+              <input type="number" id="prodEditPrice" class="erp-input tabular-num" min="0" step="100" placeholder="0" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditOrigPrice">Harga Normal / Coret (Rp)</label>
+              <input type="number" id="prodEditOrigPrice" class="erp-input tabular-num" min="0" step="100" placeholder="0" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditStock">Stok Total</label>
+              <input type="number" id="prodEditStock" class="erp-input tabular-num" min="0" step="1" placeholder="0" />
+            </div>
+          </div>
+          <div class="prod-subhead">
+            <span>Variasi / Model</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="prodEditAddVarBtn">+ Tambah Variasi</button>
+          </div>
+          <div id="prodEditVarList" class="prod-var-list"></div>
+        </div>
+
+        <!-- Tab: Pengiriman -->
+        <div class="prod-tab-panel" id="prodTab-shipping">
+          <div class="form-grid">
+            <div class="field-group">
+              <label class="field-label" for="prodEditWeight">Berat (gram)</label>
+              <input type="number" id="prodEditWeight" class="erp-input tabular-num" min="1" step="1" value="100" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditLength">Panjang Paket (cm)</label>
+              <input type="number" id="prodEditLength" class="erp-input tabular-num" min="0" step="1" value="10" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditWidth">Lebar Paket (cm)</label>
+              <input type="number" id="prodEditWidth" class="erp-input tabular-num" min="0" step="1" value="10" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodEditHeight">Tinggi Paket (cm)</label>
+              <input type="number" id="prodEditHeight" class="erp-input tabular-num" min="0" step="1" value="10" />
+            </div>
+          </div>
+          <div class="prod-field-hint" style="margin-top:10px;">Berat dikirim ke Shopee dalam kilogram secara otomatis (gram ÷ 1000).</div>
+        </div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div id="prodEditorMsg" style="font-size:12px;color:var(--text-muted);"></div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-secondary" data-close-modal="productEditorModal">Batal</button>
+          <button type="button" class="btn btn-primary" id="prodEditorSaveBtn">Simpan Produk</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Product Copy Modal (Copy to Store / Marketplace or Clipboard) -->
+  <div class="modal-backdrop" id="productCopyModal">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-head">
+        <span id="prodCopyModalTitle">Copy Produk</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="productCopyModal">Tutup</button>
+      </div>
+      <div class="modal-body">
+        <p id="prodCopySummary" style="margin:0 0 12px;font-size:12.5px;color:var(--text-muted);"></p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="prodCopyClipboardTextBtn">Salin Teks ke Clipboard</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="prodCopyClipboardJsonBtn">Salin JSON ke Clipboard</button>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">Copy ke Toko / Marketplace Lain</div>
+          <div class="form-grid">
+            <div class="field-group">
+              <label class="field-label" for="prodCopyTargetMarketplace">Marketplace Tujuan</label>
+              <select id="prodCopyTargetMarketplace" class="erp-select">
+                <option value="Shopee">Shopee</option>
+                <option value="Lazada">Lazada</option>
+                <option value="TikTok Shop">TikTok Shop</option>
+                <option value="Tokopedia">Tokopedia</option>
+                <option value="Blibli">Blibli</option>
+                <option value="Shopify">Shopify</option>
+                <option value="Other">Lainnya</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodCopyTargetStore">Toko Tujuan</label>
+              <select id="prodCopyTargetStore" class="erp-select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodCopySkuSuffix">Akhiran SKU (opsional)</label>
+              <input type="text" id="prodCopySkuSuffix" class="erp-input" value="-COPY" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="prodCopyStatus">Status Hasil Copy</label>
+              <select id="prodCopyStatus" class="erp-select">
+                <option value="DRAFT">Draft / Lokal (aman untuk edit dulu)</option>
+                <option value="UNLIST">Diarsipkan (Unlist)</option>
+                <option value="NORMAL">Aktif (Normal)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" data-close-modal="productCopyModal">Batal</button>
+        <button type="button" class="btn btn-primary" id="prodCopyConfirmBtn">Copy Sekarang</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Product Comprehensive Bulk Edit Modal -->
+  <div class="modal-backdrop" id="productBulkEditModal">
+    <div class="modal-box prod-modal-xl">
+      <div class="modal-head">
+        <span>Edit Massal Produk (<span id="prodBulkModalCount">0</span> dipilih)</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="productBulkEditModal">Tutup</button>
+      </div>
+      <div class="modal-body prod-modal-body">
+        <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">Centang hanya kolom yang ingin diubah. Kolom yang tidak dicentang tidak akan disentuh.</p>
+
+        <div class="prod-bulk-sections">
+          <!-- Judul -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableTitle" /> <span>Judul Produk</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkTitleMode" class="erp-select-sm">
+                <option value="prefix">Tambah Awalan (Prefix)</option>
+                <option value="suffix">Tambah Akhiran (Suffix)</option>
+                <option value="replace">Cari &amp; Ganti Teks</option>
+                <option value="set">Ganti Judul Penuh</option>
+              </select>
+              <input type="text" id="bkTitleVal1" class="erp-input" placeholder="Teks / Kata dicari" />
+              <input type="text" id="bkTitleVal2" class="erp-input" placeholder="Pengganti (mode Cari &amp; Ganti)" />
+            </div>
+          </div>
+
+          <!-- Deskripsi -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableDesc" /> <span>Deskripsi</span></label>
+            <div class="prod-bulk-sec-body prod-bulk-col">
+              <select id="bkDescMode" class="erp-select-sm" style="max-width:220px;">
+                <option value="append">Tambah di Bawah</option>
+                <option value="prepend">Tambah di Atas</option>
+                <option value="replace">Cari &amp; Ganti Teks</option>
+                <option value="set">Ganti Deskripsi Penuh</option>
+              </select>
+              <textarea id="bkDescVal1" class="erp-textarea" rows="3" placeholder="Teks deskripsi / kata dicari"></textarea>
+              <textarea id="bkDescVal2" class="erp-textarea" rows="2" placeholder="Teks pengganti (mode Cari &amp; Ganti)"></textarea>
+            </div>
+          </div>
+
+          <!-- Gambar -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableImages" /> <span>Gambar</span></label>
+            <div class="prod-bulk-sec-body prod-bulk-col">
+              <select id="bkImageMode" class="erp-select-sm" style="max-width:240px;">
+                <option value="append">Tambah ke Akhir Daftar Gambar</option>
+                <option value="prepend">Tambah sebagai Foto Utama</option>
+                <option value="replace">Ganti Semua Gambar</option>
+                <option value="clear">Kosongkan Gambar</option>
+              </select>
+              <textarea id="bkImageUrls" class="erp-textarea" rows="2" placeholder="Masukkan URL gambar (pisahkan dengan baris baru atau koma)"></textarea>
+            </div>
+          </div>
+
+          <!-- Kategori & Merek -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableCategory" /> <span>Kategori &amp; Merek</span></label>
+            <div class="prod-bulk-sec-body">
+              <input type="text" id="bkCategoryId" class="erp-input" style="max-width:130px;" placeholder="ID Kategori" />
+              <input type="text" id="bkCategoryName" class="erp-input" placeholder="Nama Kategori" list="prodCategoryDatalist" />
+              <input type="text" id="bkBrandName" class="erp-input" placeholder="Merek (kosong = tidak diubah)" />
+            </div>
+          </div>
+
+          <!-- Atribut -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableAttr" /> <span>Atribut Produk</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkAttrMode" class="erp-select-sm">
+                <option value="upsert">Tambah / Update Atribut</option>
+                <option value="remove">Hapus Atribut by Nama</option>
+                <option value="replace">Ganti Semua Atribut</option>
+              </select>
+              <input type="text" id="bkAttrName" class="erp-input" placeholder="Nama Atribut (cth: Aroma / Bahan)" />
+              <input type="text" id="bkAttrValue" class="erp-input" placeholder="Nilai Atribut (cth: Woody)" />
+            </div>
+          </div>
+
+          <!-- SKU -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableSku" /> <span>SKU Produk &amp; Variasi</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkSkuMode" class="erp-select-sm">
+                <option value="prefix">Tambah Awalan (Prefix)</option>
+                <option value="suffix">Tambah Akhiran (Suffix)</option>
+                <option value="replace">Cari &amp; Ganti</option>
+                <option value="set">Set SKU Penuh</option>
+              </select>
+              <input type="text" id="bkSkuVal1" class="erp-input" placeholder="Prefix / Suffix / Cari" />
+              <input type="text" id="bkSkuVal2" class="erp-input" placeholder="Pengganti (Cari &amp; Ganti)" />
+              <label class="inline-chk"><input type="checkbox" id="bkSkuIncludeModels" checked /> Termasuk SKU Variasi</label>
+            </div>
+          </div>
+
+          <!-- Harga -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnablePrice" /> <span>Harga</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkPriceMode" class="erp-select-sm">
+                <option value="add_pct">Naikkan Persentase (+%)</option>
+                <option value="sub_pct">Turunkan Persentase (-%)</option>
+                <option value="add_amt">Tambah Nominal (+Rp)</option>
+                <option value="sub_amt">Kurangi Nominal (-Rp)</option>
+                <option value="set">Set Harga Tetap (Rp)</option>
+              </select>
+              <input type="number" id="bkPriceVal" class="erp-input tabular-num" style="max-width:140px;" min="0" step="1" placeholder="Nilai" />
+              <select id="bkPriceRound" class="erp-select-sm">
+                <option value="1">Tanpa pembulatan</option>
+                <option value="100">Bulatkan ke 100</option>
+                <option value="500">Bulatkan ke 500</option>
+                <option value="1000">Bulatkan ke 1.000</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Stok, Berat, Dimensi, Status, Pre-Order -->
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableStock" /> <span>Stok</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkStockMode" class="erp-select-sm">
+                <option value="set">Set Stok Tetap</option>
+                <option value="add">Tambah Stok (+)</option>
+                <option value="sub">Kurangi Stok (-)</option>
+              </select>
+              <input type="number" id="bkStockVal" class="erp-input tabular-num" style="max-width:140px;" min="0" step="1" placeholder="Jumlah" />
+            </div>
+          </div>
+
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableShipping" /> <span>Berat &amp; Dimensi</span></label>
+            <div class="prod-bulk-sec-body">
+              <input type="number" id="bkWeight" class="erp-input tabular-num" style="max-width:120px;" min="1" placeholder="Berat (g)" />
+              <input type="number" id="bkLength" class="erp-input tabular-num" style="max-width:95px;" min="1" placeholder="P (cm)" />
+              <input type="number" id="bkWidth" class="erp-input tabular-num" style="max-width:95px;" min="1" placeholder="L (cm)" />
+              <input type="number" id="bkHeight" class="erp-input tabular-num" style="max-width:95px;" min="1" placeholder="T (cm)" />
+            </div>
+          </div>
+
+          <div class="prod-bulk-sec">
+            <label class="prod-bulk-sec-head"><input type="checkbox" id="bkEnableStatus" /> <span>Status &amp; Pre-Order</span></label>
+            <div class="prod-bulk-sec-body">
+              <select id="bkStatusVal" class="erp-select-sm">
+                <option value="">(Tidak diubah)</option>
+                <option value="NORMAL">Aktif / Normal</option>
+                <option value="UNLIST">Diarsipkan (Unlist)</option>
+                <option value="DRAFT">Draft / Lokal</option>
+              </select>
+              <select id="bkPreOrderVal" class="erp-select-sm">
+                <option value="">Pre-Order (tidak diubah)</option>
+                <option value="off">Nonaktifkan Pre-Order</option>
+                <option value="on">Aktifkan Pre-Order</option>
+              </select>
+              <input type="number" id="bkDaysToShip" class="erp-input tabular-num" style="max-width:100px;" min="3" max="30" value="7" placeholder="Hari" />
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label class="inline-chk">
+            <input type="checkbox" id="bkPushShopee" checked />
+            <span>Kirim perubahan massal langsung ke API Shopee untuk produk Shopee</span>
+          </label>
+        </div>
+
+        <div class="prod-subhead" style="margin-top:14px;">
+          <span>Preview Perubahan (Sebelum → Sesudah)</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="prodBulkPreviewBtn">Perbarui Preview</button>
+        </div>
+        <div class="prod-preview-wrap" id="prodBulkPreviewWrap"></div>
+        <div id="prodBulkProgress" style="display:none;margin-top:10px;font-size:12px;color:var(--text-main);"></div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div id="prodBulkResultMsg" style="font-size:12px;color:var(--text-muted);"></div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-secondary" data-close-modal="productBulkEditModal">Tutup</button>
+          <button type="button" class="btn btn-primary" id="prodBulkApplyBtn">Terapkan Perubahan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-msg" id="toastMsg"></div>
-  <script type="module" src="/app.js?v=20261227e"></script>
+  <script type="module" src="/app.js?v=20261229a"></script>
 </body>
 </html>

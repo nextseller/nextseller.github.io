@@ -308,7 +308,7 @@ const homeFilters = {
   status: 'All'
 };
 
-const VALID_MODULES = new Set(['home', 'orders', 'setting', 'chat', 'marketing', 'mine']);
+const VALID_MODULES = new Set(['home', 'orders', 'products', 'setting', 'chat', 'marketing', 'mine']);
 const VALID_SETTING_PANELS = new Set(['orders', 'print', 'ai', 'stores', 'worker', 'pwa']);
 
 function getSurfacePrefix() {
@@ -5787,13 +5787,14 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
   const headerTitles = {
     home: 'Home',
     orders: 'Order List',
+    products: 'Products',
     chat: 'Chat Marketplace',
     marketing: 'Marketing',
     mine: 'Mine',
     setting: 'Setting'
   };
   if (mobileTitleEl) mobileTitleEl.textContent = headerTitles[target] || 'NextSeller';
-  if (mobileBackBtn) mobileBackBtn.classList.toggle('visible', target === 'setting');
+  if (mobileBackBtn) mobileBackBtn.classList.toggle('visible', target === 'setting' || target === 'products');
   document.title = `${headerTitles[target] || 'NextSeller'} — NextSeller OMS`;
 
   document.querySelectorAll('.module-view').forEach(v => v.classList.remove('active'));
@@ -5809,6 +5810,8 @@ function switchModule(mod, pushUrl = true, settingPanel = null) {
     renderHomePage();
   } else if (target === 'orders') {
     renderAll();
+  } else if (target === 'products') {
+    initProductsPage();
   } else if (target === 'setting') {
     switchSettingPanel(panelOverride || activeSettingPanel || 'orders');
   } else if (target === 'chat') {
@@ -7285,6 +7288,13 @@ function renderMobileMine() {
   if (emailEl) emailEl.textContent = email;
   const storesCount = (state.authorizedStores || []).length;
   if (storeCountEl) storeCountEl.textContent = `${storesCount} Toko`;
+  const prodCountEl = document.getElementById('mobileMineProductCount');
+  if (prodCountEl) {
+    const pCount = typeof prodState !== 'undefined' && Array.isArray(prodState.items) && prodState.items.length > 0
+      ? prodState.items.length
+      : (Array.isArray(state.products) ? state.products.length : 0);
+    prodCountEl.textContent = `${pCount} Produk`;
+  }
   if (subEl) {
     subEl.textContent = storesCount > 0
       ? `${storesCount} Toko Terhubung · ${state.orders.length} Order`
@@ -7644,6 +7654,7 @@ function renderAll() {
   renderOrdersTable();
   renderNotifications();
   if (activeModule === 'home') renderHomePage();
+  if (activeModule === 'products') renderProductsPage();
   if (activeModule === 'chat') renderChatWorkspace();
   if (activeModule === 'marketing') initMarketingPage();
   if (activeModule === 'mine') renderMobileMine();
@@ -7663,11 +7674,11 @@ onId('menuSignOutBtn', 'click', async () => {
 });
 onId('switchToMobileBtn', 'click', () => {
   closeAllDropdowns();
-  const targetMod = ['home', 'orders', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
+  const targetMod = ['home', 'orders', 'products', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
   window.location.href = `/m/${targetMod}`;
 });
 onId('mobileSwitchDesktopBtn', 'click', () => {
-  const targetMod = ['home', 'orders', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
+  const targetMod = ['home', 'orders', 'products', 'chat', 'marketing', 'setting'].includes(activeModule) ? activeModule : 'orders';
   window.location.href = `/web/${targetMod}`;
 });
 
@@ -10496,6 +10507,1736 @@ onId('mktBoostNowBtn', 'click', async () => {
       showToast('Gagal menaikkan produk: ' + err.message);
     }
   });
+});
+
+// --- Products Module (All Marketplaces Catalog, CRUD, Copy, Duplicate & Comprehensive Bulk Edit) ---
+const PROD_PLACEHOLDER_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">' +
+  '<rect width="96" height="96" fill="#F1F5F9"/>' +
+  '<path d="M28 64l14-18 10 12 8-10 12 16H28z" fill="#CBD5E1"/>' +
+  '<circle cx="38" cy="36" r="6" fill="#CBD5E1"/></svg>'
+);
+
+const prodState = {
+  items: [],
+  liveItems: [],
+  localItems: [],
+  deletedIds: new Set(),
+  selectedIds: new Set(),
+  expandedIds: new Set(),
+  filters: {
+    search: '',
+    marketplace: 'All',
+    store: 'All',
+    status: 'All',
+    category: 'All',
+    sort: 'updated_desc'
+  },
+  page: 1,
+  pageSize: 25,
+  loading: false,
+  initialized: false,
+  lastSyncAt: 0,
+  categories: [],
+  categoriesLoadedFor: '',
+  editorImages: [],
+  editorAttrs: [],
+  editorVars: [],
+  editorOriginal: null,
+  copyIds: [],
+  pendingDeleteId: '',
+  pendingDeleteAt: 0
+};
+
+function getProdUid() {
+  return String(currentUser?.uid || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'default';
+}
+
+function getProdLocalKey() {
+  return `nextseller_products_catalog_v1_${getProdUid()}`;
+}
+
+function loadLocalProdCatalog() {
+  try {
+    const raw = localStorage.getItem(getProdLocalKey());
+    if (!raw) return { items: [], deletedIds: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      items: Array.isArray(parsed?.items) ? parsed.items : [],
+      deletedIds: Array.isArray(parsed?.deletedIds) ? parsed.deletedIds : []
+    };
+  } catch {
+    return { items: [], deletedIds: [] };
+  }
+}
+
+async function saveProdCatalog(syncRemote = true) {
+  const payload = {
+    items: prodState.localItems.slice(0, 2000),
+    deletedIds: Array.from(prodState.deletedIds).slice(0, 2000),
+    updatedAt: Date.now()
+  };
+  try {
+    localStorage.setItem(getProdLocalKey(), JSON.stringify(payload));
+  } catch {}
+  if (!syncRemote) return;
+  const base = getEffectiveWorkerUrl();
+  if (!base) return;
+  try {
+    await fetch(`${base}/api/products/catalog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: getProdUid(), ...payload })
+    });
+  } catch {}
+}
+
+function fmtProdRp(val) {
+  const n = Math.round(Number(val || 0));
+  if (!Number.isFinite(n)) return 'Rp 0';
+  return 'Rp ' + n.toLocaleString('id-ID');
+}
+
+function setProdBanner(msg, isError = false) {
+  const el = document.getElementById('prodStatusBanner');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    el.classList.remove('error');
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle('error', Boolean(isError));
+  el.style.display = 'block';
+}
+
+function normalizeProductItem(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const models = Array.isArray(src.models) ? src.models.map((m, idx) => ({
+    model_id: m.model_id ?? null,
+    model_name: String(m.model_name || m.variation || `Variasi ${idx + 1}`).trim(),
+    model_sku: String(m.model_sku || m.sku || '').trim(),
+    price: Number(m.price || 0),
+    original_price: Number(m.original_price ?? m.price ?? 0),
+    stock: Math.max(0, Math.floor(Number(m.stock || 0))),
+    tier_index: Array.isArray(m.tier_index) ? m.tier_index : [],
+    image_url: String(m.image_url || '').trim()
+  })) : [];
+  const imgUrls = Array.isArray(src.image_url_list)
+    ? src.image_url_list.map((u) => String(u || '').trim()).filter(Boolean)
+    : (src.image_url ? [String(src.image_url).trim()] : []);
+  const imgIds = Array.isArray(src.image_id_list)
+    ? src.image_id_list.map((u) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const totalStock = models.length > 0
+    ? models.reduce((s, m) => s + Number(m.stock || 0), 0)
+    : Math.max(0, Math.floor(Number(src.stock || 0)));
+  const minPrice = models.length > 0
+    ? Math.min(...models.map((m) => Number(m.price || 0)).filter((n) => n >= 0))
+    : Math.max(0, Number(src.price || 0));
+  const maxOrig = models.length > 0
+    ? Math.max(...models.map((m) => Number(m.original_price ?? m.price ?? 0)))
+    : Math.max(minPrice, Number(src.original_price ?? src.price ?? 0));
+  const shopId = String(src.shop_id || '').trim();
+  const itemId = String(src.item_id || '').trim();
+  const marketplace = String(src.marketplace || 'Shopee').trim() || 'Shopee';
+  const id = String(src.id || (itemId ? `${marketplace.toLowerCase().replace(/\s+/g, '')}_${shopId || '0'}_${itemId}` : `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`));
+  const attrs = Array.isArray(src.attribute_list) ? src.attribute_list.map((a) => ({
+    attribute_id: a.attribute_id ?? 0,
+    attribute_name: String(a.attribute_name || a.original_attribute_name || a.name || '').trim(),
+    attribute_value: String(
+      a.attribute_value !== undefined
+        ? a.attribute_value
+        : (a.attribute_value_list?.[0]?.original_value_name || a.attribute_value_list?.[0]?.value_id || a.value || '')
+    ).trim()
+  })).filter((a) => a.attribute_name || a.attribute_value) : [];
+
+  return {
+    id,
+    source: src.source || (itemId && marketplace === 'Shopee' ? 'shopee_live' : 'local'),
+    marketplace,
+    shop_id: shopId,
+    shop_name: String(src.shop_name || (shopId ? `Toko ${shopId}` : marketplace)).trim(),
+    region: String(src.region || 'ID').trim(),
+    item_id: itemId,
+    item_sku: String(src.item_sku || src.sku || '').trim(),
+    name: String(src.name || src.item_name || 'Produk Tanpa Judul').trim(),
+    description: String(src.description || '').trim(),
+    category_id: String(src.category_id || '').trim(),
+    category_name: String(src.category_name || '').trim(),
+    brand: {
+      brand_id: Number(src.brand?.brand_id || 0),
+      original_brand_name: String(src.brand?.original_brand_name || (typeof src.brand === 'string' ? src.brand : '') || '').trim()
+    },
+    attribute_list: attrs,
+    image_url_list: imgUrls,
+    image_id_list: imgIds,
+    image_url: imgUrls[0] || '',
+    price: Number.isFinite(minPrice) ? minPrice : 0,
+    original_price: Number.isFinite(maxOrig) ? maxOrig : 0,
+    stock: totalStock,
+    weight: Math.max(0, Number(src.weight || 0)),
+    dimension: {
+      package_length: Math.max(0, Number(src.dimension?.package_length || 0)),
+      package_width: Math.max(0, Number(src.dimension?.package_width || 0)),
+      package_height: Math.max(0, Number(src.dimension?.package_height || 0))
+    },
+    pre_order: {
+      is_pre_order: Boolean(src.pre_order?.is_pre_order),
+      days_to_ship: Math.max(0, Number(src.pre_order?.days_to_ship || 0))
+    },
+    condition: String(src.condition || 'NEW').toUpperCase() === 'USED' ? 'USED' : 'NEW',
+    has_model: models.length > 0 || Boolean(src.has_model),
+    models_loaded: src.models_loaded !== false,
+    tier_variation: Array.isArray(src.tier_variation) ? src.tier_variation : [],
+    models,
+    status: String(src.status || 'NORMAL').toUpperCase(),
+    create_time: Number(src.create_time || 0),
+    update_time: Number(src.update_time || Date.now() / 1000)
+  };
+}
+
+function rebuildMergedProducts() {
+  const map = new Map();
+  for (const item of prodState.liveItems) {
+    const norm = normalizeProductItem(item);
+    if (prodState.deletedIds.has(norm.id)) continue;
+    map.set(norm.id, norm);
+  }
+  for (const local of prodState.localItems) {
+    const norm = normalizeProductItem(local);
+    if (prodState.deletedIds.has(norm.id)) continue;
+    if (map.has(norm.id)) {
+      const live = map.get(norm.id);
+      const localNewer = Number(norm.update_time || 0) >= Number(live.update_time || 0);
+      map.set(norm.id, localNewer ? { ...live, ...norm, source: live.source } : { ...norm, ...live });
+    } else {
+      map.set(norm.id, norm);
+    }
+  }
+  prodState.items = Array.from(map.values());
+  const prodCountEl = document.getElementById('mobileMineProductCount');
+  if (prodCountEl) prodCountEl.textContent = `${prodState.items.length} Produk`;
+}
+
+function convertFallbackStateProductsToItems() {
+  const grouped = new Map();
+  for (const p of (state.products || [])) {
+    const sid = String(p.shop_id || '').trim();
+    const iid = String(p.item_id || p.sku || p.id || '').trim();
+    if (!iid) continue;
+    const key = `shopee_${sid || '0'}_${iid}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        id: key,
+        source: 'shopee_live',
+        marketplace: 'Shopee',
+        shop_id: sid,
+        shop_name: getShopDisplayNameById(sid) || p.shop_name || (sid ? `Shopee ${sid}` : 'Shopee'),
+        item_id: String(p.item_id || ''),
+        item_sku: p.model_id ? '' : String(p.sku || ''),
+        name: String(p.name || iid),
+        image_url_list: p.image_url ? [p.image_url] : [],
+        price: Number(p.price || 0),
+        original_price: Number(p.original_price || p.price || 0),
+        stock: Number(p.stock || 0),
+        status: String(p.status || 'NORMAL').toUpperCase(),
+        models: [],
+        models_loaded: true
+      });
+    }
+    if (p.model_id || (p.variation && p.variation !== '-')) {
+      grouped.get(key).models.push({
+        model_id: p.model_id || null,
+        model_name: p.variation || '-',
+        model_sku: p.sku || '',
+        price: Number(p.price || 0),
+        original_price: Number(p.original_price || p.price || 0),
+        stock: Number(p.stock || 0)
+      });
+    }
+  }
+  return Array.from(grouped.values()).map(normalizeProductItem);
+}
+
+function getShopDisplayNameById(shopId) {
+  const clean = String(shopId || '').trim();
+  if (!clean) return '';
+  const match = (state.authorizedStores || []).find((s) => String(s?.shop_id || '').trim() === clean);
+  return match?.shop_name || match?.storeName || match?.name || '';
+}
+
+function getStoresForMarketplace(marketplace) {
+  const mLow = String(marketplace || '').toLowerCase();
+  const out = [];
+  const seen = new Set();
+  for (const s of (state.authorizedStores || [])) {
+    const sm = String(s?.marketplace || 'Shopee').trim();
+    if (mLow && mLow !== 'all' && sm.toLowerCase() !== mLow) continue;
+    const sid = String(s?.shop_id || s?.id || '').trim();
+    const sname = String(s?.shop_name || s?.storeName || s?.name || (sid ? `${sm} ${sid}` : sm)).trim();
+    const key = `${sm}:${sid || sname}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ marketplace: sm, shop_id: sid, shop_name: sname });
+  }
+  return out;
+}
+
+function populateProdStoreSelect(selectId, marketplace, includeAllOption = false, fallbackLabel = '') {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const prev = sel.value;
+  const stores = getStoresForMarketplace(marketplace);
+  const opts = [];
+  if (includeAllOption) opts.push('<option value="All">Semua Toko</option>');
+  for (const st of stores) {
+    const val = st.shop_id || st.shop_name;
+    opts.push(`<option value="${escHtml(val)}" data-shop-name="${escHtml(st.shop_name)}" data-mkt="${escHtml(st.marketplace)}">${escHtml(st.shop_name)} (${escHtml(st.marketplace)})</option>`);
+  }
+  if (!includeAllOption && stores.length === 0) {
+    opts.push(`<option value="manual_${escHtml(String(marketplace || 'other').toLowerCase().replace(/\s+/g, '_'))}" data-shop-name="${escHtml(fallbackLabel || `${marketplace} Store`)}" data-mkt="${escHtml(marketplace || 'Other')}">${escHtml(fallbackLabel || `${marketplace} (Lokal / Manual)`)}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+  if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+}
+
+function populateProdFilterDropdowns() {
+  const storeSel = document.getElementById('prodStoreFilter');
+  if (storeSel) {
+    const prev = prodState.filters.store;
+    const seen = new Map();
+    for (const s of getStoresForMarketplace(prodState.filters.marketplace)) {
+      if (s.shop_id || s.shop_name) seen.set(s.shop_id || s.shop_name, s.shop_name);
+    }
+    for (const p of prodState.items) {
+      if (prodState.filters.marketplace !== 'All' && p.marketplace !== prodState.filters.marketplace) continue;
+      const k = p.shop_id || p.shop_name;
+      if (k && !seen.has(k)) seen.set(k, p.shop_name || k);
+    }
+    storeSel.innerHTML = ['<option value="All">Semua Toko</option>']
+      .concat(Array.from(seen.entries()).map(([k, name]) => `<option value="${escHtml(k)}">${escHtml(name)}</option>`))
+      .join('');
+    storeSel.value = seen.has(prev) ? prev : 'All';
+    prodState.filters.store = storeSel.value;
+  }
+
+  const catSel = document.getElementById('prodCategoryFilter');
+  if (catSel) {
+    const prev = prodState.filters.category;
+    const cats = new Map();
+    for (const p of prodState.items) {
+      const ck = p.category_id || p.category_name;
+      if (!ck) continue;
+      if (!cats.has(ck)) cats.set(ck, p.category_name || `Kategori #${p.category_id}`);
+    }
+    catSel.innerHTML = ['<option value="All">Semua Kategori</option>']
+      .concat(Array.from(cats.entries()).sort((a, b) => a[1].localeCompare(b[1])).map(([k, lbl]) => `<option value="${escHtml(k)}">${escHtml(lbl)}</option>`))
+      .join('');
+    catSel.value = cats.has(prev) ? prev : 'All';
+    prodState.filters.category = catSel.value;
+  }
+}
+
+async function syncProductsFromAllStores(force = false) {
+  if (prodState.loading) return;
+  prodState.loading = true;
+  setProdBanner('Menyinkronkan katalog produk dari semua toko terhubung...');
+
+  const local = loadLocalProdCatalog();
+  if (local.items.length > 0 && prodState.localItems.length === 0) {
+    prodState.localItems = local.items.map(normalizeProductItem);
+  }
+  for (const id of local.deletedIds) prodState.deletedIds.add(String(id));
+
+  const base = getEffectiveWorkerUrl();
+  const warnings = [];
+  let loadedRemote = false;
+
+  if (base) {
+    try {
+      const catResp = await fetch(`${base}/api/products/catalog?uid=${encodeURIComponent(getProdUid())}`);
+      if (catResp.ok) {
+        const catData = await catResp.json();
+        if (Array.isArray(catData?.items)) {
+          const mergedLocal = new Map();
+          for (const it of prodState.localItems) mergedLocal.set(it.id, it);
+          for (const it of catData.items.map(normalizeProductItem)) {
+            const cur = mergedLocal.get(it.id);
+            if (!cur || Number(it.update_time || 0) >= Number(cur.update_time || 0)) mergedLocal.set(it.id, it);
+          }
+          prodState.localItems = Array.from(mergedLocal.values());
+        }
+        if (Array.isArray(catData?.deletedIds)) {
+          for (const id of catData.deletedIds) prodState.deletedIds.add(String(id));
+        }
+      }
+    } catch {}
+
+    const shopTargets = Array.from(new Set(
+      (state.authorizedStores || [])
+        .filter((s) => String(s?.marketplace || 'Shopee').toLowerCase() === 'shopee')
+        .map((s) => String(s?.shop_id || '').trim())
+        .filter(Boolean)
+    ));
+    const fetchList = shopTargets.length > 0 ? shopTargets : [''];
+    const liveCollected = [];
+
+    for (let i = 0; i < fetchList.length; i += 3) {
+      const batch = fetchList.slice(i, i + 3);
+      await Promise.all(batch.map(async (shopId) => {
+        let offset = 0;
+        for (let pageTry = 0; pageTry < 5; pageTry++) {
+          const qp = new URLSearchParams({
+            status: 'ALL',
+            rich: '1',
+            page_size: '50',
+            offset: String(offset)
+          });
+          if (shopId) qp.set('shop_id', shopId);
+          try {
+            const resp = await fetch(`${base}/api/shopee/products?${qp.toString()}`);
+            const data = await resp.json().catch(() => ({}));
+            if (Array.isArray(data?.errors) && data.errors.length > 0) {
+              warnings.push(...data.errors.map((e) => `${e.shop_id || 'Shopee'}: ${e.message || e.error}`));
+            }
+            if (Array.isArray(data?.items) && data.items.length > 0) {
+              loadedRemote = true;
+              for (const it of data.items) {
+                const displayName = getShopDisplayNameById(it.shop_id) || it.shop_name;
+                liveCollected.push({ ...it, shop_name: displayName });
+              }
+            } else if (!data?.items && Array.isArray(data?.products) && data.products.length > 0) {
+              loadedRemote = true;
+              // Backward-compatibility if Worker hasn't been redeployed yet
+              const tempMap = new Map();
+              for (const p of data.products) {
+                const key = `shopee_${p.shop_id || '0'}_${p.item_id || p.sku}`;
+                if (!tempMap.has(key)) {
+                  tempMap.set(key, {
+                    id: key,
+                    source: 'shopee_live',
+                    marketplace: 'Shopee',
+                    shop_id: String(p.shop_id || ''),
+                    shop_name: getShopDisplayNameById(p.shop_id) || p.shop_name || `Shopee ${p.shop_id}`,
+                    item_id: String(p.item_id || ''),
+                    item_sku: p.model_id ? '' : String(p.sku || ''),
+                    name: p.name,
+                    image_url_list: p.image_url ? [p.image_url] : [],
+                    price: Number(p.price || 0),
+                    original_price: Number(p.original_price || p.price || 0),
+                    stock: Number(p.stock || 0),
+                    status: p.status || 'NORMAL',
+                    models: [],
+                    models_loaded: true
+                  });
+                }
+                if (p.model_id || (p.variation && p.variation !== '-')) {
+                  tempMap.get(key).models.push({
+                    model_id: p.model_id,
+                    model_name: p.variation || '-',
+                    model_sku: p.sku || '',
+                    price: Number(p.price || 0),
+                    original_price: Number(p.original_price || p.price || 0),
+                    stock: Number(p.stock || 0)
+                  });
+                }
+              }
+              liveCollected.push(...tempMap.values());
+              break;
+            }
+            const hasNext = Boolean(data?.pagination?.has_next_page);
+            if (!hasNext) break;
+            offset = Number(data?.pagination?.next_offset || (offset + 50));
+          } catch (err) {
+            warnings.push(`${shopId || 'Shopee'}: ${err.message}`);
+            break;
+          }
+        }
+      }));
+    }
+
+    if (liveCollected.length > 0 || force) {
+      const dedup = new Map();
+      for (const it of liveCollected) dedup.set(it.id || `shopee_${it.shop_id}_${it.item_id}`, it);
+      prodState.liveItems = Array.from(dedup.values());
+    }
+  } else {
+    warnings.push('URL Cloudflare Worker belum diatur di Setting → Worker & Webhook.');
+  }
+
+  if (!loadedRemote && prodState.liveItems.length === 0 && (state.products || []).length > 0) {
+    prodState.liveItems = convertFallbackStateProductsToItems();
+  }
+
+  prodState.loading = false;
+  prodState.lastSyncAt = Date.now();
+  rebuildMergedProducts();
+  populateProdFilterDropdowns();
+  renderProductsPage();
+  if (warnings.length > 0) {
+    setProdBanner(`Sinkron selesai dengan catatan: ${warnings.slice(0, 2).join(' · ')}`, prodState.items.length === 0);
+  } else {
+    setProdBanner('');
+  }
+}
+
+function getFilteredProducts() {
+  const f = prodState.filters;
+  const q = String(f.search || '').trim().toLowerCase();
+  const list = prodState.items.filter((p) => {
+    if (f.marketplace !== 'All' && p.marketplace !== f.marketplace) return false;
+    if (f.store !== 'All' && (p.shop_id || p.shop_name) !== f.store) return false;
+    if (f.status === 'OOS' && Number(p.stock || 0) > 0) return false;
+    else if (f.status === 'BANNED' && !['BANNED', 'REVIEWING', 'SHOPEE_DELETE'].includes(p.status)) return false;
+    else if (!['All', 'OOS', 'BANNED'].includes(f.status) && p.status !== f.status) return false;
+    if (f.category !== 'All' && (p.category_id || p.category_name) !== f.category) return false;
+    if (q) {
+      const hay = [
+        p.name, p.item_sku, p.item_id, p.category_name, p.shop_name, p.marketplace,
+        p.brand?.original_brand_name || '',
+        ...(p.models || []).map((m) => `${m.model_name} ${m.model_sku}`)
+      ].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const s = f.sort || 'updated_desc';
+  list.sort((a, b) => {
+    if (s === 'name_asc') return a.name.localeCompare(b.name);
+    if (s === 'name_desc') return b.name.localeCompare(a.name);
+    if (s === 'price_asc') return a.price - b.price;
+    if (s === 'price_desc') return b.price - a.price;
+    if (s === 'stock_asc') return a.stock - b.stock;
+    if (s === 'stock_desc') return b.stock - a.stock;
+    if (s === 'sku_asc') return (a.item_sku || a.models?.[0]?.model_sku || '').localeCompare(b.item_sku || b.models?.[0]?.model_sku || '');
+    return Number(b.update_time || 0) - Number(a.update_time || 0);
+  });
+  return list;
+}
+
+function getProdStatusDisplay(status) {
+  const st = String(status || 'NORMAL').toUpperCase();
+  if (st === 'NORMAL') return { label: 'Aktif', cls: 'normal' };
+  if (st === 'UNLIST') return { label: 'Diarsipkan', cls: 'unlist' };
+  if (st === 'DRAFT') return { label: 'Draft', cls: 'draft' };
+  return { label: st, cls: 'banned' };
+}
+
+function renderProductsPage() {
+  const tbody = document.getElementById('prodTableBody');
+  const cardsEl = document.getElementById('prodCardsList');
+  const pagEl = document.getElementById('prodPaginationBar');
+  if (!tbody && !cardsEl) return;
+
+  const filtered = getFilteredProducts();
+  const total = prodState.items.length;
+  const activeCount = prodState.items.filter((p) => p.status === 'NORMAL').length;
+  const hiddenCount = prodState.items.filter((p) => p.status === 'UNLIST' || p.status === 'DRAFT').length;
+  const oosCount = prodState.items.filter((p) => Number(p.stock || 0) <= 0).length;
+
+  const setStat = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  setStat('prodStatTotal', total);
+  setStat('prodStatActive', activeCount);
+  setStat('prodStatHidden', hiddenCount);
+  setStat('prodStatOos', oosCount);
+  setStat('prodStatSelected', prodState.selectedIds.size);
+
+  const bulkBar = document.getElementById('prodBulkBar');
+  if (bulkBar) {
+    bulkBar.style.display = prodState.selectedIds.size > 0 ? 'flex' : 'none';
+    const bTxt = document.getElementById('prodBulkCountText');
+    if (bTxt) bTxt.textContent = `${prodState.selectedIds.size} produk terpilih`;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / prodState.pageSize));
+  if (prodState.page > totalPages) prodState.page = totalPages;
+  const start = (prodState.page - 1) * prodState.pageSize;
+  const pageItems = filtered.slice(start, start + prodState.pageSize);
+
+  const chkAll = document.getElementById('prodSelectAllPageChk');
+  if (chkAll) {
+    chkAll.checked = pageItems.length > 0 && pageItems.every((p) => prodState.selectedIds.has(p.id));
+  }
+
+  if (pageItems.length === 0) {
+    const emptyHtml = `<div class="prod-empty-state">
+      ${prodState.loading ? 'Memuat produk dari marketplace...' : 'Belum ada produk yang cocok. Klik <strong>Sync Semua Toko</strong> atau <strong>+ Tambah Produk</strong>.'}
+    </div>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" style="padding:0;border:none;">${emptyHtml}</td></tr>`;
+    if (cardsEl) cardsEl.innerHTML = emptyHtml;
+    if (pagEl) pagEl.innerHTML = `<span>0 produk</span>`;
+    return;
+  }
+
+  if (tbody) {
+    const rows = [];
+    for (const p of pageItems) {
+      const checked = prodState.selectedIds.has(p.id);
+      const expanded = prodState.expandedIds.has(p.id);
+      const stInfo = getProdStatusDisplay(p.status);
+      const thumb = p.image_url || PROD_PLACEHOLDER_SVG;
+      const varCount = p.models.length;
+      const metaBits = [
+        p.item_id ? `ID ${escHtml(p.item_id)}` : 'Lokal',
+        p.category_name ? escHtml(p.category_name) : (p.category_id ? `Kat ${escHtml(p.category_id)}` : ''),
+        p.weight > 0 ? `${Math.round(p.weight)} g` : ''
+      ].filter(Boolean).join(' · ');
+      const skuLine = p.item_sku || (varCount > 0 ? (p.models[0].model_sku || '-') : '-');
+      const priceRange = (() => {
+        if (varCount > 1) {
+          const ps = p.models.map((m) => m.price);
+          const mn = Math.min(...ps);
+          const mx = Math.max(...ps);
+          return mn === mx ? fmtProdRp(mn) : `${fmtProdRp(mn)} – ${fmtProdRp(mx)}`;
+        }
+        return fmtProdRp(p.price);
+      })();
+      const delArmed = prodState.pendingDeleteId === p.id && (Date.now() - prodState.pendingDeleteAt) < 5000;
+
+      rows.push(`<tr class="${checked ? 'prod-selected' : ''}" data-prod-row="${escHtml(p.id)}">
+        <td><input type="checkbox" class="prod-row-chk" data-prod-id="${escHtml(p.id)}" ${checked ? 'checked' : ''} aria-label="Pilih ${escHtml(p.name)}" /></td>
+        <td>
+          <div class="prod-item-cell">
+            <img src="${escHtml(thumb)}" alt="" class="prod-thumb" referrerpolicy="no-referrer" loading="lazy" onerror="this.onerror=null;this.src='${PROD_PLACEHOLDER_SVG}'" />
+            <div style="min-width:0;flex:1;">
+              <div class="prod-item-title">${escHtml(p.name)}</div>
+              <div class="prod-item-meta">${metaBits}</div>
+              ${varCount > 0 ? `<button type="button" class="prod-expand-btn" data-prod-toggle-var="${escHtml(p.id)}">${expanded ? '▾ Sembunyikan' : '▸ Lihat'} ${varCount} Variasi</button>` : ''}
+            </div>
+          </div>
+        </td>
+        <td>
+          <div class="prod-mkt-label">${escHtml(p.marketplace)}</div>
+          <div class="prod-store-sub">${escHtml(p.shop_name)}</div>
+        </td>
+        <td>
+          <div class="prod-sku-text">${escHtml(skuLine)}</div>
+          ${varCount > 0 ? `<div class="prod-store-sub">${varCount} variasi</div>` : ''}
+        </td>
+        <td style="text-align:right;">
+          <div class="prod-price-main">${escHtml(priceRange)}</div>
+          ${p.original_price > p.price ? `<div class="prod-price-orig">${escHtml(fmtProdRp(p.original_price))}</div>` : ''}
+        </td>
+        <td style="text-align:right;" class="tabular-num">
+          <span style="font-weight:600;color:${p.stock <= 0 ? 'var(--danger)' : 'var(--text-main)'};">${p.stock}</span>
+        </td>
+        <td><span class="prod-status-text ${stInfo.cls}">${escHtml(stInfo.label)}</span></td>
+        <td>
+          <div class="prod-row-actions">
+            <button type="button" class="prod-act-btn" data-prod-edit="${escHtml(p.id)}">Edit</button>
+            <button type="button" class="prod-act-btn" data-prod-dup="${escHtml(p.id)}">Duplicate</button>
+            <button type="button" class="prod-act-btn" data-prod-copy="${escHtml(p.id)}">Copy</button>
+            <button type="button" class="prod-act-btn danger" data-prod-del="${escHtml(p.id)}">${delArmed ? 'Yakin Hapus?' : 'Hapus'}</button>
+          </div>
+        </td>
+      </tr>`);
+
+      if (expanded && varCount > 0) {
+        for (const m of p.models) {
+          rows.push(`<tr class="prod-var-subrow">
+            <td></td>
+            <td colspan="2" style="padding-left:28px;color:var(--text-main);">↳ <strong>${escHtml(m.model_name)}</strong></td>
+            <td class="prod-sku-text">${escHtml(m.model_sku || '-')}</td>
+            <td style="text-align:right;" class="tabular-num">${escHtml(fmtProdRp(m.price))}</td>
+            <td style="text-align:right;" class="tabular-num"><span style="color:${m.stock <= 0 ? 'var(--danger)' : 'var(--text-main)'};">${m.stock}</span></td>
+            <td colspan="2" style="color:var(--text-muted);font-size:11px;">${m.model_id ? `Model ID ${escHtml(m.model_id)}` : 'Lokal'}</td>
+          </tr>`);
+        }
+      }
+    }
+    tbody.innerHTML = rows.join('');
+  }
+
+  if (cardsEl) {
+    cardsEl.innerHTML = pageItems.map((p) => {
+      const checked = prodState.selectedIds.has(p.id);
+      const stInfo = getProdStatusDisplay(p.status);
+      const thumb = p.image_url || PROD_PLACEHOLDER_SVG;
+      const delArmed = prodState.pendingDeleteId === p.id && (Date.now() - prodState.pendingDeleteAt) < 5000;
+      return `<div class="prod-mobile-card ${checked ? 'prod-selected' : ''}">
+        <div class="prod-mobile-top">
+          <input type="checkbox" class="prod-row-chk" data-prod-id="${escHtml(p.id)}" ${checked ? 'checked' : ''} style="margin-top:4px;" />
+          <img src="${escHtml(thumb)}" alt="" class="prod-thumb" referrerpolicy="no-referrer" loading="lazy" onerror="this.onerror=null;this.src='${PROD_PLACEHOLDER_SVG}'" />
+          <div style="min-width:0;flex:1;">
+            <div class="prod-item-title">${escHtml(p.name)}</div>
+            <div class="prod-item-meta">${escHtml(p.marketplace)} · ${escHtml(p.shop_name)}</div>
+            <div class="prod-item-meta"><span class="prod-sku-text">${escHtml(p.item_sku || p.models?.[0]?.model_sku || '-')}</span> · <span class="prod-status-text ${stInfo.cls}">${escHtml(stInfo.label)}</span></div>
+          </div>
+        </div>
+        <div class="prod-mobile-grid">
+          <span class="prod-price-main">${escHtml(fmtProdRp(p.price))}</span>
+          <span class="tabular-num" style="color:${p.stock <= 0 ? 'var(--danger)' : 'var(--text-main)'};">Stok: <strong>${p.stock}</strong>${p.models.length ? ` · ${p.models.length} var` : ''}</span>
+        </div>
+        <div class="prod-mobile-actions">
+          <button type="button" class="prod-act-btn" data-prod-edit="${escHtml(p.id)}">Edit</button>
+          <button type="button" class="prod-act-btn" data-prod-dup="${escHtml(p.id)}">Duplicate</button>
+          <button type="button" class="prod-act-btn" data-prod-copy="${escHtml(p.id)}">Copy</button>
+          <button type="button" class="prod-act-btn danger" data-prod-del="${escHtml(p.id)}">${delArmed ? 'Yakin?' : 'Hapus'}</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  if (pagEl) {
+    pagEl.innerHTML = `
+      <span>Menampilkan ${start + 1}–${Math.min(start + pageItems.length, filtered.length)} dari ${filtered.length} produk</span>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button type="button" class="btn btn-secondary btn-sm" id="prodPrevPageBtn" ${prodState.page <= 1 ? 'disabled' : ''}>← Sebelumnya</button>
+        <span class="tabular-num" style="font-weight:600;">${prodState.page} / ${totalPages}</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="prodNextPageBtn" ${prodState.page >= totalPages ? 'disabled' : ''}>Berikutnya →</button>
+      </div>
+    `;
+    onId('prodPrevPageBtn', 'click', () => { if (prodState.page > 1) { prodState.page--; renderProductsPage(); } });
+    onId('prodNextPageBtn', 'click', () => { if (prodState.page < totalPages) { prodState.page++; renderProductsPage(); } });
+  }
+}
+
+function initProductsPage() {
+  if (!prodState.initialized) {
+    prodState.initialized = true;
+    const local = loadLocalProdCatalog();
+    prodState.localItems = local.items.map(normalizeProductItem);
+    for (const id of local.deletedIds) prodState.deletedIds.add(String(id));
+    if (prodState.liveItems.length === 0 && (state.products || []).length > 0) {
+      prodState.liveItems = convertFallbackStateProductsToItems();
+    }
+    rebuildMergedProducts();
+    populateProdFilterDropdowns();
+    renderProductsPage();
+    syncProductsFromAllStores(false);
+    return;
+  }
+  populateProdFilterDropdowns();
+  renderProductsPage();
+}
+
+// --- Product Editor (Add / Edit / Duplicate) ---
+function switchProdEditorTab(tabKey) {
+  document.querySelectorAll('#prodEditorTabs .prod-tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.prodTab === tabKey));
+  document.querySelectorAll('#productEditorModal .prod-tab-panel').forEach((p) => p.classList.toggle('active', p.id === `prodTab-${tabKey}`));
+}
+
+function renderProdEditorImages() {
+  const grid = document.getElementById('prodEditImageGrid');
+  if (!grid) return;
+  if (prodState.editorImages.length === 0) {
+    grid.innerHTML = '<div style="grid-column:1/-1;font-size:12px;color:var(--text-muted);padding:12px;text-align:center;border:1px dashed var(--border);border-radius:6px;">Belum ada gambar. Tambahkan URL atau upload file.</div>';
+    return;
+  }
+  grid.innerHTML = prodState.editorImages.map((img, idx) => `
+    <div class="prod-img-tile">
+      ${idx === 0 ? '<div class="prod-img-cover-tag">Sampul Utama</div>' : ''}
+      <img src="${escHtml(img.url || img.dataUrl || PROD_PLACEHOLDER_SVG)}" alt="" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${PROD_PLACEHOLDER_SVG}'" />
+      <div class="prod-img-tile-bar">
+        <button type="button" data-img-left="${idx}" ${idx === 0 ? 'disabled' : ''}>‹</button>
+        <button type="button" data-img-right="${idx}" ${idx === prodState.editorImages.length - 1 ? 'disabled' : ''}>›</button>
+        <button type="button" data-img-del="${idx}" style="color:#B91C1C;">×</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderProdEditorAttrs() {
+  const el = document.getElementById('prodEditAttrList');
+  if (!el) return;
+  if (prodState.editorAttrs.length === 0) {
+    el.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">Belum ada atribut.</div>';
+    return;
+  }
+  el.innerHTML = prodState.editorAttrs.map((a, idx) => `
+    <div class="prod-attr-row">
+      <input type="text" class="erp-input" data-attr-name="${idx}" value="${escHtml(a.attribute_name)}" placeholder="Nama Atribut" />
+      <input type="text" class="erp-input" data-attr-val="${idx}" value="${escHtml(a.attribute_value)}" placeholder="Nilai Atribut" />
+      <button type="button" class="prod-act-btn danger" data-attr-del="${idx}">Hapus</button>
+    </div>
+  `).join('');
+}
+
+function renderProdEditorVars() {
+  const el = document.getElementById('prodEditVarList');
+  if (!el) return;
+  if (prodState.editorVars.length === 0) {
+    el.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">Produk tanpa variasi. Isi Harga & Stok di atas atau klik <strong>+ Tambah Variasi</strong>.</div>';
+    return;
+  }
+  el.innerHTML = prodState.editorVars.map((v, idx) => `
+    <div class="prod-var-row">
+      <input type="text" class="erp-input" data-var-name="${idx}" value="${escHtml(v.model_name)}" placeholder="Nama Variasi (cth: 50ml)" />
+      <input type="text" class="erp-input tabular-num" data-var-sku="${idx}" value="${escHtml(v.model_sku)}" placeholder="SKU Variasi" />
+      <input type="number" class="erp-input tabular-num" data-var-price="${idx}" value="${Number(v.price || 0)}" placeholder="Harga" min="0" />
+      <input type="number" class="erp-input tabular-num" data-var-stock="${idx}" value="${Number(v.stock || 0)}" placeholder="Stok" min="0" />
+      <button type="button" class="prod-act-btn danger" data-var-del="${idx}">×</button>
+    </div>
+  `).join('');
+}
+
+async function openProductEditor(mode = 'add', productId = '') {
+  const orig = productId ? prodState.items.find((x) => x.id === productId) : null;
+  prodState.editorOriginal = mode === 'edit' && orig ? orig : null;
+  const base = orig ? JSON.parse(JSON.stringify(orig)) : normalizeProductItem({ marketplace: 'Shopee', status: 'NORMAL', weight: 100 });
+  if (mode === 'duplicate' && orig) {
+    base.id = '';
+    base.item_id = '';
+    base.name = `${orig.name} (Copy)`.slice(0, 120);
+    base.item_sku = orig.item_sku ? `${orig.item_sku}-COPY` : '';
+    base.status = 'DRAFT';
+    base.models = (base.models || []).map((m) => ({ ...m, model_id: null, model_sku: m.model_sku ? `${m.model_sku}-COPY` : '' }));
+  }
+
+  document.getElementById('prodEditMode').value = mode;
+  document.getElementById('prodEditId').value = mode === 'edit' ? (base.id || '') : '';
+  document.getElementById('prodEditorTitle').textContent = mode === 'edit' ? 'Edit Produk' : (mode === 'duplicate' ? 'Duplicate Produk' : 'Tambah Produk Baru');
+  document.getElementById('prodEditMarketplace').value = base.marketplace || 'Shopee';
+  populateProdStoreSelect('prodEditShopSelect', base.marketplace || 'Shopee', false, base.shop_name);
+  if (base.shop_id) {
+    const sel = document.getElementById('prodEditShopSelect');
+    if (sel && Array.from(sel.options).some((o) => o.value === base.shop_id)) sel.value = base.shop_id;
+  }
+  document.getElementById('prodEditName').value = mode === 'add' ? '' : (base.name || '');
+  document.getElementById('prodEditNameCount').textContent = String((document.getElementById('prodEditName').value || '').length);
+  document.getElementById('prodEditSku').value = base.item_sku || '';
+  document.getElementById('prodEditStatus').value = ['NORMAL', 'UNLIST', 'DRAFT'].includes(base.status) ? base.status : 'NORMAL';
+  document.getElementById('prodEditCondition').value = base.condition || 'NEW';
+  document.getElementById('prodEditPreOrder').checked = Boolean(base.pre_order?.is_pre_order);
+  document.getElementById('prodEditDaysToShip').value = String(base.pre_order?.days_to_ship || 7);
+  document.getElementById('prodEditDesc').value = base.description || '';
+  document.getElementById('prodEditDescCount').textContent = String((base.description || '').length);
+  document.getElementById('prodEditCategoryId').value = base.category_id || '';
+  document.getElementById('prodEditCategoryName').value = base.category_name || '';
+  document.getElementById('prodEditBrandName').value = base.brand?.original_brand_name || '';
+  document.getElementById('prodEditBrandId').value = String(base.brand?.brand_id || 0);
+  document.getElementById('prodEditPrice').value = String(base.price || 0);
+  document.getElementById('prodEditOrigPrice').value = String(base.original_price || base.price || 0);
+  document.getElementById('prodEditStock').value = String(base.stock || 0);
+  document.getElementById('prodEditWeight').value = String(base.weight || 100);
+  document.getElementById('prodEditLength').value = String(base.dimension?.package_length || 10);
+  document.getElementById('prodEditWidth').value = String(base.dimension?.package_width || 10);
+  document.getElementById('prodEditHeight').value = String(base.dimension?.package_height || 10);
+  document.getElementById('prodEditorMsg').textContent = '';
+
+  prodState.editorImages = (base.image_url_list || []).map((url, idx) => ({
+    url,
+    image_id: base.image_id_list?.[idx] || ''
+  }));
+  prodState.editorAttrs = (base.attribute_list || []).map((a) => ({ ...a }));
+  prodState.editorVars = (base.models || []).map((m) => ({ ...m }));
+  renderProdEditorImages();
+  renderProdEditorAttrs();
+  renderProdEditorVars();
+  switchProdEditorTab('basic');
+  openModal('productEditorModal');
+
+  // If editing a live Shopee product, hydrate full description & models on demand
+  if (mode === 'edit' && orig && orig.marketplace === 'Shopee' && orig.item_id && orig.shop_id && (!orig.description || (orig.has_model && !orig.models_loaded))) {
+    const workerBase = getEffectiveWorkerUrl();
+    if (workerBase) {
+      document.getElementById('prodEditorMsg').textContent = 'Memuat detail lengkap dari Shopee...';
+      try {
+        const resp = await fetch(`${workerBase}/api/shopee/products/detail?shop_id=${encodeURIComponent(orig.shop_id)}&item_id=${encodeURIComponent(orig.item_id)}`);
+        const d = await resp.json();
+        if (d?.ok && d.item) {
+          const desc = String(d.item.description || '').trim();
+          if (desc && !document.getElementById('prodEditDesc').value) {
+            document.getElementById('prodEditDesc').value = desc;
+            document.getElementById('prodEditDescCount').textContent = String(desc.length);
+          }
+          if (Array.isArray(d.item.models) && d.item.models.length > 0 && prodState.editorVars.length === 0) {
+            prodState.editorVars = d.item.models;
+            renderProdEditorVars();
+          }
+          if (Array.isArray(d.item.attribute_list) && d.item.attribute_list.length > 0 && prodState.editorAttrs.length === 0) {
+            prodState.editorAttrs = d.item.attribute_list.map((a) => ({
+              attribute_id: a.attribute_id || 0,
+              attribute_name: a.attribute_name || a.original_attribute_name || '',
+              attribute_value: a.attribute_value_list?.[0]?.original_value_name || ''
+            })).filter((a) => a.attribute_name);
+            renderProdEditorAttrs();
+          }
+        }
+        document.getElementById('prodEditorMsg').textContent = '';
+      } catch {
+        document.getElementById('prodEditorMsg').textContent = '';
+      }
+    }
+  }
+}
+
+async function saveProductFromEditor() {
+  const mode = document.getElementById('prodEditMode').value;
+  const name = String(document.getElementById('prodEditName').value || '').trim();
+  if (!name) {
+    switchProdEditorTab('basic');
+    showToast('Judul produk wajib diisi.');
+    return;
+  }
+  const marketplace = document.getElementById('prodEditMarketplace').value || 'Shopee';
+  const shopSel = document.getElementById('prodEditShopSelect');
+  const shopId = String(shopSel?.value || '').trim();
+  const shopName = shopSel?.selectedOptions?.[0]?.dataset?.shopName || getShopDisplayNameById(shopId) || marketplace;
+  const pushShopee = Boolean(document.getElementById('prodEditPushShopee')?.checked);
+  const msgEl = document.getElementById('prodEditorMsg');
+
+  await withButtonLoading('prodEditorSaveBtn', 'Menyimpan...', async () => {
+    const workerBase = getEffectiveWorkerUrl();
+    const isRealShopeeStore = marketplace === 'Shopee' && /^\d+$/.test(shopId) && Boolean(workerBase);
+
+    // Upload any new local images / URLs without image_id when pushing to Shopee
+    const finalImageUrls = [];
+    const finalImageIds = [];
+    for (const img of prodState.editorImages.slice(0, 9)) {
+      let url = img.url || img.dataUrl || '';
+      let imageId = img.image_id || '';
+      if (pushShopee && isRealShopeeStore && !imageId && (img.dataUrl || /^https?:\/\//i.test(url))) {
+        try {
+          if (msgEl) msgEl.textContent = 'Mengunggah gambar ke Shopee...';
+          const upResp = await fetch(`${workerBase}/api/shopee/products/upload-image`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              shop_id: shopId,
+              image_url: img.dataUrl ? '' : url,
+              image_base64: img.dataUrl || '',
+              filename: img.filename || 'product.jpg'
+            })
+          });
+          const upData = await upResp.json().catch(() => ({}));
+          if (upData?.ok && upData.image_id) {
+            imageId = upData.image_id;
+            if (upData.image_url) url = upData.image_url;
+          }
+        } catch {}
+      }
+      if (url) finalImageUrls.push(url);
+      if (imageId) finalImageIds.push(imageId);
+    }
+
+    const vars = prodState.editorVars.filter((v) => String(v.model_name || '').trim());
+    const basePrice = Math.max(0, Number(document.getElementById('prodEditPrice').value || 0));
+    const origPrice = Math.max(basePrice, Number(document.getElementById('prodEditOrigPrice').value || basePrice));
+    const baseStock = Math.max(0, Math.floor(Number(document.getElementById('prodEditStock').value || 0)));
+
+    const productObj = normalizeProductItem({
+      id: mode === 'edit' ? (document.getElementById('prodEditId').value || undefined) : `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      source: mode === 'edit' && prodState.editorOriginal ? prodState.editorOriginal.source : (isRealShopeeStore && pushShopee ? 'shopee_live' : 'local'),
+      marketplace,
+      shop_id: shopId,
+      shop_name: shopName,
+      item_id: mode === 'edit' ? (prodState.editorOriginal?.item_id || '') : '',
+      item_sku: String(document.getElementById('prodEditSku').value || '').trim(),
+      name,
+      description: String(document.getElementById('prodEditDesc').value || '').trim(),
+      category_id: String(document.getElementById('prodEditCategoryId').value || '').trim(),
+      category_name: String(document.getElementById('prodEditCategoryName').value || '').trim(),
+      brand: {
+        brand_id: Number(document.getElementById('prodEditBrandId').value || 0),
+        original_brand_name: String(document.getElementById('prodEditBrandName').value || '').trim()
+      },
+      attribute_list: prodState.editorAttrs.filter((a) => String(a.attribute_name || '').trim()),
+      image_url_list: finalImageUrls,
+      image_id_list: finalImageIds,
+      price: vars.length > 0 ? Math.min(...vars.map((v) => Number(v.price || 0))) : basePrice,
+      original_price: vars.length > 0 ? Math.max(...vars.map((v) => Number(v.original_price || v.price || 0))) : origPrice,
+      stock: vars.length > 0 ? vars.reduce((s, v) => s + Number(v.stock || 0), 0) : baseStock,
+      weight: Math.max(0, Number(document.getElementById('prodEditWeight').value || 100)),
+      dimension: {
+        package_length: Math.max(0, Number(document.getElementById('prodEditLength').value || 0)),
+        package_width: Math.max(0, Number(document.getElementById('prodEditWidth').value || 0)),
+        package_height: Math.max(0, Number(document.getElementById('prodEditHeight').value || 0))
+      },
+      pre_order: {
+        is_pre_order: Boolean(document.getElementById('prodEditPreOrder').checked),
+        days_to_ship: Number(document.getElementById('prodEditDaysToShip').value || 7)
+      },
+      condition: document.getElementById('prodEditCondition').value || 'NEW',
+      models: vars,
+      status: document.getElementById('prodEditStatus').value || 'NORMAL',
+      update_time: Math.floor(Date.now() / 1000)
+    });
+
+    let remoteNote = '';
+    if (pushShopee && isRealShopeeStore) {
+      try {
+        if (mode === 'edit' && productObj.item_id) {
+          const changes = {
+            name: productObj.name,
+            description: productObj.description,
+            item_sku: productObj.item_sku,
+            weight: productObj.weight,
+            dimension: productObj.dimension,
+            pre_order: productObj.pre_order,
+            status: productObj.status === 'DRAFT' ? undefined : productObj.status,
+            price_list: vars.length > 0
+              ? vars.filter((v) => v.model_id).map((v) => ({ model_id: v.model_id, original_price: v.original_price || v.price }))
+              : [{ model_id: 0, original_price: origPrice }],
+            stock_list: vars.length > 0
+              ? vars.filter((v) => v.model_id).map((v) => ({ model_id: v.model_id, stock: v.stock }))
+              : [{ model_id: 0, stock: baseStock }]
+          };
+          if (Number(productObj.category_id) > 0) changes.category_id = Number(productObj.category_id);
+          if (finalImageIds.length > 0) changes.image_id_list = finalImageIds;
+          if (productObj.brand.original_brand_name) changes.brand = productObj.brand;
+          if (vars.some((v) => v.model_id)) {
+            changes.model_list = vars.filter((v) => v.model_id).map((v) => ({ model_id: v.model_id, model_sku: v.model_sku }));
+          }
+          const resp = await fetch(`${workerBase}/api/shopee/products/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ shop_id: shopId, item_id: Number(productObj.item_id), changes })
+          });
+          const res = await resp.json().catch(() => ({}));
+          remoteNote = res.ok ? ' (Tersinkron ke Shopee)' : ` (Tersimpan lokal; catatan Shopee: ${res.error || 'cek Worker'})`;
+        } else if (mode !== 'edit' && productObj.status !== 'DRAFT') {
+          const resp = await fetch(`${workerBase}/api/shopee/products/create`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ shop_id: shopId, item: productObj })
+          });
+          const res = await resp.json().catch(() => ({}));
+          if (res?.ok && res.item_id) {
+            productObj.item_id = String(res.item_id);
+            productObj.id = `shopee_${shopId}_${res.item_id}`;
+            productObj.source = 'shopee_live';
+            remoteNote = ` (Dibuat di Shopee #${res.item_id})`;
+          } else {
+            remoteNote = ` (Disimpan lokal; catatan Shopee: ${res.message || res.error || 'cek kategori/gambar'})`;
+          }
+        }
+      } catch (err) {
+        remoteNote = ` (Disimpan lokal; gagal kirim ke Shopee: ${err.message})`;
+      }
+    }
+
+    const idx = prodState.localItems.findIndex((x) => x.id === productObj.id);
+    if (idx >= 0) prodState.localItems[idx] = productObj;
+    else prodState.localItems.unshift(productObj);
+    prodState.deletedIds.delete(productObj.id);
+
+    rebuildMergedProducts();
+    populateProdFilterDropdowns();
+    renderProductsPage();
+    await saveProdCatalog(true);
+    closeModal('productEditorModal');
+    showToast(`Produk "${productObj.name.slice(0, 32)}" disimpan${remoteNote}.`);
+  });
+}
+
+// --- Delete Product (2-click safe confirmation without window.alert/confirm) ---
+async function handleDeleteProduct(productId) {
+  const item = prodState.items.find((x) => x.id === productId);
+  if (!item) return;
+  if (prodState.pendingDeleteId !== productId || (Date.now() - prodState.pendingDeleteAt) >= 5000) {
+    prodState.pendingDeleteId = productId;
+    prodState.pendingDeleteAt = Date.now();
+    renderProductsPage();
+    showToast('Klik "Yakin Hapus?" lagi dalam 5 detik untuk menghapus produk.');
+    return;
+  }
+  prodState.pendingDeleteId = '';
+  const workerBase = getEffectiveWorkerUrl();
+  let remoteMsg = '';
+  if (item.marketplace === 'Shopee' && item.item_id && /^\d+$/.test(item.shop_id) && workerBase && item.source === 'shopee_live') {
+    try {
+      const resp = await fetch(`${workerBase}/api/shopee/products/delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shop_id: item.shop_id, item_id: Number(item.item_id) })
+      });
+      const res = await resp.json().catch(() => ({}));
+      remoteMsg = res.ok ? ' (Dihapus dari Shopee)' : ` (Dihapus lokal; Shopee: ${res.message || res.error})`;
+    } catch (err) {
+      remoteMsg = ` (Dihapus lokal; Shopee gagal: ${err.message})`;
+    }
+  }
+  prodState.deletedIds.add(item.id);
+  prodState.localItems = prodState.localItems.filter((x) => x.id !== item.id);
+  prodState.selectedIds.delete(item.id);
+  rebuildMergedProducts();
+  renderProductsPage();
+  await saveProdCatalog(true);
+  showToast(`Produk dihapus${remoteMsg}.`);
+}
+
+// --- Copy Product Modal (to Clipboard or Another Marketplace/Store) ---
+function openProductCopyModal(ids) {
+  const list = Array.isArray(ids) ? ids.filter((id) => prodState.items.some((x) => x.id === id)) : [];
+  if (list.length === 0) return;
+  prodState.copyIds = list;
+  document.getElementById('prodCopyModalTitle').textContent = list.length === 1 ? 'Copy Produk' : `Copy ${list.length} Produk`;
+  const first = prodState.items.find((x) => x.id === list[0]);
+  document.getElementById('prodCopySummary').textContent = list.length === 1
+    ? `${first.name} (${first.marketplace} · ${first.shop_name})`
+    : `${list.length} produk siap disalin ke clipboard atau ke toko / marketplace lain.`;
+  const mktSel = document.getElementById('prodCopyTargetMarketplace');
+  populateProdStoreSelect('prodCopyTargetStore', mktSel?.value || 'Shopee', false, `${mktSel?.value || 'Shopee'} Store`);
+  openModal('productCopyModal');
+}
+
+// --- Pure Bulk Edit Transformation Engine (also unit-testable) ---
+function computeBulkEditedProduct(prod, rule) {
+  const next = JSON.parse(JSON.stringify(prod));
+  const changedFields = [];
+  const roundTo = Math.max(1, Number(rule.priceRound || 1));
+  const applyRound = (v) => Math.max(0, Math.round(v / roundTo) * roundTo);
+
+  if (rule.title?.enabled) {
+    const v1 = String(rule.title.val1 || '');
+    const v2 = String(rule.title.val2 || '');
+    let name = next.name;
+    if (rule.title.mode === 'prefix') name = `${v1}${name}`;
+    else if (rule.title.mode === 'suffix') name = `${name}${v1}`;
+    else if (rule.title.mode === 'replace' && v1) name = name.split(v1).join(v2);
+    else if (rule.title.mode === 'set' && v1) name = v1;
+    name = name.trim().slice(0, 200);
+    if (name !== next.name) { next.name = name; changedFields.push('Judul'); }
+  }
+
+  if (rule.desc?.enabled) {
+    const v1 = String(rule.desc.val1 || '');
+    const v2 = String(rule.desc.val2 || '');
+    let desc = String(next.description || '');
+    if (rule.desc.mode === 'append') desc = desc ? `${desc}\n\n${v1}` : v1;
+    else if (rule.desc.mode === 'prepend') desc = desc ? `${v1}\n\n${desc}` : v1;
+    else if (rule.desc.mode === 'replace' && v1) desc = desc.split(v1).join(v2);
+    else if (rule.desc.mode === 'set') desc = v1;
+    if (desc !== next.description) { next.description = desc; changedFields.push('Deskripsi'); }
+  }
+
+  if (rule.images?.enabled) {
+    const urls = String(rule.images.urls || '')
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter((s) => /^https?:\/\//i.test(s) || /^data:image\//i.test(s));
+    let list = Array.isArray(next.image_url_list) ? [...next.image_url_list] : [];
+    if (rule.images.mode === 'clear') list = [];
+    else if (rule.images.mode === 'replace') list = urls.slice(0, 9);
+    else if (rule.images.mode === 'prepend') list = [...urls, ...list].slice(0, 9);
+    else if (rule.images.mode === 'append') list = [...list, ...urls].slice(0, 9);
+    next.image_url_list = list;
+    next.image_url = list[0] || '';
+    if (rule.images.mode === 'replace' || rule.images.mode === 'clear') next.image_id_list = [];
+    changedFields.push('Gambar');
+  }
+
+  if (rule.category?.enabled) {
+    if (rule.category.category_id) { next.category_id = String(rule.category.category_id).trim(); changedFields.push('Kategori'); }
+    if (rule.category.category_name) { next.category_name = String(rule.category.category_name).trim(); if (!changedFields.includes('Kategori')) changedFields.push('Kategori'); }
+    if (rule.category.brand_name) {
+      next.brand = { brand_id: next.brand?.brand_id || 0, original_brand_name: String(rule.category.brand_name).trim() };
+      changedFields.push('Merek');
+    }
+  }
+
+  if (rule.attr?.enabled) {
+    const aName = String(rule.attr.name || '').trim();
+    const aVal = String(rule.attr.value || '').trim();
+    let list = Array.isArray(next.attribute_list) ? [...next.attribute_list] : [];
+    if (rule.attr.mode === 'replace' && aName) {
+      list = [{ attribute_id: 0, attribute_name: aName, attribute_value: aVal }];
+      changedFields.push('Atribut');
+    } else if (rule.attr.mode === 'remove' && aName) {
+      list = list.filter((a) => String(a.attribute_name || '').toLowerCase() !== aName.toLowerCase());
+      changedFields.push('Atribut');
+    } else if (rule.attr.mode === 'upsert' && aName) {
+      const idx = list.findIndex((a) => String(a.attribute_name || '').toLowerCase() === aName.toLowerCase());
+      if (idx >= 0) list[idx] = { ...list[idx], attribute_value: aVal };
+      else list.push({ attribute_id: 0, attribute_name: aName, attribute_value: aVal });
+      changedFields.push('Atribut');
+    }
+    next.attribute_list = list;
+  }
+
+  if (rule.sku?.enabled) {
+    const v1 = String(rule.sku.val1 || '');
+    const v2 = String(rule.sku.val2 || '');
+    const txSku = (cur) => {
+      const s = String(cur || '');
+      if (rule.sku.mode === 'prefix') return `${v1}${s}`;
+      if (rule.sku.mode === 'suffix') return `${s}${v1}`;
+      if (rule.sku.mode === 'replace' && v1) return s.split(v1).join(v2);
+      if (rule.sku.mode === 'set' && v1) return v1;
+      return s;
+    };
+    next.item_sku = txSku(next.item_sku);
+    if (rule.sku.includeModels && Array.isArray(next.models)) {
+      next.models = next.models.map((m) => ({ ...m, model_sku: txSku(m.model_sku) }));
+    }
+    changedFields.push('SKU');
+  }
+
+  if (rule.price?.enabled && Number.isFinite(Number(rule.price.val))) {
+    const amt = Number(rule.price.val);
+    const txPrice = (cur) => {
+      const p = Number(cur || 0);
+      if (rule.price.mode === 'add_pct') return applyRound(p * (1 + amt / 100));
+      if (rule.price.mode === 'sub_pct') return applyRound(p * (1 - amt / 100));
+      if (rule.price.mode === 'add_amt') return applyRound(p + amt);
+      if (rule.price.mode === 'sub_amt') return applyRound(p - amt);
+      if (rule.price.mode === 'set') return applyRound(amt);
+      return p;
+    };
+    next.price = Math.max(0, txPrice(next.price));
+    next.original_price = Math.max(next.price, txPrice(next.original_price || prod.price));
+    if (Array.isArray(next.models) && next.models.length > 0) {
+      next.models = next.models.map((m) => {
+        const np = Math.max(0, txPrice(m.price));
+        return { ...m, price: np, original_price: Math.max(np, txPrice(m.original_price || m.price)) };
+      });
+      next.price = Math.min(...next.models.map((m) => m.price));
+    }
+    changedFields.push('Harga');
+  }
+
+  if (rule.stock?.enabled && Number.isFinite(Number(rule.stock.val))) {
+    const amt = Math.max(0, Math.floor(Number(rule.stock.val)));
+    const txStock = (cur) => {
+      const s = Math.floor(Number(cur || 0));
+      if (rule.stock.mode === 'add') return Math.max(0, s + amt);
+      if (rule.stock.mode === 'sub') return Math.max(0, s - amt);
+      return amt;
+    };
+    if (Array.isArray(next.models) && next.models.length > 0) {
+      next.models = next.models.map((m) => ({ ...m, stock: txStock(m.stock) }));
+      next.stock = next.models.reduce((acc, m) => acc + m.stock, 0);
+    } else {
+      next.stock = txStock(next.stock);
+    }
+    changedFields.push('Stok');
+  }
+
+  if (rule.shipping?.enabled) {
+    if (Number(rule.shipping.weight) > 0) { next.weight = Number(rule.shipping.weight); changedFields.push('Berat'); }
+    if (Number(rule.shipping.length) > 0 || Number(rule.shipping.width) > 0 || Number(rule.shipping.height) > 0) {
+      next.dimension = {
+        package_length: Number(rule.shipping.length) || next.dimension.package_length,
+        package_width: Number(rule.shipping.width) || next.dimension.package_width,
+        package_height: Number(rule.shipping.height) || next.dimension.package_height
+      };
+      changedFields.push('Dimensi');
+    }
+  }
+
+  if (rule.status?.enabled) {
+    if (rule.status.status) { next.status = rule.status.status; changedFields.push('Status'); }
+    if (rule.status.preOrder === 'on') {
+      next.pre_order = { is_pre_order: true, days_to_ship: Math.max(3, Math.min(30, Number(rule.status.daysToShip || 7))) };
+      changedFields.push('Pre-Order');
+    } else if (rule.status.preOrder === 'off') {
+      next.pre_order = { is_pre_order: false, days_to_ship: 2 };
+      changedFields.push('Pre-Order');
+    }
+  }
+
+  next.update_time = Math.floor(Date.now() / 1000);
+  return { next, changedFields };
+}
+
+function readBulkRuleFromForm() {
+  return {
+    title: {
+      enabled: Boolean(document.getElementById('bkEnableTitle')?.checked),
+      mode: document.getElementById('bkTitleMode')?.value || 'prefix',
+      val1: document.getElementById('bkTitleVal1')?.value || '',
+      val2: document.getElementById('bkTitleVal2')?.value || ''
+    },
+    desc: {
+      enabled: Boolean(document.getElementById('bkEnableDesc')?.checked),
+      mode: document.getElementById('bkDescMode')?.value || 'append',
+      val1: document.getElementById('bkDescVal1')?.value || '',
+      val2: document.getElementById('bkDescVal2')?.value || ''
+    },
+    images: {
+      enabled: Boolean(document.getElementById('bkEnableImages')?.checked),
+      mode: document.getElementById('bkImageMode')?.value || 'append',
+      urls: document.getElementById('bkImageUrls')?.value || ''
+    },
+    category: {
+      enabled: Boolean(document.getElementById('bkEnableCategory')?.checked),
+      category_id: document.getElementById('bkCategoryId')?.value || '',
+      category_name: document.getElementById('bkCategoryName')?.value || '',
+      brand_name: document.getElementById('bkBrandName')?.value || ''
+    },
+    attr: {
+      enabled: Boolean(document.getElementById('bkEnableAttr')?.checked),
+      mode: document.getElementById('bkAttrMode')?.value || 'upsert',
+      name: document.getElementById('bkAttrName')?.value || '',
+      value: document.getElementById('bkAttrValue')?.value || ''
+    },
+    sku: {
+      enabled: Boolean(document.getElementById('bkEnableSku')?.checked),
+      mode: document.getElementById('bkSkuMode')?.value || 'prefix',
+      val1: document.getElementById('bkSkuVal1')?.value || '',
+      val2: document.getElementById('bkSkuVal2')?.value || '',
+      includeModels: Boolean(document.getElementById('bkSkuIncludeModels')?.checked)
+    },
+    price: {
+      enabled: Boolean(document.getElementById('bkEnablePrice')?.checked),
+      mode: document.getElementById('bkPriceMode')?.value || 'add_pct',
+      val: Number(document.getElementById('bkPriceVal')?.value || 0)
+    },
+    priceRound: Number(document.getElementById('bkPriceRound')?.value || 1),
+    stock: {
+      enabled: Boolean(document.getElementById('bkEnableStock')?.checked),
+      mode: document.getElementById('bkStockMode')?.value || 'set',
+      val: Number(document.getElementById('bkStockVal')?.value || 0)
+    },
+    shipping: {
+      enabled: Boolean(document.getElementById('bkEnableShipping')?.checked),
+      weight: Number(document.getElementById('bkWeight')?.value || 0),
+      length: Number(document.getElementById('bkLength')?.value || 0),
+      width: Number(document.getElementById('bkWidth')?.value || 0),
+      height: Number(document.getElementById('bkHeight')?.value || 0)
+    },
+    status: {
+      enabled: Boolean(document.getElementById('bkEnableStatus')?.checked),
+      status: document.getElementById('bkStatusVal')?.value || '',
+      preOrder: document.getElementById('bkPreOrderVal')?.value || '',
+      daysToShip: Number(document.getElementById('bkDaysToShip')?.value || 7)
+    }
+  };
+}
+
+function renderBulkEditPreview() {
+  const wrap = document.getElementById('prodBulkPreviewWrap');
+  if (!wrap) return;
+  const rule = readBulkRuleFromForm();
+  const targets = prodState.items.filter((p) => prodState.selectedIds.has(p.id));
+  if (targets.length === 0) {
+    wrap.innerHTML = '<div style="padding:12px;color:var(--text-muted);font-size:12px;">Tidak ada produk terpilih.</div>';
+    return;
+  }
+  const rows = targets.slice(0, 40).map((orig) => {
+    const { next, changedFields } = computeBulkEditedProduct(orig, rule);
+    const diffs = [];
+    if (orig.name !== next.name) diffs.push(`<div><span class="prod-diff-old">${escHtml(orig.name)}</span> → <span class="prod-diff-new">${escHtml(next.name)}</span></div>`);
+    if (orig.item_sku !== next.item_sku) diffs.push(`<div>SKU: <span class="prod-diff-old">${escHtml(orig.item_sku || '-')}</span> → <span class="prod-diff-new">${escHtml(next.item_sku || '-')}</span></div>`);
+    if (orig.price !== next.price) diffs.push(`<div>Harga: <span class="prod-diff-old">${escHtml(fmtProdRp(orig.price))}</span> → <span class="prod-diff-new">${escHtml(fmtProdRp(next.price))}</span></div>`);
+    if (orig.stock !== next.stock) diffs.push(`<div>Stok: <span class="prod-diff-old">${orig.stock}</span> → <span class="prod-diff-new">${next.stock}</span></div>`);
+    if (orig.status !== next.status) diffs.push(`<div>Status: <span class="prod-diff-old">${escHtml(orig.status)}</span> → <span class="prod-diff-new">${escHtml(next.status)}</span></div>`);
+    if (orig.weight !== next.weight) diffs.push(`<div>Berat: <span class="prod-diff-old">${orig.weight}g</span> → <span class="prod-diff-new">${next.weight}g</span></div>`);
+    if (orig.description !== next.description) diffs.push(`<div>Deskripsi: <span class="prod-diff-new">${next.description.length} karakter (diperbarui)</span></div>`);
+    if (orig.image_url_list.join('|') !== next.image_url_list.join('|')) diffs.push(`<div>Gambar: <span class="prod-diff-new">${next.image_url_list.length} gambar</span></div>`);
+    if (changedFields.includes('Kategori') || changedFields.includes('Merek')) diffs.push(`<div>Kat/Merek: <span class="prod-diff-new">${escHtml(next.category_name || next.category_id || '-')} · ${escHtml(next.brand?.original_brand_name || '-')}</span></div>`);
+    if (changedFields.includes('Atribut')) diffs.push(`<div>Atribut: <span class="prod-diff-new">${next.attribute_list.length} atribut</span></div>`);
+    if (changedFields.includes('Pre-Order')) diffs.push(`<div>Pre-Order: <span class="prod-diff-new">${next.pre_order.is_pre_order ? `${next.pre_order.days_to_ship} hari` : 'Nonaktif'}</span></div>`);
+    return `<tr>
+      <td style="width:220px;"><strong>${escHtml(orig.name)}</strong><div style="color:var(--text-muted);font-size:10.5px;">${escHtml(orig.marketplace)} · ${escHtml(orig.shop_name)}</div></td>
+      <td>${diffs.length ? diffs.join('') : '<span style="color:var(--text-muted);">Belum ada perubahan</span>'}</td>
+    </tr>`;
+  });
+  wrap.innerHTML = `<table class="prod-preview-table"><thead><tr><th>Produk</th><th>Perubahan</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+
+async function applyBulkEditChanges() {
+  const targets = prodState.items.filter((p) => prodState.selectedIds.has(p.id));
+  if (targets.length === 0) return showToast('Pilih minimal 1 produk.');
+  const rule = readBulkRuleFromForm();
+  const pushShopee = Boolean(document.getElementById('bkPushShopee')?.checked);
+  const workerBase = getEffectiveWorkerUrl();
+  const progEl = document.getElementById('prodBulkProgress');
+  const resEl = document.getElementById('prodBulkResultMsg');
+  if (progEl) progEl.style.display = 'block';
+
+  await withButtonLoading('prodBulkApplyBtn', 'Menerapkan...', async () => {
+    let done = 0;
+    let remoteOk = 0;
+    let remoteFail = 0;
+
+    for (let i = 0; i < targets.length; i += 3) {
+      const batch = targets.slice(i, i + 3);
+      await Promise.all(batch.map(async (orig) => {
+        const { next, changedFields } = computeBulkEditedProduct(orig, rule);
+        if (changedFields.length === 0) { done++; return; }
+
+        if (pushShopee && orig.marketplace === 'Shopee' && orig.item_id && /^\d+$/.test(orig.shop_id) && workerBase && orig.source === 'shopee_live') {
+          const changes = {};
+          if (changedFields.includes('Judul')) changes.name = next.name;
+          if (changedFields.includes('Deskripsi')) changes.description = next.description;
+          if (changedFields.includes('SKU')) {
+            changes.item_sku = next.item_sku;
+            if (Array.isArray(next.models) && next.models.some((m) => m.model_id)) {
+              changes.model_list = next.models.filter((m) => m.model_id).map((m) => ({ model_id: m.model_id, model_sku: m.model_sku }));
+            }
+          }
+          if (changedFields.includes('Kategori') && Number(next.category_id) > 0) changes.category_id = Number(next.category_id);
+          if (changedFields.includes('Merek')) changes.brand = next.brand;
+          if (changedFields.includes('Berat')) changes.weight = next.weight;
+          if (changedFields.includes('Dimensi')) changes.dimension = next.dimension;
+          if (changedFields.includes('Status') && ['NORMAL', 'UNLIST'].includes(next.status)) changes.status = next.status;
+          if (changedFields.includes('Pre-Order')) changes.pre_order = next.pre_order;
+          if (changedFields.includes('Harga')) {
+            changes.price_list = next.models.length > 0 && next.models.some((m) => m.model_id)
+              ? next.models.filter((m) => m.model_id).map((m) => ({ model_id: m.model_id, original_price: m.original_price || m.price }))
+              : [{ model_id: 0, original_price: next.original_price || next.price }];
+          }
+          if (changedFields.includes('Stok')) {
+            changes.stock_list = next.models.length > 0 && next.models.some((m) => m.model_id)
+              ? next.models.filter((m) => m.model_id).map((m) => ({ model_id: m.model_id, stock: m.stock }))
+              : [{ model_id: 0, stock: next.stock }];
+          }
+          try {
+            const resp = await fetch(`${workerBase}/api/shopee/products/update`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ shop_id: orig.shop_id, item_id: Number(orig.item_id), changes })
+            });
+            const r = await resp.json().catch(() => ({}));
+            if (r?.ok) remoteOk++;
+            else remoteFail++;
+          } catch {
+            remoteFail++;
+          }
+        }
+
+        const idx = prodState.localItems.findIndex((x) => x.id === next.id);
+        if (idx >= 0) prodState.localItems[idx] = next;
+        else prodState.localItems.push(next);
+        done++;
+      }));
+      if (progEl) progEl.textContent = `Memproses ${done} / ${targets.length} produk...`;
+    }
+
+    rebuildMergedProducts();
+    populateProdFilterDropdowns();
+    renderProductsPage();
+    await saveProdCatalog(true);
+    const summary = `Selesai: ${done} produk diperbarui${(remoteOk || remoteFail) ? ` · Shopee OK: ${remoteOk}, Gagal: ${remoteFail}` : ''}.`;
+    if (resEl) resEl.textContent = summary;
+    if (progEl) progEl.textContent = summary;
+    showToast(summary);
+  });
+}
+
+function exportProductsCsv() {
+  const rows = prodState.selectedIds.size > 0
+    ? prodState.items.filter((p) => prodState.selectedIds.has(p.id))
+    : getFilteredProducts();
+  if (rows.length === 0) return showToast('Tidak ada produk untuk diexport.');
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Marketplace', 'Toko', 'Item ID', 'Judul', 'SKU', 'Variasi', 'Harga', 'Stok', 'Status', 'Kategori', 'Berat (g)', 'Gambar'].map(csvEsc).join(',')];
+  for (const p of rows) {
+    if (p.models.length > 0) {
+      for (const m of p.models) {
+        lines.push([p.marketplace, p.shop_name, p.item_id, p.name, m.model_sku || p.item_sku, m.model_name, m.price, m.stock, p.status, p.category_name || p.category_id, p.weight, p.image_url].map(csvEsc).join(','));
+      }
+    } else {
+      lines.push([p.marketplace, p.shop_name, p.item_id, p.name, p.item_sku, '-', p.price, p.stock, p.status, p.category_name || p.category_id, p.weight, p.image_url].map(csvEsc).join(','));
+    }
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `nextseller-products-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  showToast(`Exported ${rows.length} produk ke CSV.`);
+}
+
+// --- Products Event Listeners ---
+onId('prodSyncBtn', 'click', () => withButtonLoading('prodSyncBtn', 'Sync...', () => syncProductsFromAllStores(true)));
+onId('prodAddBtn', 'click', () => openProductEditor('add'));
+onId('prodExportCsvBtn', 'click', exportProductsCsv);
+onId('prodSearchInput', 'input', (e) => { prodState.filters.search = e.target.value || ''; prodState.page = 1; renderProductsPage(); });
+onId('prodMarketplaceFilter', 'change', (e) => { prodState.filters.marketplace = e.target.value; prodState.filters.store = 'All'; prodState.page = 1; populateProdFilterDropdowns(); renderProductsPage(); });
+onId('prodStoreFilter', 'change', (e) => { prodState.filters.store = e.target.value; prodState.page = 1; renderProductsPage(); });
+onId('prodStatusFilter', 'change', (e) => { prodState.filters.status = e.target.value; prodState.page = 1; renderProductsPage(); });
+onId('prodCategoryFilter', 'change', (e) => { prodState.filters.category = e.target.value; prodState.page = 1; renderProductsPage(); });
+onId('prodSortSelect', 'change', (e) => { prodState.filters.sort = e.target.value; prodState.page = 1; renderProductsPage(); });
+
+onId('prodSelectAllPageChk', 'change', (e) => {
+  const filtered = getFilteredProducts();
+  const start = (prodState.page - 1) * prodState.pageSize;
+  const pageItems = filtered.slice(start, start + prodState.pageSize);
+  for (const p of pageItems) {
+    if (e.target.checked) prodState.selectedIds.add(p.id);
+    else prodState.selectedIds.delete(p.id);
+  }
+  renderProductsPage();
+});
+onId('prodSelectAllFilteredBtn', 'click', () => {
+  for (const p of getFilteredProducts()) prodState.selectedIds.add(p.id);
+  renderProductsPage();
+});
+onId('prodClearSelectionBtn', 'click', () => {
+  prodState.selectedIds.clear();
+  renderProductsPage();
+});
+
+onId('prodBulkEditBtn', 'click', () => {
+  if (prodState.selectedIds.size === 0) return;
+  document.getElementById('prodBulkModalCount').textContent = String(prodState.selectedIds.size);
+  document.getElementById('prodBulkProgress').style.display = 'none';
+  document.getElementById('prodBulkResultMsg').textContent = '';
+  renderBulkEditPreview();
+  openModal('productBulkEditModal');
+});
+onId('prodBulkPreviewBtn', 'click', renderBulkEditPreview);
+onId('prodBulkApplyBtn', 'click', applyBulkEditChanges);
+onId('prodBulkCopyStoreBtn', 'click', () => openProductCopyModal(Array.from(prodState.selectedIds)));
+onId('prodBulkDuplicateBtn', 'click', async () => {
+  const ids = Array.from(prodState.selectedIds);
+  if (ids.length === 0) return;
+  for (const id of ids) {
+    const orig = prodState.items.find((x) => x.id === id);
+    if (!orig) continue;
+    const dup = normalizeProductItem({
+      ...JSON.parse(JSON.stringify(orig)),
+      id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      source: 'local',
+      item_id: '',
+      name: `${orig.name} (Copy)`.slice(0, 120),
+      item_sku: orig.item_sku ? `${orig.item_sku}-COPY` : '',
+      status: 'DRAFT',
+      update_time: Math.floor(Date.now() / 1000)
+    });
+    prodState.localItems.unshift(dup);
+  }
+  rebuildMergedProducts();
+  renderProductsPage();
+  await saveProdCatalog(true);
+  showToast(`${ids.length} produk berhasil diduplikasi sebagai Draft.`);
+});
+onId('prodBulkDeleteBtn', 'click', async () => {
+  const ids = Array.from(prodState.selectedIds);
+  if (ids.length === 0) return;
+  if (prodState.pendingDeleteId !== '__BULK__' || (Date.now() - prodState.pendingDeleteAt) >= 5000) {
+    prodState.pendingDeleteId = '__BULK__';
+    prodState.pendingDeleteAt = Date.now();
+    showToast(`Klik "Hapus" sekali lagi untuk menghapus ${ids.length} produk terpilih.`);
+    return;
+  }
+  prodState.pendingDeleteId = '';
+  for (const id of ids) {
+    prodState.deletedIds.add(id);
+    prodState.localItems = prodState.localItems.filter((x) => x.id !== id);
+    prodState.selectedIds.delete(id);
+  }
+  rebuildMergedProducts();
+  renderProductsPage();
+  await saveProdCatalog(true);
+  showToast(`${ids.length} produk dihapus dari katalog.`);
+});
+
+// Delegated clicks inside table & mobile cards
+document.getElementById('module-products')?.addEventListener('click', (e) => {
+  const toggleBtn = e.target.closest('[data-prod-toggle-var]');
+  if (toggleBtn) {
+    const id = toggleBtn.dataset.prodToggleVar;
+    if (prodState.expandedIds.has(id)) prodState.expandedIds.delete(id);
+    else prodState.expandedIds.add(id);
+    renderProductsPage();
+    return;
+  }
+  const editBtn = e.target.closest('[data-prod-edit]');
+  if (editBtn) return openProductEditor('edit', editBtn.dataset.prodEdit);
+  const dupBtn = e.target.closest('[data-prod-dup]');
+  if (dupBtn) return openProductEditor('duplicate', dupBtn.dataset.prodDup);
+  const copyBtn = e.target.closest('[data-prod-copy]');
+  if (copyBtn) return openProductCopyModal([copyBtn.dataset.prodCopy]);
+  const delBtn = e.target.closest('[data-prod-del]');
+  if (delBtn) return handleDeleteProduct(delBtn.dataset.prodDel);
+});
+document.getElementById('module-products')?.addEventListener('change', (e) => {
+  const chk = e.target.closest('.prod-row-chk');
+  if (!chk) return;
+  const id = chk.dataset.prodId;
+  if (chk.checked) prodState.selectedIds.add(id);
+  else prodState.selectedIds.delete(id);
+  renderProductsPage();
+});
+
+// Editor modal events
+onId('prodEditorTabs', 'click', (e) => {
+  const btn = e.target.closest('[data-prod-tab]');
+  if (btn) switchProdEditorTab(btn.dataset.prodTab);
+});
+onId('prodEditMarketplace', 'change', (e) => populateProdStoreSelect('prodEditShopSelect', e.target.value, false, `${e.target.value} Store`));
+onId('prodEditName', 'input', (e) => { const c = document.getElementById('prodEditNameCount'); if (c) c.textContent = String((e.target.value || '').length); });
+onId('prodEditDesc', 'input', (e) => { const c = document.getElementById('prodEditDescCount'); if (c) c.textContent = String((e.target.value || '').length); });
+onId('prodEditorSaveBtn', 'click', saveProductFromEditor);
+
+onId('prodEditAddImageUrlBtn', 'click', () => {
+  const inp = document.getElementById('prodEditImageUrlInput');
+  const url = String(inp?.value || '').trim();
+  if (!/^https?:\/\//i.test(url)) return showToast('Masukkan URL gambar yang diawali http:// atau https://');
+  if (prodState.editorImages.length >= 9) return showToast('Maksimal 9 gambar per produk.');
+  prodState.editorImages.push({ url, image_id: '' });
+  inp.value = '';
+  renderProdEditorImages();
+});
+onId('prodEditImageFileInput', 'change', (e) => {
+  const files = Array.from(e.target.files || []);
+  for (const file of files) {
+    if (prodState.editorImages.length >= 9) break;
+    const reader = new FileReader();
+    reader.onload = () => {
+      prodState.editorImages.push({ url: '', dataUrl: String(reader.result || ''), filename: file.name, image_id: '' });
+      renderProdEditorImages();
+    };
+    reader.readAsDataURL(file);
+  }
+  e.target.value = '';
+});
+onId('prodEditImageGrid', 'click', (e) => {
+  const left = e.target.closest('[data-img-left]');
+  if (left) {
+    const i = Number(left.dataset.imgLeft);
+    if (i > 0) { const t = prodState.editorImages[i - 1]; prodState.editorImages[i - 1] = prodState.editorImages[i]; prodState.editorImages[i] = t; renderProdEditorImages(); }
+    return;
+  }
+  const right = e.target.closest('[data-img-right]');
+  if (right) {
+    const i = Number(right.dataset.imgRight);
+    if (i < prodState.editorImages.length - 1) { const t = prodState.editorImages[i + 1]; prodState.editorImages[i + 1] = prodState.editorImages[i]; prodState.editorImages[i] = t; renderProdEditorImages(); }
+    return;
+  }
+  const del = e.target.closest('[data-img-del]');
+  if (del) { prodState.editorImages.splice(Number(del.dataset.imgDel), 1); renderProdEditorImages(); }
+});
+
+onId('prodEditAddAttrBtn', 'click', () => {
+  prodState.editorAttrs.push({ attribute_id: 0, attribute_name: '', attribute_value: '' });
+  renderProdEditorAttrs();
+});
+onId('prodEditAttrList', 'input', (e) => {
+  if (e.target.dataset.attrName !== undefined) prodState.editorAttrs[Number(e.target.dataset.attrName)].attribute_name = e.target.value;
+  if (e.target.dataset.attrVal !== undefined) prodState.editorAttrs[Number(e.target.dataset.attrVal)].attribute_value = e.target.value;
+});
+onId('prodEditAttrList', 'click', (e) => {
+  const del = e.target.closest('[data-attr-del]');
+  if (del) { prodState.editorAttrs.splice(Number(del.dataset.attrDel), 1); renderProdEditorAttrs(); }
+});
+
+onId('prodEditAddVarBtn', 'click', () => {
+  prodState.editorVars.push({ model_id: null, model_name: '', model_sku: '', price: Number(document.getElementById('prodEditPrice')?.value || 0), original_price: Number(document.getElementById('prodEditOrigPrice')?.value || 0), stock: 0 });
+  renderProdEditorVars();
+});
+onId('prodEditVarList', 'input', (e) => {
+  if (e.target.dataset.varName !== undefined) prodState.editorVars[Number(e.target.dataset.varName)].model_name = e.target.value;
+  if (e.target.dataset.varSku !== undefined) prodState.editorVars[Number(e.target.dataset.varSku)].model_sku = e.target.value;
+  if (e.target.dataset.varPrice !== undefined) {
+    const i = Number(e.target.dataset.varPrice);
+    prodState.editorVars[i].price = Number(e.target.value || 0);
+    prodState.editorVars[i].original_price = Math.max(prodState.editorVars[i].price, Number(prodState.editorVars[i].original_price || 0));
+  }
+  if (e.target.dataset.varStock !== undefined) prodState.editorVars[Number(e.target.dataset.varStock)].stock = Math.max(0, Math.floor(Number(e.target.value || 0)));
+});
+onId('prodEditVarList', 'click', (e) => {
+  const del = e.target.closest('[data-var-del]');
+  if (del) { prodState.editorVars.splice(Number(del.dataset.varDel), 1); renderProdEditorVars(); }
+});
+
+onId('prodLoadCategoriesBtn', 'click', async () => {
+  const base = getEffectiveWorkerUrl();
+  if (!base) return showToast('URL Cloudflare Worker belum diatur.');
+  const shopId = document.getElementById('prodEditShopSelect')?.value || '';
+  await withButtonLoading('prodLoadCategoriesBtn', 'Memuat...', async () => {
+    try {
+      const resp = await fetch(`${base}/api/shopee/categories?shop_id=${encodeURIComponent(/^\d+$/.test(shopId) ? shopId : '')}`);
+      const d = await resp.json();
+      const cats = Array.isArray(d?.categories) ? d.categories : [];
+      prodState.categories = cats;
+      const dl = document.getElementById('prodCategoryDatalist');
+      if (dl) {
+        dl.innerHTML = cats.slice(0, 600).map((c) => `<option value="${escHtml(c.display_category_name || c.original_category_name)}" data-cat-id="${c.category_id}">${c.category_id}</option>`).join('');
+      }
+      showToast(cats.length ? `${cats.length} kategori Shopee dimuat.` : (d?.message || 'Kategori Shopee kosong.'));
+    } catch (err) {
+      showToast('Gagal memuat kategori: ' + err.message);
+    }
+  });
+});
+onId('prodEditCategoryName', 'change', (e) => {
+  const match = prodState.categories.find((c) => (c.display_category_name || c.original_category_name) === e.target.value);
+  if (match) document.getElementById('prodEditCategoryId').value = String(match.category_id);
+});
+onId('prodLoadAttributesBtn', 'click', async () => {
+  const base = getEffectiveWorkerUrl();
+  const catId = String(document.getElementById('prodEditCategoryId')?.value || '').trim();
+  if (!base || !catId) return showToast('Isi ID Kategori terlebih dahulu.');
+  const shopId = document.getElementById('prodEditShopSelect')?.value || '';
+  await withButtonLoading('prodLoadAttributesBtn', 'Memuat...', async () => {
+    try {
+      const resp = await fetch(`${base}/api/shopee/category-attributes?shop_id=${encodeURIComponent(/^\d+$/.test(shopId) ? shopId : '')}&category_id=${encodeURIComponent(catId)}`);
+      const d = await resp.json();
+      const attrs = Array.isArray(d?.attributes) ? d.attributes : [];
+      if (attrs.length === 0) return showToast(d?.message || 'Tidak ada atribut tambahan untuk kategori ini.');
+      for (const a of attrs.slice(0, 12)) {
+        const name = a.name || a.display_attribute_name || a.original_attribute_name || '';
+        if (!name || prodState.editorAttrs.some((x) => x.attribute_name === name)) continue;
+        prodState.editorAttrs.push({
+          attribute_id: a.attribute_id || 0,
+          attribute_name: name,
+          attribute_value: a.attribute_value_list?.[0]?.display_value_name || a.attribute_value_list?.[0]?.original_value_name || ''
+        });
+      }
+      renderProdEditorAttrs();
+      showToast(`${attrs.length} atribut kategori dimuat.`);
+    } catch (err) {
+      showToast('Gagal memuat atribut: ' + err.message);
+    }
+  });
+});
+
+// Copy modal events
+onId('prodCopyTargetMarketplace', 'change', (e) => populateProdStoreSelect('prodCopyTargetStore', e.target.value, false, `${e.target.value} Store`));
+onId('prodCopyClipboardTextBtn', 'click', async () => {
+  const items = prodState.copyIds.map((id) => prodState.items.find((x) => x.id === id)).filter(Boolean);
+  const txt = items.map((p) => [
+    `Judul: ${p.name}`,
+    `SKU: ${p.item_sku || '-'}`,
+    `Harga: ${fmtProdRp(p.price)} | Stok: ${p.stock}`,
+    `Marketplace: ${p.marketplace} (${p.shop_name})`,
+    p.description ? `Deskripsi:\n${p.description}` : ''
+  ].filter(Boolean).join('\n')).join('\n\n---\n\n');
+  try { await navigator.clipboard.writeText(txt); showToast('Teks produk disalin ke clipboard.'); }
+  catch { showToast('Gagal menyalin otomatis. Izinkan akses clipboard browser.'); }
+});
+onId('prodCopyClipboardJsonBtn', 'click', async () => {
+  const items = prodState.copyIds.map((id) => prodState.items.find((x) => x.id === id)).filter(Boolean);
+  try { await navigator.clipboard.writeText(JSON.stringify(items, null, 2)); showToast('Data JSON produk disalin ke clipboard.'); }
+  catch { showToast('Gagal menyalin otomatis.'); }
+});
+onId('prodCopyConfirmBtn', 'click', async () => {
+  const mkt = document.getElementById('prodCopyTargetMarketplace')?.value || 'Shopee';
+  const storeSel = document.getElementById('prodCopyTargetStore');
+  const shopId = String(storeSel?.value || '').trim();
+  const shopName = storeSel?.selectedOptions?.[0]?.dataset?.shopName || `${mkt} Store`;
+  const suffix = String(document.getElementById('prodCopySkuSuffix')?.value || '').trim();
+  const status = document.getElementById('prodCopyStatus')?.value || 'DRAFT';
+  let copied = 0;
+  for (const id of prodState.copyIds) {
+    const orig = prodState.items.find((x) => x.id === id);
+    if (!orig) continue;
+    const copy = normalizeProductItem({
+      ...JSON.parse(JSON.stringify(orig)),
+      id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      source: 'local',
+      marketplace: mkt,
+      shop_id: shopId,
+      shop_name: shopName,
+      item_id: '',
+      item_sku: orig.item_sku ? `${orig.item_sku}${suffix}` : '',
+      models: (orig.models || []).map((m) => ({ ...m, model_id: null, model_sku: m.model_sku ? `${m.model_sku}${suffix}` : '' })),
+      status,
+      update_time: Math.floor(Date.now() / 1000)
+    });
+    prodState.localItems.unshift(copy);
+    copied++;
+  }
+  rebuildMergedProducts();
+  populateProdFilterDropdowns();
+  renderProductsPage();
+  await saveProdCatalog(true);
+  closeModal('productCopyModal');
+  showToast(`${copied} produk berhasil di-copy ke ${mkt} (${shopName}).`);
+});
+
+// Auto-refresh bulk edit preview on any change
+document.getElementById('productBulkEditModal')?.addEventListener('change', (e) => {
+  if (e.target.id !== 'bkPushShopee') renderBulkEditPreview();
 });
 
 // Boot

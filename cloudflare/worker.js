@@ -4178,144 +4178,686 @@ export default {
       });
     }
 
-    // 4d. Fetch real products & SKU variations from connected Shopee shops in KV
+    // 4d. Fetch real products & SKU variations from connected Shopee shops in KV (backward-compatible + rich catalog mode)
     if (url.pathname === '/api/shopee/products' && request.method === 'GET') {
       if (!env.SHOPEE_KV) {
-        return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', products: [], errors: [] }, 200);
+        return jsonResponse({ error: 'SHOPEE_KV belum terpasang di Worker.', products: [], items: [], errors: [] }, 200);
       }
       const targetShop = (url.searchParams.get('shop_id') || '').trim();
+      const statusParam = String(url.searchParams.get('status') || 'NORMAL').trim().toUpperCase();
+      const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
+      const pageSize = Math.min(50, Math.max(1, Number(url.searchParams.get('page_size') || 50) || 50));
+      const richMode = url.searchParams.get('rich') === '1';
+      const includeModels = url.searchParams.get('include_models') !== '0';
+      const statusList = statusParam === 'ALL'
+        ? ['NORMAL', 'UNLIST']
+        : statusParam.split(',').map((s) => s.trim()).filter((s) => ['NORMAL', 'UNLIST', 'BANNED', 'REVIEWING'].includes(s));
+      const effectiveStatuses = statusList.length > 0 ? statusList : ['NORMAL'];
+
       const shopIds = await getConnectedShopIds(env, targetShop);
       const fetchedProducts = [];
+      const fetchedItems = [];
       const activeShops = [];
       const errors = [];
+      const byShop = {};
+      let anyHasNext = false;
+      let subrequestBudget = 40;
+
+      const extractDescription = (item) => {
+        const direct = String(item?.description || '').trim();
+        if (direct) return direct;
+        const ext = item?.description_info?.extended_description?.field_list;
+        if (Array.isArray(ext)) {
+          return ext
+            .filter((f) => f?.field_type === 'text' && f?.text)
+            .map((f) => String(f.text).trim())
+            .filter(Boolean)
+            .join('\n\n');
+        }
+        return '';
+      };
+
+      const extractStock = (obj) => Number(
+        obj?.stock_info_v2?.summary_info?.total_available_stock ??
+        obj?.stock_info_v2?.summary_info?.total_reserved_stock ??
+        obj?.stock_info_v2?.seller_stock?.[0]?.stock ??
+        obj?.stock_info?.[0]?.current_stock ??
+        0
+      );
 
       for (const shopId of shopIds) {
+        if (subrequestBudget < 2) break;
         const rawTok = await env.SHOPEE_KV.get(getTokenKey(env, shopId)).catch(() => null);
         if (!rawTok) continue;
         let tok = safeJsonParse(rawTok, null);
         if (!tok?.access_token) continue;
         activeShops.push(shopId);
+        const shopName = String(tok.shop_name || tok.merchant_name || `Shopee ${shopId}`).trim();
+        const region = String(tok.region || 'ID').trim();
+        const perShopMeta = { total_count: 0, has_next_page: false, next_offset: offset };
 
-        let listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
-          method: 'GET',
-          accessToken: tok.access_token,
-          shopId,
-          query: { offset: 0, page_size: 50, item_status: 'NORMAL' },
-        });
+        for (const itemStatus of effectiveStatuses) {
+          if (subrequestBudget < 2) break;
+          subrequestBudget--;
+          let listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: { offset, page_size: pageSize, item_status: itemStatus },
+          });
 
-        if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token) {
-          const refreshed = await refreshShopToken(env, shopId, tok);
-          if (refreshed?.access_token) {
-            tok = refreshed;
-            listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
-              method: 'GET',
-              accessToken: tok.access_token,
-              shopId,
-              query: { offset: 0, page_size: 50, item_status: 'NORMAL' },
-            });
-          } else {
-            errors.push({
-              shop_id: shopId,
-              step: 'refresh_token',
-              error: refreshed?.error || listRes.error,
-              message: refreshed?.message || listRes.message,
-            });
-            continue;
-          }
-        }
-
-        if (listRes.error) {
-          errors.push({ shop_id: shopId, step: 'get_item_list', error: listRes.error, message: listRes.message });
-          continue;
-        }
-
-        const itemIds = (listRes.response?.item || []).map((it) => it.item_id).filter(Boolean);
-        if (itemIds.length === 0) continue;
-
-        const baseRes = await shopeeFetch(env, '/api/v2/product/get_item_base_info', {
-          method: 'GET',
-          accessToken: tok.access_token,
-          shopId,
-          query: {
-            item_id_list: itemIds.slice(0, 50).join(','),
-            need_tax_info: 'false',
-            need_complaint_policy: 'false',
-          },
-        });
-
-        if (baseRes.error) {
-          errors.push({ shop_id: shopId, step: 'get_item_base_info', error: baseRes.error, message: baseRes.message });
-          continue;
-        }
-
-        const itemList = baseRes.response?.item_list || [];
-        let modelCalls = 0;
-        for (const item of itemList) {
-          const itemImg = String(item.image?.image_url_list?.[0] || '').trim();
-          const basePrice = Number(item.price_info?.[0]?.current_price ?? item.price_info?.[0]?.original_price ?? 0);
-          const baseStock = Number(
-            item.stock_info_v2?.summary_info?.total_available_stock ??
-            item.stock_info_v2?.seller_stock?.[0]?.stock ??
-            item.stock_info?.[0]?.current_stock ??
-            0
-          );
-
-          if (item.has_model && modelCalls < 12) {
-            modelCalls++;
-            const modelRes = await shopeeFetch(env, '/api/v2/product/get_model_list', {
-              method: 'GET',
-              accessToken: tok.access_token,
-              shopId,
-              query: { item_id: item.item_id },
-            }).catch(() => null);
-            const models = modelRes?.response?.model || [];
-            if (models.length > 0) {
-              for (const mod of models) {
-                const modPrice = Number(mod.price_info?.[0]?.current_price ?? mod.price_info?.[0]?.original_price ?? basePrice);
-                const modStock = Number(
-                  mod.stock_info_v2?.summary_info?.total_available_stock ??
-                  mod.stock_info_v2?.seller_stock?.[0]?.stock ??
-                  mod.stock_info?.[0]?.current_stock ??
-                  0
-                );
-                fetchedProducts.push({
-                  shop_id: shopId,
-                  item_id: item.item_id,
-                  model_id: mod.model_id,
-                  sku: mod.model_sku || item.item_sku || String(item.item_id),
-                  name: item.item_name || `Item #${item.item_id}`,
-                  variation: mod.model_name || '-',
-                  price: modPrice,
-                  stock: modStock,
-                  image_url: itemImg,
-                  status: item.item_status || 'NORMAL',
-                });
-              }
-              continue;
+          if (listRes.error && /token|auth/i.test(String(listRes.error)) && tok.refresh_token && subrequestBudget >= 2) {
+            subrequestBudget--;
+            const refreshed = await refreshShopToken(env, shopId, tok);
+            if (refreshed?.access_token) {
+              tok = refreshed;
+              subrequestBudget--;
+              listRes = await shopeeFetch(env, '/api/v2/product/get_item_list', {
+                method: 'GET',
+                accessToken: tok.access_token,
+                shopId,
+                query: { offset, page_size: pageSize, item_status: itemStatus },
+              });
+            } else {
+              errors.push({
+                shop_id: shopId,
+                step: 'refresh_token',
+                error: refreshed?.error || listRes.error,
+                message: refreshed?.message || listRes.message,
+              });
+              break;
             }
           }
 
-          fetchedProducts.push({
-            shop_id: shopId,
-            item_id: item.item_id,
-            model_id: null,
-            sku: item.item_sku || String(item.item_id),
-            name: item.item_name || `Item #${item.item_id}`,
-            variation: '-',
-            price: basePrice,
-            stock: baseStock,
-            image_url: itemImg,
-            status: item.item_status || 'NORMAL',
+          if (listRes.error) {
+            errors.push({ shop_id: shopId, step: 'get_item_list', status: itemStatus, error: listRes.error, message: listRes.message });
+            continue;
+          }
+
+          const resp = listRes.response || {};
+          perShopMeta.total_count += Number(resp.total_count || 0);
+          if (resp.has_next_page) {
+            perShopMeta.has_next_page = true;
+            perShopMeta.next_offset = Number(resp.next_offset ?? (offset + pageSize));
+            anyHasNext = true;
+          }
+
+          const itemIds = (resp.item || []).map((it) => it.item_id).filter(Boolean);
+          if (itemIds.length === 0) continue;
+
+          subrequestBudget--;
+          const baseRes = await shopeeFetch(env, '/api/v2/product/get_item_base_info', {
+            method: 'GET',
+            accessToken: tok.access_token,
+            shopId,
+            query: {
+              item_id_list: itemIds.slice(0, 50).join(','),
+              need_tax_info: 'false',
+              need_complaint_policy: 'false',
+            },
           });
+
+          if (baseRes.error) {
+            errors.push({ shop_id: shopId, step: 'get_item_base_info', status: itemStatus, error: baseRes.error, message: baseRes.message });
+            continue;
+          }
+
+          const itemList = baseRes.response?.item_list || [];
+          let modelCalls = 0;
+          const maxModelCalls = richMode ? Math.min(20, subrequestBudget) : 12;
+
+          for (const item of itemList) {
+            const imageUrls = Array.isArray(item.image?.image_url_list) ? item.image.image_url_list.map((u) => String(u || '').trim()).filter(Boolean) : [];
+            const imageIds = Array.isArray(item.image?.image_id_list) ? item.image.image_id_list.map((u) => String(u || '').trim()).filter(Boolean) : [];
+            const itemImg = imageUrls[0] || '';
+            const basePrice = Number(item.price_info?.[0]?.current_price ?? item.price_info?.[0]?.original_price ?? 0);
+            const origPrice = Number(item.price_info?.[0]?.original_price ?? basePrice);
+            const baseStock = extractStock(item);
+            let modelsOut = [];
+            let tierVariation = [];
+
+            if (includeModels && item.has_model && modelCalls < maxModelCalls && subrequestBudget >= 1) {
+              modelCalls++;
+              subrequestBudget--;
+              const modelRes = await shopeeFetch(env, '/api/v2/product/get_model_list', {
+                method: 'GET',
+                accessToken: tok.access_token,
+                shopId,
+                query: { item_id: item.item_id },
+              }).catch(() => null);
+              const models = modelRes?.response?.model || [];
+              tierVariation = Array.isArray(modelRes?.response?.tier_variation) ? modelRes.response.tier_variation : [];
+              if (models.length > 0) {
+                modelsOut = models.map((mod) => {
+                  const modPrice = Number(mod.price_info?.[0]?.current_price ?? mod.price_info?.[0]?.original_price ?? basePrice);
+                  const modOrig = Number(mod.price_info?.[0]?.original_price ?? modPrice);
+                  const modStock = extractStock(mod);
+                  return {
+                    model_id: mod.model_id,
+                    model_name: mod.model_name || '-',
+                    model_sku: mod.model_sku || '',
+                    price: modPrice,
+                    original_price: modOrig,
+                    stock: modStock,
+                    tier_index: Array.isArray(mod.tier_index) ? mod.tier_index : [],
+                    image_url: mod.model_image?.image_url || '',
+                  };
+                });
+                for (const mod of modelsOut) {
+                  fetchedProducts.push({
+                    shop_id: shopId,
+                    shop_name: shopName,
+                    item_id: item.item_id,
+                    model_id: mod.model_id,
+                    sku: mod.model_sku || item.item_sku || String(item.item_id),
+                    name: item.item_name || `Item #${item.item_id}`,
+                    variation: mod.model_name || '-',
+                    price: mod.price,
+                    original_price: mod.original_price,
+                    stock: mod.stock,
+                    image_url: mod.image_url || itemImg,
+                    status: item.item_status || itemStatus,
+                  });
+                }
+              }
+            }
+
+            if (modelsOut.length === 0) {
+              fetchedProducts.push({
+                shop_id: shopId,
+                shop_name: shopName,
+                item_id: item.item_id,
+                model_id: null,
+                sku: item.item_sku || String(item.item_id),
+                name: item.item_name || `Item #${item.item_id}`,
+                variation: '-',
+                price: basePrice,
+                original_price: origPrice,
+                stock: baseStock,
+                image_url: itemImg,
+                status: item.item_status || itemStatus,
+              });
+            }
+
+            if (richMode) {
+              const effectivePrice = modelsOut.length > 0
+                ? Math.min(...modelsOut.map((m) => Number(m.price || 0)).filter((n) => n >= 0))
+                : basePrice;
+              const effectiveOrigPrice = modelsOut.length > 0
+                ? Math.max(...modelsOut.map((m) => Number(m.original_price || 0)))
+                : origPrice;
+              const effectiveStock = modelsOut.length > 0
+                ? modelsOut.reduce((s, m) => s + Number(m.stock || 0), 0)
+                : baseStock;
+              fetchedItems.push({
+                id: `shopee_${shopId}_${item.item_id}`,
+                source: 'shopee_live',
+                marketplace: 'Shopee',
+                shop_id: String(shopId),
+                shop_name: shopName,
+                region,
+                item_id: String(item.item_id),
+                item_sku: String(item.item_sku || ''),
+                name: String(item.item_name || `Item #${item.item_id}`),
+                description: extractDescription(item),
+                category_id: item.category_id ? String(item.category_id) : '',
+                category_name: '',
+                brand: item.brand ? { brand_id: Number(item.brand.brand_id || 0), original_brand_name: String(item.brand.original_brand_name || '') } : { brand_id: 0, original_brand_name: '' },
+                attribute_list: Array.isArray(item.attribute_list) ? item.attribute_list : [],
+                image_url_list: imageUrls,
+                image_id_list: imageIds,
+                image_url: itemImg,
+                price: Number.isFinite(effectivePrice) ? effectivePrice : basePrice,
+                original_price: effectiveOrigPrice,
+                stock: effectiveStock,
+                weight: Number(item.weight || 0),
+                dimension: {
+                  package_length: Number(item.dimension?.package_length || 0),
+                  package_width: Number(item.dimension?.package_width || 0),
+                  package_height: Number(item.dimension?.package_height || 0),
+                },
+                pre_order: {
+                  is_pre_order: Boolean(item.pre_order?.is_pre_order),
+                  days_to_ship: Number(item.pre_order?.days_to_ship || 0),
+                },
+                logistic_info: Array.isArray(item.logistic_info) ? item.logistic_info : [],
+                condition: String(item.condition || 'NEW'),
+                has_model: Boolean(item.has_model),
+                models_loaded: !item.has_model || modelsOut.length > 0,
+                tier_variation: tierVariation,
+                models: modelsOut,
+                status: String(item.item_status || itemStatus),
+                create_time: Number(item.create_time || 0),
+                update_time: Number(item.update_time || 0),
+              });
+            }
+          }
         }
+        byShop[shopId] = perShopMeta;
       }
 
       return jsonResponse({
         ok: true,
         connected_shops: activeShops.length ? activeShops : shopIds,
         products: fetchedProducts,
+        items: richMode ? fetchedItems : undefined,
+        pagination: {
+          offset,
+          page_size: pageSize,
+          has_next_page: anyHasNext,
+          next_offset: offset + pageSize,
+          by_shop: byShop,
+        },
         errors,
       });
+    }
+
+    // 4d-1. Single Shopee item full detail (description, attributes, models)
+    if (url.pathname === '/api/shopee/products/detail' && request.method === 'GET') {
+      const shopId = (url.searchParams.get('shop_id') || '').trim();
+      const itemId = Number(url.searchParams.get('item_id') || 0);
+      if (!shopId || !itemId) {
+        return jsonResponse({ ok: false, error: 'shop_id dan item_id wajib diisi.' }, 400);
+      }
+      const baseRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_item_base_info', {
+        method: 'GET',
+        query: { item_id_list: String(itemId), need_tax_info: 'false', need_complaint_policy: 'false' },
+      });
+      if (baseRes?.error) {
+        return jsonResponse({ ok: false, error: baseRes.error, message: baseRes.message }, 400);
+      }
+      const item = baseRes?.response?.item_list?.[0];
+      if (!item) {
+        return jsonResponse({ ok: false, error: 'Produk tidak ditemukan di Shopee.' }, 404);
+      }
+      let models = [];
+      let tierVariation = [];
+      if (item.has_model) {
+        const modRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_model_list', {
+          method: 'GET',
+          query: { item_id: itemId },
+        }).catch(() => null);
+        tierVariation = Array.isArray(modRes?.response?.tier_variation) ? modRes.response.tier_variation : [];
+        models = (modRes?.response?.model || []).map((mod) => ({
+          model_id: mod.model_id,
+          model_name: mod.model_name || '-',
+          model_sku: mod.model_sku || '',
+          price: Number(mod.price_info?.[0]?.current_price ?? mod.price_info?.[0]?.original_price ?? 0),
+          original_price: Number(mod.price_info?.[0]?.original_price ?? mod.price_info?.[0]?.current_price ?? 0),
+          stock: Number(
+            mod?.stock_info_v2?.summary_info?.total_available_stock ??
+            mod?.stock_info_v2?.seller_stock?.[0]?.stock ??
+            mod?.stock_info?.[0]?.current_stock ?? 0
+          ),
+          tier_index: Array.isArray(mod.tier_index) ? mod.tier_index : [],
+        }));
+      }
+      return jsonResponse({
+        ok: true,
+        item: {
+          ...item,
+          models,
+          tier_variation: tierVariation,
+        },
+      });
+    }
+
+    // 4d-2. Shopee Product Categories
+    if (url.pathname === '/api/shopee/categories' && request.method === 'GET') {
+      const targetShop = (url.searchParams.get('shop_id') || '').trim();
+      const language = (url.searchParams.get('language') || 'id').trim();
+      const shopIds = await getConnectedShopIds(env, targetShop);
+      const shopId = shopIds[0] || '';
+      if (!shopId) return jsonResponse({ ok: false, error: 'Belum ada toko Shopee terhubung.', categories: [] }, 200);
+      const res = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_category', {
+        method: 'GET',
+        query: { language },
+      });
+      if (res?.error) {
+        return jsonResponse({ ok: false, error: res.error, message: res.message, categories: [] }, 200);
+      }
+      const list = Array.isArray(res?.response?.category_list) ? res.response.category_list : [];
+      return jsonResponse({ ok: true, shop_id: shopId, categories: list });
+    }
+
+    // 4d-3. Shopee Category Attributes
+    if (url.pathname === '/api/shopee/category-attributes' && request.method === 'GET') {
+      const targetShop = (url.searchParams.get('shop_id') || '').trim();
+      const categoryId = Number(url.searchParams.get('category_id') || 0);
+      const language = (url.searchParams.get('language') || 'id').trim();
+      const shopIds = await getConnectedShopIds(env, targetShop);
+      const shopId = shopIds[0] || '';
+      if (!shopId || !categoryId) {
+        return jsonResponse({ ok: false, error: 'shop_id dan category_id wajib diisi.', attributes: [] }, 400);
+      }
+      let res = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_attribute_tree', {
+        method: 'GET',
+        query: { category_id_list: String(categoryId), language },
+      });
+      if (!res?.error && Array.isArray(res?.response?.list)) {
+        const node = res.response.list.find((l) => Number(l.category_id) === categoryId) || res.response.list[0];
+        return jsonResponse({ ok: true, attributes: node?.attribute_tree || [] });
+      }
+      res = await shopeeFetchAuth(env, shopId, '/api/v2/product/get_attributes', {
+        method: 'GET',
+        query: { category_id: String(categoryId), language },
+      });
+      if (res?.error) {
+        return jsonResponse({ ok: false, error: res.error, message: res.message, attributes: [] }, 200);
+      }
+      return jsonResponse({ ok: true, attributes: res?.response?.attribute_list || [] });
+    }
+
+    // 4d-4. Shopee Media Space Image Upload (from URL or base64 data)
+    if (url.pathname === '/api/shopee/products/upload-image' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shop_id || '').trim();
+      const imageUrl = String(body.image_url || '').trim();
+      const imageBase64 = String(body.image_base64 || '').trim();
+      const fileName = String(body.filename || 'product.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!shopId) return jsonResponse({ ok: false, error: 'shop_id wajib diisi.' }, 400);
+
+      let imgBytes = null;
+      let mimeType = String(body.mime_type || 'image/jpeg').trim();
+      if (imageBase64) {
+        const m = imageBase64.match(/^data:([^;]+);base64,(.+)$/);
+        const rawB64 = m ? m[2] : imageBase64;
+        if (m && m[1]) mimeType = m[1];
+        const bin = atob(rawB64);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        imgBytes = arr;
+      } else if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
+        const imgResp = await fetch(imageUrl).catch(() => null);
+        if (!imgResp || !imgResp.ok) {
+          return jsonResponse({ ok: false, error: 'Gagal mengunduh gambar dari URL.' }, 400);
+        }
+        mimeType = imgResp.headers.get('content-type') || mimeType;
+        imgBytes = new Uint8Array(await imgResp.arrayBuffer());
+      } else {
+        return jsonResponse({ ok: false, error: 'Berikan image_url atau image_base64 yang valid.' }, 400);
+      }
+
+      const rawTok = await env.SHOPEE_KV?.get(getTokenKey(env, shopId)).catch(() => null);
+      const tok = safeJsonParse(rawTok, null);
+      const apiPath = '/api/v2/media_space/upload_image';
+      const { timestamp, sign, partnerId } = await signShopeeRequest(env, apiPath, tok?.access_token || '', shopId);
+      const uploadUrl = new URL(`${getShopeeHost(env)}${apiPath}`);
+      uploadUrl.searchParams.set('partner_id', partnerId);
+      uploadUrl.searchParams.set('timestamp', String(timestamp));
+      uploadUrl.searchParams.set('sign', sign);
+      if (tok?.access_token) uploadUrl.searchParams.set('access_token', tok.access_token);
+      if (shopId) uploadUrl.searchParams.set('shop_id', shopId);
+
+      const form = new FormData();
+      form.append('image', new Blob([imgBytes], { type: mimeType }), fileName);
+      form.append('scene', 'normal');
+      const upResp = await fetch(uploadUrl.toString(), { method: 'POST', body: form });
+      const upJson = await upResp.json().catch(() => ({}));
+      if (upJson?.error) {
+        return jsonResponse({ ok: false, error: upJson.error, message: upJson.message || 'Gagal upload gambar ke Shopee.' }, 400);
+      }
+      const info = upJson?.response?.image_info || {};
+      const firstUrl = info.image_url_list?.[0]?.image_url || '';
+      return jsonResponse({ ok: true, image_id: info.image_id || '', image_url: firstUrl, raw: upJson });
+    }
+
+    // 4d-5. Create Shopee Product
+    if (url.pathname === '/api/shopee/products/create' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shop_id || '').trim();
+      const item = body.item || {};
+      if (!shopId) return jsonResponse({ ok: false, error: 'shop_id wajib diisi.' }, 400);
+
+      const payload = {
+        original_price: Math.max(100, Number(item.original_price || item.price || 1000)),
+        description: String(item.description || '').trim() || String(item.name || 'Produk'),
+        weight: Math.max(0.01, Number(item.weight || 100) / 1000),
+        item_name: String(item.name || '').trim().slice(0, 120),
+        item_status: item.status === 'UNLIST' ? 'UNLIST' : 'NORMAL',
+        category_id: Number(item.category_id || 0),
+        item_sku: String(item.item_sku || '').trim().slice(0, 100),
+        condition: item.condition || 'NEW',
+        seller_stock: [{ stock: Math.max(0, Math.floor(Number(item.stock ?? 0))) }],
+      };
+      if (Array.isArray(item.image_id_list) && item.image_id_list.length > 0) {
+        payload.image = { image_id_list: item.image_id_list.slice(0, 9) };
+      }
+      if (item.dimension && (Number(item.dimension.package_length) > 0 || Number(item.dimension.package_width) > 0 || Number(item.dimension.package_height) > 0)) {
+        payload.dimension = {
+          package_length: Math.max(1, Math.round(Number(item.dimension.package_length || 1))),
+          package_width: Math.max(1, Math.round(Number(item.dimension.package_width || 1))),
+          package_height: Math.max(1, Math.round(Number(item.dimension.package_height || 1))),
+        };
+      }
+      if (Array.isArray(item.logistic_info) && item.logistic_info.length > 0) {
+        payload.logistic_info = item.logistic_info;
+      }
+      if (item.brand && Number(item.brand.brand_id || 0) >= 0) {
+        payload.brand = {
+          brand_id: Number(item.brand.brand_id || 0),
+          original_brand_name: String(item.brand.original_brand_name || 'NoBrand'),
+        };
+      }
+      if (Array.isArray(item.attribute_list) && item.attribute_list.length > 0) {
+        payload.attribute_list = item.attribute_list;
+      }
+      if (item.pre_order && item.pre_order.is_pre_order) {
+        payload.pre_order = { is_pre_order: true, days_to_ship: Math.max(3, Math.min(30, Number(item.pre_order.days_to_ship || 7))) };
+      } else {
+        payload.pre_order = { is_pre_order: false, days_to_ship: 2 };
+      }
+
+      const addRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/add_item', {
+        method: 'POST',
+        body: payload,
+      });
+      if (addRes?.error) {
+        return jsonResponse({ ok: false, error: addRes.error, message: addRes.message || 'Gagal menambah produk di Shopee.', raw: addRes }, 400);
+      }
+      const newItemId = addRes?.response?.item_id;
+      let modelRes = null;
+      if (newItemId && Array.isArray(item.models) && item.models.length > 0 && Array.isArray(item.tier_variation) && item.tier_variation.length > 0) {
+        modelRes = await shopeeFetchAuth(env, shopId, '/api/v2/product/init_tier_variation', {
+          method: 'POST',
+          body: {
+            item_id: Number(newItemId),
+            tier_variation: item.tier_variation,
+            model: item.models.map((m) => ({
+              tier_index: Array.isArray(m.tier_index) ? m.tier_index : [0],
+              original_price: Math.max(100, Number(m.original_price || m.price || payload.original_price)),
+              model_sku: String(m.model_sku || '').trim(),
+              seller_stock: [{ stock: Math.max(0, Math.floor(Number(m.stock ?? 0))) }],
+            })),
+          },
+        }).catch(() => null);
+      }
+      return jsonResponse({ ok: true, item_id: newItemId, shopee_response: addRes, model_response: modelRes });
+    }
+
+    // 4d-6. Update Shopee Product (supports selective field updates & bulk edit)
+    if (url.pathname === '/api/shopee/products/update' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shop_id || '').trim();
+      const itemId = Number(body.item_id || 0);
+      const changes = body.changes || {};
+      if (!shopId || !itemId) return jsonResponse({ ok: false, error: 'shop_id dan item_id wajib diisi.' }, 400);
+
+      const results = {};
+      const stepErrors = [];
+
+      // 1. Metadata update_item
+      const itemPatch = { item_id: itemId };
+      let hasMetaPatch = false;
+      if (changes.name !== undefined) { itemPatch.item_name = String(changes.name).trim().slice(0, 120); hasMetaPatch = true; }
+      if (changes.description !== undefined) { itemPatch.description = String(changes.description); hasMetaPatch = true; }
+      if (changes.item_sku !== undefined) { itemPatch.item_sku = String(changes.item_sku).trim().slice(0, 100); hasMetaPatch = true; }
+      if (changes.category_id !== undefined && Number(changes.category_id) > 0) { itemPatch.category_id = Number(changes.category_id); hasMetaPatch = true; }
+      if (changes.weight !== undefined && Number(changes.weight) > 0) { itemPatch.weight = Math.max(0.01, Number(changes.weight) / 1000); hasMetaPatch = true; }
+      if (changes.dimension && typeof changes.dimension === 'object') {
+        const l = Math.round(Number(changes.dimension.package_length || 0));
+        const w = Math.round(Number(changes.dimension.package_width || 0));
+        const h = Math.round(Number(changes.dimension.package_height || 0));
+        if (l > 0 && w > 0 && h > 0) {
+          itemPatch.dimension = { package_length: l, package_width: w, package_height: h };
+          hasMetaPatch = true;
+        }
+      }
+      if (Array.isArray(changes.image_id_list) && changes.image_id_list.length > 0) {
+        itemPatch.image = { image_id_list: changes.image_id_list.slice(0, 9) };
+        hasMetaPatch = true;
+      }
+      if (Array.isArray(changes.attribute_list)) {
+        itemPatch.attribute_list = changes.attribute_list;
+        hasMetaPatch = true;
+      }
+      if (changes.brand && typeof changes.brand === 'object') {
+        itemPatch.brand = {
+          brand_id: Number(changes.brand.brand_id || 0),
+          original_brand_name: String(changes.brand.original_brand_name || 'NoBrand'),
+        };
+        hasMetaPatch = true;
+      }
+      if (changes.pre_order && typeof changes.pre_order === 'object') {
+        itemPatch.pre_order = {
+          is_pre_order: Boolean(changes.pre_order.is_pre_order),
+          days_to_ship: changes.pre_order.is_pre_order
+            ? Math.max(3, Math.min(30, Number(changes.pre_order.days_to_ship || 7)))
+            : 2,
+        };
+        hasMetaPatch = true;
+      }
+      if (Array.isArray(changes.logistic_info) && changes.logistic_info.length > 0) {
+        itemPatch.logistic_info = changes.logistic_info;
+        hasMetaPatch = true;
+      }
+      if (hasMetaPatch) {
+        const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/update_item', { method: 'POST', body: itemPatch });
+        results.update_item = r;
+        if (r?.error) stepErrors.push(`update_item: ${r.message || r.error}`);
+      }
+
+      // 2. Price update
+      if (Array.isArray(changes.price_list) && changes.price_list.length > 0) {
+        const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/update_price', {
+          method: 'POST',
+          body: {
+            item_id: itemId,
+            price_list: changes.price_list.map((p) => ({
+              model_id: Number(p.model_id || 0),
+              original_price: Math.max(100, Number(p.original_price || p.price || 100)),
+            })),
+          },
+        });
+        results.update_price = r;
+        if (r?.error) stepErrors.push(`update_price: ${r.message || r.error}`);
+      }
+
+      // 3. Stock update
+      if (Array.isArray(changes.stock_list) && changes.stock_list.length > 0) {
+        const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/update_stock', {
+          method: 'POST',
+          body: {
+            item_id: itemId,
+            stock_list: changes.stock_list.map((s) => ({
+              model_id: Number(s.model_id || 0),
+              seller_stock: [{ stock: Math.max(0, Math.floor(Number(s.stock ?? 0))) }],
+            })),
+          },
+        });
+        results.update_stock = r;
+        if (r?.error) stepErrors.push(`update_stock: ${r.message || r.error}`);
+      }
+
+      // 4. Model SKU updates
+      if (Array.isArray(changes.model_list) && changes.model_list.length > 0) {
+        const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/update_model', {
+          method: 'POST',
+          body: {
+            item_id: itemId,
+            model: changes.model_list.map((m) => ({
+              model_id: Number(m.model_id),
+              model_sku: String(m.model_sku || '').trim().slice(0, 100),
+            })),
+          },
+        });
+        results.update_model = r;
+        if (r?.error) stepErrors.push(`update_model: ${r.message || r.error}`);
+      }
+
+      // 5. Unlist / Relist toggle
+      if (changes.status === 'UNLIST' || changes.status === 'NORMAL') {
+        const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/unlist_item', {
+          method: 'POST',
+          body: {
+            item_list: [{ item_id: itemId, unlist: changes.status === 'UNLIST' }],
+          },
+        });
+        results.unlist_item = r;
+        if (r?.error) stepErrors.push(`unlist_item: ${r.message || r.error}`);
+      }
+
+      return jsonResponse({
+        ok: stepErrors.length === 0,
+        item_id: itemId,
+        results,
+        errors: stepErrors,
+        error: stepErrors.length > 0 ? stepErrors.join(' | ') : undefined,
+      }, stepErrors.length === 0 ? 200 : 200);
+    }
+
+    // 4d-7. Delete Shopee Product
+    if (url.pathname === '/api/shopee/products/delete' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const shopId = String(body.shop_id || '').trim();
+      const itemId = Number(body.item_id || 0);
+      if (!shopId || !itemId) return jsonResponse({ ok: false, error: 'shop_id dan item_id wajib diisi.' }, 400);
+      const r = await shopeeFetchAuth(env, shopId, '/api/v2/product/delete_item', {
+        method: 'POST',
+        body: { item_id: itemId },
+      });
+      if (r?.error) {
+        return jsonResponse({ ok: false, error: r.error, message: r.message || 'Gagal menghapus produk di Shopee.' }, 400);
+      }
+      return jsonResponse({ ok: true, item_id: itemId, shopee_response: r });
+    }
+
+    // 4d-8. Cross-Marketplace Product Catalog Storage (Cloudflare R2 with KV fallback, zero Firestore quota)
+    if (url.pathname === '/api/products/catalog' && (request.method === 'GET' || request.method === 'POST')) {
+      const body = request.method === 'POST' ? await request.json().catch(() => ({})) : null;
+      const uidRaw = (request.method === 'GET' ? url.searchParams.get('uid') : body?.uid) || 'default';
+      const safeUid = String(uidRaw).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'default';
+      const r2Key = `_meta/products_catalog_${safeUid}.json`;
+      const kvKey = `products_catalog:${safeUid}`;
+
+      if (request.method === 'GET') {
+        let data = null;
+        if (env.LABELS_R2) data = await r2ReadJson(env, r2Key, null);
+        if (!data && env.SHOPEE_KV) {
+          const raw = await env.SHOPEE_KV.get(kvKey).catch(() => null);
+          data = safeJsonParse(raw, null);
+        }
+        return jsonResponse({
+          ok: true,
+          storage: env.LABELS_R2 ? 'r2' : (env.SHOPEE_KV ? 'kv' : 'none'),
+          items: Array.isArray(data?.items) ? data.items : [],
+          deletedIds: Array.isArray(data?.deletedIds) ? data.deletedIds : [],
+          updatedAt: data?.updatedAt || 0,
+        });
+      }
+
+      const payload = {
+        items: Array.isArray(body?.items) ? body.items.slice(0, 2000) : [],
+        deletedIds: Array.isArray(body?.deletedIds) ? body.deletedIds.slice(0, 2000) : [],
+        updatedAt: Date.now(),
+      };
+      let saved = false;
+      if (env.LABELS_R2) saved = await r2WriteJson(env, r2Key, payload);
+      if (!saved && env.SHOPEE_KV) {
+        await env.SHOPEE_KV.put(kvKey, JSON.stringify(payload)).catch(() => null);
+        saved = true;
+      }
+      return jsonResponse({ ok: saved, storage: env.LABELS_R2 ? 'r2' : (env.SHOPEE_KV ? 'kv' : 'none'), count: payload.items.length, updatedAt: payload.updatedAt });
     }
 
     // 4e. Shopee Seller Chat Conversations (Inbox)
