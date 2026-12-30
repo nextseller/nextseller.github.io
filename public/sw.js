@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nextseller-pwa-v16';
+const CACHE_NAME = 'nextseller-pwa-v17';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg',
@@ -12,6 +12,8 @@ const STATIC_ASSETS = [
   '/app.css',
   '/mobile.css',
   '/app.js',
+  '/bulk-edit.js',
+  '/bulk-edit.css',
 ];
 
 self.addEventListener('install', (event) => {

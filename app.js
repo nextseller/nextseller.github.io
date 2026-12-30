@@ -11965,12 +11965,41 @@ onId('prodClearSelectionBtn', 'click', () => {
 });
 
 onId('prodBulkEditBtn', 'click', () => {
-  if (prodState.selectedIds.size === 0) return;
-  document.getElementById('prodBulkModalCount').textContent = String(prodState.selectedIds.size);
-  document.getElementById('prodBulkProgress').style.display = 'none';
-  document.getElementById('prodBulkResultMsg').textContent = '';
-  renderBulkEditPreview();
-  openModal('productBulkEditModal');
+  const selected = prodState.items.filter((p) => prodState.selectedIds.has(p.id));
+  if (selected.length === 0) return showToast('Pilih minimal 1 produk untuk Edit Massal.');
+  const sid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const sessionKey = `nextseller_bulk_edit_session_${sid}`;
+  try {
+    localStorage.setItem(sessionKey, JSON.stringify({
+      sid,
+      uid: getProdUid(),
+      workerUrl: getEffectiveWorkerUrl(),
+      items: selected,
+      createdAt: Date.now()
+    }));
+  } catch {
+    showToast('Gagal menyiapkan sesi Edit Massal (memori browser penuh).');
+    return;
+  }
+  const targetUrl = `${getSurfacePrefix()}/products/bulk-edit?sid=${encodeURIComponent(sid)}`;
+  const a = document.createElement('a');
+  a.href = targetUrl;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast(`Membuka Edit Massal untuk ${selected.length} produk di tab baru...`);
+});
+window.addEventListener('storage', (e) => {
+  if (e.key === 'nextseller_products_updated_ping') {
+    const local = loadLocalProdCatalog();
+    prodState.localItems = local.items.map(normalizeProductItem);
+    for (const id of local.deletedIds) prodState.deletedIds.add(String(id));
+    rebuildMergedProducts();
+    populateProdFilterDropdowns();
+    renderProductsPage();
+  }
 });
 onId('prodBulkPreviewBtn', 'click', renderBulkEditPreview);
 onId('prodBulkApplyBtn', 'click', applyBulkEditChanges);

@@ -450,6 +450,7 @@ app.post('/api/ai/shopee-chat-reply', async (req, res) => {
 
 app.get(['/web', '/web/', '/web/orders', '/web/orders/'], (_req, res) => sendHtmlFile(res, 'web/orders/index.html'));
 app.get(['/web/home', '/web/home/'], (_req, res) => sendHtmlFile(res, 'web/home/index.html'));
+app.get(['/web/products/bulk-edit', '/web/products/bulk-edit/'], (_req, res) => sendHtmlFile(res, 'web/products/bulk-edit/index.html'));
 app.get(['/web/products', '/web/products/'], (_req, res) => sendHtmlFile(res, 'web/products/index.html'));
 app.get(['/web/marketing', '/web/marketing/'], (_req, res) => sendHtmlFile(res, 'web/marketing/index.html'));
 app.get(['/web/chat', '/web/chat/'], (_req, res) => sendHtmlFile(res, 'web/chat/index.html'));
@@ -459,6 +460,7 @@ app.get(['/web/service', '/web/service/'], (_req, res) => sendHtmlFile(res, 'web
 
 app.get(['/m', '/m/', '/m/orders', '/m/orders/'], (_req, res) => sendHtmlFile(res, 'm/orders/index.html'));
 app.get(['/m/home', '/m/home/'], (_req, res) => sendHtmlFile(res, 'm/home/index.html'));
+app.get(['/m/products/bulk-edit', '/m/products/bulk-edit/'], (_req, res) => sendHtmlFile(res, 'web/products/bulk-edit/index.html'));
 app.get(['/m/products', '/m/products/'], (_req, res) => sendHtmlFile(res, 'm/products/index.html'));
 app.get(['/m/marketing', '/m/marketing/'], (_req, res) => sendHtmlFile(res, 'm/marketing/index.html'));
 app.get(['/m/chat', '/m/chat/'], (_req, res) => sendHtmlFile(res, 'm/chat/index.html'));
@@ -466,6 +468,13 @@ app.get(['/m/mine', '/m/mine/'], (_req, res) => sendHtmlFile(res, 'm/mine/index.
 app.get(['/m/setting', '/m/setting/'], (_req, res) => sendHtmlFile(res, 'm/setting/index.html'));
 app.get(['/m/integration', '/m/integration/'], (_req, res) => sendHtmlFile(res, 'm/integration/index.html'));
 app.get(['/m/service', '/m/service/'], (_req, res) => sendHtmlFile(res, 'm/service/index.html'));
+
+app.get(['/products/bulk-edit', '/products/bulk-edit/'], (req, res) => {
+  const rawUrl = String(req.originalUrl || '');
+  const qIdx = rawUrl.indexOf('?');
+  const suffix = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+  return res.redirect(302, '/web/products/bulk-edit' + suffix);
+});
 
 app.get(['/', '/home', '/home/', '/orders', '/orders/', '/products', '/products/', '/marketing', '/marketing/', '/setting', '/setting/', '/integration', '/integration/', '/service', '/service/', '/chat', '/chat/', '/mine', '/mine/'], (req, res) => {
   const cleanTab = String(req.path || '/').replace(/^\/+|\/+$/g, '').toLowerCase() || 'orders';

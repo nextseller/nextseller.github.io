@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4934b2" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=20261229b" />
+  <title>Bulk Edit Produk — NextSeller OMS</title>
+  <meta name="description" content="Editor spreadsheet massal produk lintas marketplace NextSeller OMS." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/bulk-edit.css?v=20261229b" />
+</head>
+<body>
+  <header class="be-topbar">
+    <div class="be-topbar-left">
+      <a href="/web/products" class="be-brand" id="beBackLink">
+        <span class="be-brand-icon"><img src="/logo-white.svg?v=20261229b" alt="NextSeller" /></span>
+        <span>NextSeller</span>
+      </a>
+      <span class="be-sep">/</span>
+      <a href="/web/products" class="be-crumb">Products</a>
+      <span class="be-sep">/</span>
+      <h1 class="be-page-title">Bulk Edit (<span id="beHeaderCount">0</span>)</h1>
+    </div>
+    <div class="be-topbar-right">
+      <label class="be-inline-chk" title="Kirim perubahan ke API Shopee untuk produk Shopee">
+        <input type="checkbox" id="bePushShopeeChk" checked />
+        <span>Sync ke Shopee</span>
+      </label>
+      <button type="button" class="be-btn be-btn-secondary" id="beCloseBtn">Tutup</button>
+      <button type="button" class="be-btn be-btn-primary" id="beSaveTopBtn">Simpan Perubahan</button>
+    </div>
+  </header>
+
+  <main class="be-main">
+    <!-- Edit Field Selector Panel (matches user reference screenshots) -->
+    <section class="be-card be-field-panel" aria-label="Pilih kolom yang ditampilkan">
+      <div class="be-field-label">Edit Field</div>
+      <div class="be-field-groups">
+        <div class="be-field-col">
+          <label class="be-chk be-chk-master"><input type="checkbox" id="beColAll" /> <span>All</span></label>
+        </div>
+
+        <div class="be-field-col">
+          <label class="be-chk be-chk-group"><input type="checkbox" data-group="basic" /> <span>Basic Information</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="category" /> <span>Category</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="attribute" /> <span>Attribute</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="parentSku" checked /> <span>Parent SKU</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="description" checked /> <span>Description</span></label>
+        </div>
+
+        <div class="be-field-col">
+          <label class="be-chk be-chk-group"><input type="checkbox" data-group="variant" checked /> <span>Variant Information</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="sku" checked /> <span>SKU</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="price" checked /> <span>Price</span></label>
+          <label class="be-chk"><input type="checkbox" data-col="stock" checked /> <span>Stock</span></label>
+        </div>
+
+        <div class="be-field-col be-field-col-wide">
+          <label class="be-chk be-chk-group"><input type="checkbox" data-group="logistics" checked /> <span>Logistics and Services</span></label>
+          <div class="be-field-subgrid">
+            <label class="be-chk"><input type="checkbox" data-col="parcelSize" checked /> <span>Parcel Size</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="weight" checked /> <span>Weight</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="shippingFee" checked /> <span>Shipping Fee</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="preOrder" checked /> <span>Pre-order</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="minQty" checked /> <span>Minimum Purchase Quantity</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="maxQty" checked /> <span>Maximum Purchase Quantity</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="wholesale" checked /> <span>Wholesale Price</span></label>
+            <label class="be-chk"><input type="checkbox" data-col="status" /> <span>Status Produk</span></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="be-hint-bar">
+      <div class="be-hint-text">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.4 1 2.3h6c0-.9.3-1.7 1-2.3A7 7 0 0 0 12 2z"/></svg>
+        <span>Klik langsung isi sel untuk edit satu per satu ke bawah, atau klik ikon <strong>pensil</strong> di baris atas kolom untuk ubah massal semua produk sekaligus.</span>
+      </div>
+      <div class="be-hint-actions">
+        <button type="button" class="be-btn be-btn-ghost" id="beLoadCatsBtn">Muat Kategori Shopee</button>
+        <span class="be-dirty-summary" id="beDirtySummary">0 perubahan</span>
+      </div>
+    </div>
+
+    <div id="beStatusBanner" class="be-status-banner" hidden></div>
+
+    <!-- Horizontal Spreadsheet Table -->
+    <section class="be-card be-table-card">
+      <div class="be-table-scroll" id="beTableScroll">
+        <table class="be-table" id="beTable">
+          <thead id="beThead"></thead>
+          <tbody id="beTbody"></tbody>
+        </table>
+      </div>
+      <div class="be-empty" id="beEmptyState" hidden>
+        <p>Belum ada produk yang dimuat ke halaman Edit Massal.</p>
+        <a href="/web/products" class="be-btn be-btn-primary">Kembali ke Products</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="be-footer">
+    <div class="be-footer-left">
+      <span id="beFooterInfo">Siap mengedit 0 produk.</span>
+    </div>
+    <div class="be-footer-right">
+      <button type="button" class="be-btn be-btn-secondary" id="beResetBtn">Reset Perubahan</button>
+      <button type="button" class="be-btn be-btn-primary" id="beSaveBtn">Simpan &amp; Terapkan Semua</button>
+    </div>
+  </footer>
+
+  <!-- Anchored Bulk-Edit Popover (triggered by column pencil icon) -->
+  <div class="be-popover" id="beBulkPopover" hidden role="dialog" aria-modal="false">
+    <div class="be-popover-head">
+      <span id="bePopoverTitle">Bulk Edit</span>
+      <button type="button" class="be-icon-close" id="bePopoverClose" aria-label="Tutup">×</button>
+    </div>
+    <div class="be-popover-body" id="bePopoverBody"></div>
+    <div class="be-popover-foot">
+      <button type="button" class="be-btn be-btn-secondary be-btn-sm" id="bePopoverCancel">Batal</button>
+      <button type="button" class="be-btn be-btn-primary be-btn-sm" id="bePopoverApply">Terapkan ke Semua</button>
+    </div>
+  </div>
+
+  <!-- Cell Detail Modal (Images / Description / Attributes / Wholesale / Parcel Size) -->
+  <div class="be-modal-backdrop" id="beCellModal" hidden>
+    <div class="be-modal-box">
+      <div class="be-modal-head">
+        <span id="beCellModalTitle">Edit Detail</span>
+        <button type="button" class="be-icon-close" id="beCellModalClose" aria-label="Tutup">×</button>
+      </div>
+      <div class="be-modal-body" id="beCellModalBody"></div>
+      <div class="be-modal-foot">
+        <button type="button" class="be-btn be-btn-secondary" id="beCellModalCancel">Batal</button>
+        <button type="button" class="be-btn be-btn-primary" id="beCellModalSave">Terapkan</button>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="beCategoryDatalist"></datalist>
+  <div class="be-toast" id="beToast"></div>
+  <script type="module" src="/bulk-edit.js?v=20261229b"></script>
+</body>
+</html>
